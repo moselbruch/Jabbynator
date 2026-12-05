@@ -9,7 +9,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.9';
+const VERSION = '1.10';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -41,6 +41,7 @@ function paint(node, tab) {
   const y = view.dataset.route === location.hash ? window.scrollY : 0;
   view.dataset.route = location.hash;
   view.replaceChildren(node);
+  document.getElementById('brand').hidden = !!view.querySelector('.logo');
   document.getElementById('tabs').hidden = C.enabled && !C.user;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   window.scrollTo(0, y);
@@ -132,7 +133,7 @@ function renderHome() {
   const plan = S.todayPlan();
   const page = h('div', { class: 'page' });
   const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-  page.append(h('img', { class: 'home-logo', src: 'icons/logo.png', alt: 'Jabbynator' }), h('div', { class: 'top' }, h('h1', {}, 'Heute'), h('span', { class: 'muted' }, today)));
+  page.append(h('div', { class: 'top' }, h('h1', {}, 'Heute'), h('span', { class: 'muted' }, today)));
 
   if (state.active) {
     page.append(h('div', { class: 'card accent stack' },

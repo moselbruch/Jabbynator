@@ -28,7 +28,9 @@ p { margin: 0; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .logo { margin: 32px 0 8px; line-height: 0; }
 .logo img { width: min(78vw, 320px); height: auto; }
-.home-logo { display: block; width: 150px; height: auto; margin: 4px 0 -4px; }
+#brand { display: flex; justify-content: center; padding: 10px 0 0; }
+#brand[hidden] { display: none; }
+#brand img { width: 150px; height: auto; }
 .card { background: var(--card); border-radius: 16px; padding: 14px; box-shadow: var(--shadow); }
 .card.accent { background: var(--accent-soft); }
 .card.hint { border: 1px dashed var(--line); background: transparent; }
