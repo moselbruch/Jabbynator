@@ -105,3 +105,10 @@ export function pickDemo(exo, rerender) {
     return h('div', { class: 'stack' }, input, list, credit());
   });
 }
+
+// Kleiner Knopf neben jeder Übung, öffnet die passende Animation.
+export function demoButton(exo, rerender) {
+  if (!exo) return null;
+  return h('button', { class: `btn icon demo-btn ${demoId(exo) ? '' : 'none'}`, 'aria-label': 'Ausführung ansehen',
+    onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); showDemo(exo, rerender); } }, '▶');
+}

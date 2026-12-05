@@ -9,7 +9,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.7';
+const VERSION = '1.8';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -289,11 +289,10 @@ function entryCard(e, i) {
     h('div', { class: 'grow' },
       h('div', { class: 'entry-title' }, done && !e.skipped ? '✓ ' : '', exo.name, e.optional ? h('span', { class: 'pill' }, 'optional') : null),
       h('div', { class: 'muted small' }, e.skipped ? 'übersprungen' : summary)),
+    D.demoButton(exo, render),
     h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
   if (!open) return card;
 
-  const demo = D.demoId(exo);
-  if (demo) card.append(D.demoBox(demo, { small: true, onclick: () => D.showDemo(exo, render) }));
   if (exo.note) card.append(h('div', { class: 'note', onclick: () => editNote(exo) }, '📝 ', exo.note));
   if (hist.length) {
     card.append(h('div', { class: 'hist' }, hist.map((x) => h('div', {},
@@ -552,7 +551,7 @@ function renderProgress(arg) {
   if (!used.length) card.append(h('p', { class: 'muted' }, 'Nach deinem ersten Training siehst du hier Verlauf, Kurven und Bestwerte.'));
   used.forEach(({ e, last }) => card.append(h('a', { class: 'list-row', href: `#/progress/${e.id}` },
     h('div', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'muted small' }, `${fmtDate(last.date)}: ${histLine(last.entry)}`)),
-    S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : null, h('span', { class: 'muted' }, '›'))));
+    S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
   page.append(card);
   page.append(P.photosCard());
   page.append(bodyweightProgress());
@@ -642,8 +641,9 @@ function showDay(date) {
       body.append(h('div', { class: 'card inner stack' },
         h('div', { class: 'muted small' }, isFutureOrToday ? 'Geplant' : 'War geplant, aber nicht trainiert'),
         h('h3', {}, plannedDay.name),
-        plannedDay.items.map((it) => h('div', { class: 'day-ex' }, h('div', {}, ex(it.exId)?.name || '?'),
-          h('div', { class: 'muted small' }, ex(it.exId)?.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`))),
+        plannedDay.items.map((it) => h('div', { class: 'day-ex row' }, h('div', { class: 'grow' }, h('div', {}, ex(it.exId)?.name || '?'),
+          h('div', { class: 'muted small' }, ex(it.exId)?.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`)),
+          D.demoButton(ex(it.exId), () => {}))),
         k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: () => { closeSheet(); start(plannedDay.id); } }, 'Jetzt starten') : null));
     } else if (!sessions.length) {
       body.append(h('p', { class: 'muted' }, 'Ruhetag laut Plan.'));
@@ -860,6 +860,7 @@ function renderDayEditor(dayId) {
       h('button', { class: 'grow left plain', onclick: () => editItem(d, it) },
         h('div', {}, e.name, it.optional ? h('span', { class: 'pill' }, 'optional') : null),
         h('div', { class: 'muted small' }, e.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`)),
+      D.demoButton(e, render),
       h('button', { class: 'btn icon', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
       h('button', { class: 'btn icon', disabled: i === d.items.length - 1, onclick: () => move(i, 1) }, '↓')));
   });
