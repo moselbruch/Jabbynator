@@ -1,3 +1,6 @@
+// Fehlertexte nie mit Schlüsseln an die App zurückgeben.
+const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g, "[Schlüssel]").replace(/x-api-key[^,}\n]*/gi, "[Header]").slice(0, 160);
+
 // Supabase Edge Function "analyze-food":
 // Schätzt Nährwerte aus einem Foto oder einer Textbeschreibung mit Claude.
 // Benötigt das Secret ANTHROPIC_API_KEY. SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
@@ -87,7 +90,11 @@ Deno.serve(async (req) => {
       : "Was ist auf diesem Foto zu essen oder zu trinken? Schätze Mengen und Nährwerte.",
   });
 
-  const client = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+  // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
+  const rawKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
+  const apiKey = (rawKey.match(/sk-ant-[A-Za-z0-9_\-]+/) || [rawKey.trim()])[0];
+  if (!apiKey) return json({ error: "KI-Schlüssel fehlt (Secret ANTHROPIC_API_KEY)." }, 500);
+  const client = new Anthropic({ apiKey });
   try {
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
@@ -111,8 +118,8 @@ Deno.serve(async (req) => {
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "KI-Schlüssel fehlt oder ist ungültig." }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${String(e.message).slice(0, 200)}` }, 502);
+    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${clean(e.message)}` }, 502);
     console.error(e);
-    return json({ error: `Unbekannter Fehler bei der KI: ${String((e as Error)?.message ?? e).slice(0, 200)}` }, 500);
+    return json({ error: `Unbekannter Fehler bei der KI: ${clean((e as Error)?.message ?? e)}` }, 500);
   }
 });
