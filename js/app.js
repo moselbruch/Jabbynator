@@ -12,7 +12,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.28';
+const VERSION = '1.29';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -43,13 +43,14 @@ function render() {
 }
 
 function paint(node, tab) {
-  const y = view.dataset.route === location.hash ? window.scrollY : 0;
+  const scroller = document.getElementById('scroller');
+  const y = view.dataset.route === location.hash ? scroller.scrollTop : 0;
   view.dataset.route = location.hash;
   view.replaceChildren(node);
   document.getElementById('brand').hidden = !!view.querySelector('.logo');
   document.getElementById('tabs').hidden = C.enabled && !C.user;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-  window.scrollTo(0, y);
+  scroller.scrollTop = y;
   if (scrollToOpen) {
     scrollToOpen = false;
     const el = view.querySelectorAll('.entry')[openIdx];
