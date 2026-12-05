@@ -37,7 +37,9 @@ function snapshot() {
   }));
   const bests = Object.values(state.exercises).filter((e) => e.type === 'weight').map((e) => ({ e, b: S.bests(e.id).maxW }))
     .filter((x) => x.b && x.b.w).sort((a, b) => b.b.date - a.b.date).slice(0, 30).map((x) => ({ n: x.e.name, w: x.b.w, r: x.b.r, d: dayKey(x.b.date) }));
-  return { v: 1, streak: S.streak(), week: w.map((id) => (S.dayById(id) ? S.dayById(id).name : null)), sessions, bests };
+  const monday = new Date(); monday.setDate(monday.getDate() - S.weekdayIndex());
+  const thisWeek = w.map((_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); const p = S.planFor(d); return p ? p.name : null; });
+  return { v: 1, streak: S.streak(), week: thisWeek, sessions, bests };
 }
 
 let shareTimer = null;

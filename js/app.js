@@ -11,7 +11,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.16';
+const VERSION = '1.17';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -161,18 +161,20 @@ function renderHome() {
       h('button', { class: 'btn block', onclick: chooseDay }, 'Noch eine Einheit starten')));
   } else if (plan.restToday) {
     page.append(h('div', { class: 'card stack' },
-      h('div', { class: 'muted small' }, `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
+      h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
       h('h2', {}, 'Ruhetag 😴'),
       plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
       plan.next && h('button', { class: 'btn block', onclick: () => start(plan.next.id) }, `Trotzdem trainieren: ${plan.next.name}`),
+      plan.moved && h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); } }, '↩ Verschieben rückgängig'),
       h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
   } else if (plan.today) {
     const n = plan.today.items.length;
     page.append(h('div', { class: 'card accent stack' },
-      h('div', { class: 'muted small' }, `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
+      h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
       h('h2', {}, plan.today.name),
       h('p', { class: 'muted small' }, `${n} Übungen`),
       h('button', { class: 'btn primary block big', onclick: () => start(plan.today.id) }, 'Training starten'),
+      h('button', { class: 'btn block', onclick: () => moveDialog(new Date()) }, '📅 Heute nicht? Verschieben'),
       h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
   } else {
     page.append(h('div', { class: 'card stack' }, h('p', {}, 'Dein Plan hat noch keine Trainingstage.'),
@@ -589,7 +591,7 @@ function calendar() {
     const k = dayKey(d);
     const done = byDay.get(k);
     const future = k > todayK;
-    const planned = (future || k === todayK) && !done && S.dayById(w[S.weekdayIndex(d)]);
+    const planned = (future || k === todayK) && !done && S.planFor(d);
     const other = d.getMonth() !== month.getMonth();
     const day = new Date(d);
     grid.append(h('button', {
@@ -615,6 +617,31 @@ function calendar() {
       h('span', {}, `${n} ${n === 1 ? 'Training' : 'Trainings'} in 4 Wochen`)));
 }
 
+/** Training eines Tages auf einen der nächsten 7 Tage verschieben (nur diese Woche, der Plan bleibt). */
+function moveDialog(from) {
+  const src = S.planFor(from);
+  if (!src) return;
+  const fmt = (d) => new Date(d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'short' });
+  openSheet(`${src.name} verschieben`, (close) => {
+    const rows = [];
+    for (let k = 1; k <= 7; k++) {
+      const d = new Date(from); d.setDate(d.getDate() + k);
+      if (dayKey(d) < dayKey()) continue;
+      const there = S.planFor(d);
+      const done = state.sessions.some((s) => dayKey(s.start) === dayKey(d));
+      if (done) continue;
+      rows.push(h('button', { class: `btn block left choice ${there ? '' : 'sel'}`, onclick: () => {
+        S.moveTraining(from, d); close(); render();
+        toast(there ? `Getauscht: ${src.name} ↔ ${there.name}` : `${src.name} ist jetzt am ${fmt(d)}`);
+      } }, h('span', { class: 'grow' }, h('div', {}, k === 1 && dayKey(from) === dayKey() ? `Morgen, ${fmt(d)}` : fmt(d)),
+        h('div', { class: 'small muted' }, there ? `Tauschen mit ${there.name}` : 'Ruhetag – hierhin verschieben'))));
+    }
+    return h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, 'Wähl einen Tag. Ruhetage sind hervorgehoben. Das gilt nur für diese Termine, dein Wochenplan bleibt gleich.'),
+      rows);
+  });
+}
+
 function showDay(date) {
   const k = dayKey(date);
   const sessions = state.sessions.filter((s) => dayKey(s.start) === k);
@@ -632,7 +659,7 @@ function showDay(date) {
     });
   }
   const isFutureOrToday = k >= dayKey();
-  const plannedDay = S.dayById(S.week()[S.weekdayIndex(date)]);
+  const plannedDay = S.planFor(date);
   if (!sessions.length || (k === dayKey() && !sessions.some((s) => s.dayId === plannedDay?.id))) {
     if (plannedDay) {
       body.append(h('div', { class: 'card inner stack' },
@@ -641,10 +668,14 @@ function showDay(date) {
         plannedDay.items.map((it) => h('div', { class: 'day-ex row' }, h('div', { class: 'grow' }, h('div', {}, ex(it.exId)?.name || '?'),
           h('div', { class: 'muted small' }, ex(it.exId)?.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`)),
           D.demoButton(ex(it.exId), () => {}))),
-        k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: () => { closeSheet(); start(plannedDay.id); } }, 'Jetzt starten') : null));
+        k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: () => { closeSheet(); start(plannedDay.id); } }, 'Jetzt starten') : null,
+        isFutureOrToday && !sessions.length ? h('button', { class: 'btn block', onclick: () => { closeSheet(); moveDialog(date); } }, '📅 Verschieben') : null));
     } else if (!sessions.length) {
-      body.append(h('p', { class: 'muted' }, 'Ruhetag laut Plan.'));
+      body.append(h('p', { class: 'muted' }, S.isMoved(date) ? 'Ruhetag (Training verschoben).' : 'Ruhetag laut Plan.'));
     }
+  }
+  if (isFutureOrToday && S.isMoved(date) && !sessions.length) {
+    body.append(h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(date); closeSheet(); render(); } }, '↩ Wie im Plan'));
   }
   openSheet(title, body);
 }

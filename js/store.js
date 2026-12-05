@@ -256,29 +256,60 @@ export function streak() {
     const k = dayKey(d);
     if (k < first) break;
     if (done.has(k)) { count++; continue; }
-    if (dayById(w[weekdayIndex(d)]) && i > 0) break; // heute zählt erst als verpasst, wenn der Tag vorbei ist
+    if (planFor(d) && i > 0) break; // heute zählt erst als verpasst, wenn der Tag vorbei ist
   }
   return count;
 }
 
 export const dayById = (id) => state.days.find((d) => d.id === id) || null;
 
+/** Einheit für ein bestimmtes Datum: Wochenplan, außer das Training wurde für diesen Tag verschoben. */
+export function planFor(date = new Date()) {
+  const k = dayKey(date);
+  const o = state.overrides || {};
+  if (Object.prototype.hasOwnProperty.call(o, k)) return dayById(o[k]);
+  return dayById(week()[weekdayIndex(date)]);
+}
+
+/** Training von einem Tag auf einen anderen verschieben (tauscht, falls dort schon etwas geplant ist). Nur diese Termine, der Plan bleibt. */
+export function moveTraining(from, to) {
+  const a = planFor(from);
+  const b = planFor(to);
+  const o = { ...(state.overrides || {}) };
+  const old = dayKey(new Date(Date.now() - 30 * 864e5));
+  for (const k of Object.keys(o)) if (k < old) delete o[k];
+  o[dayKey(from)] = b ? b.id : null;
+  o[dayKey(to)] = a ? a.id : null;
+  state.overrides = o;
+  save();
+}
+
+export function resetDay(date) {
+  const o = { ...(state.overrides || {}) };
+  delete o[dayKey(date)];
+  state.overrides = o;
+  save();
+}
+
+export const isMoved = (date) => Object.prototype.hasOwnProperty.call(state.overrides || {}, dayKey(date));
+
 /** Was steht heute an? -> {restToday, today (Einheit|null), next (nächste Einheit), doneToday} */
 export function todayPlan(now = new Date()) {
-  const w = week();
   const doneToday = state.sessions.filter((s) => dayKey(s.start) === dayKey(now)).pop() || null;
   const wi = weekdayIndex(now);
-  const today = dayById(w[wi]);
+  const today = planFor(now);
   let next = today;
   let nextWeekday = wi;
+  let nextDate = new Date(now);
   if (!next || doneToday) {
     next = null;
-    for (let k = 1; k <= 7; k++) {
-      const d = dayById(w[(wi + k) % 7]);
-      if (d) { next = d; nextWeekday = (wi + k) % 7; break; }
+    for (let k = 1; k <= 14; k++) {
+      const dt = new Date(now); dt.setDate(dt.getDate() + k);
+      const d = planFor(dt);
+      if (d) { next = d; nextWeekday = weekdayIndex(dt); nextDate = dt; break; }
     }
   }
-  return { restToday: !today, today, next, nextWeekday, doneToday };
+  return { restToday: !today, today, next, nextWeekday, nextDate, doneToday, moved: isMoved(now) };
 }
 
 export function isTrainingDay(date = new Date()) {
