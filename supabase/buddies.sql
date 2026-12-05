@@ -134,3 +134,9 @@ create table if not exists public.app_secrets (
 alter table public.app_secrets enable row level security;
 
 notify pgrst, 'reload schema';
+
+-- Zugriff für die Edge Functions (Server)
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+notify pgrst, 'reload schema';

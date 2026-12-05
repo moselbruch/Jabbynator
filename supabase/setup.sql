@@ -127,3 +127,10 @@ create table if not exists public.ai_usage (
 alter table public.ai_usage enable row level security;
 
 -- Fortschrittsfotos: siehe photos.sql
+
+-- Zugriff für die Edge Functions (Server). Neue Supabase-Projekte vergeben diese Rechte nicht immer automatisch.
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+notify pgrst, 'reload schema';
