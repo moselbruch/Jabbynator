@@ -9,7 +9,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.8';
+const VERSION = '1.9';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -70,7 +70,7 @@ function renderAuth() {
     btn.disabled = true; msg.textContent = '';
     try { await fn(); } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
   };
-  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, 'Jabbynator'));
+  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, h('img', { src: 'icons/logo.png', alt: 'Jabbynator' })));
   if (authMode === 'login') {
     const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => { await C.signIn(email.value.trim(), pw.value); render(); }) }, 'Anmelden');
     page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Anmelden'), field('E-Mail', email), field('Passwort', pw), msg, btn,
@@ -109,7 +109,7 @@ function askNewPassword() {
 // ---------------- Einrichtung ----------------
 function renderSetup() {
   return h('div', { class: 'page' },
-    h('h1', { class: 'logo' }, 'Jabbynator'),
+    h('h1', { class: 'logo' }, h('img', { src: 'icons/logo.png', alt: 'Jabbynator' })),
     h('p', { class: 'muted' }, 'Gewichte und Wiederholungen mit einem Tipp erfassen und immer sehen, was du letztes Mal geschafft hast.'),
     h('div', { class: 'card stack' },
       h('h2', {}, 'Wie willst du starten?'),
@@ -132,7 +132,7 @@ function renderHome() {
   const plan = S.todayPlan();
   const page = h('div', { class: 'page' });
   const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-  page.append(h('div', { class: 'top' }, h('h1', {}, 'Heute'), h('span', { class: 'muted' }, today)));
+  page.append(h('img', { class: 'home-logo', src: 'icons/logo.png', alt: 'Jabbynator' }), h('div', { class: 'top' }, h('h1', {}, 'Heute'), h('span', { class: 'muted' }, today)));
 
   if (state.active) {
     page.append(h('div', { class: 'card accent stack' },

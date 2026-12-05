@@ -1,9 +1,9 @@
 // Offline-Cache für die App-Dateien. Bei jeder Änderung VERSION erhöhen.
-const VERSION = 'jabby-v10';
+const VERSION = 'jabby-v11';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/photos.js', 'js/demos.js', 'js/vendor/supabase.js',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png'
 ];
 
 self.addEventListener('install', (e) => {
