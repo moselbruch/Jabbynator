@@ -98,7 +98,7 @@ export function runQuestionnaire() {
     const t = calcTargets(p);
     openSheet('Dein Bedarf', (close) => h('div', { class: 'stack' },
       h('p', { class: 'small muted' }, `Grundumsatz ${t.bmr} kcal · Gesamtbedarf ${t.tdee} kcal · Ziel: ${GOALS.find((g) => g[0] === p.goal)[1]}`),
-      h('div', { class: 'stats' }, MACROS.map(([k, l, u]) => h('div', { class: 'stat' }, h('strong', {}, `${t[k]}`), h('span', { class: 'muted small' }, `${u} ${l}`)))),
+      h('div', { class: 'stats four' }, MACROS.map(([k, , u], i) => h('div', { class: 'stat' }, h('strong', {}, `${t[k]}`), h('span', { class: 'muted small' }, `${u} ${['', 'Eiweiß', 'KH', 'Fett'][i]}`)))),
       h('p', { class: 'small muted' }, 'Berechnet mit der Mifflin-St-Jeor-Formel. Eiweiß ca. 2 g pro kg, Fett mind. 25 % der Kalorien, der Rest Kohlenhydrate. Das ist ein Richtwert, keine medizinische Beratung.'),
       h('button', { class: 'btn primary block big', onclick: () => {
         N().profile = p;
