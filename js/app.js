@@ -1,5 +1,6 @@
 import * as S from './store.js';
 import * as C from './cloud.js';
+import * as F from './nutrition.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -18,6 +19,7 @@ const isStandalone = () => window.navigator.standalone === true || matchMedia('(
 const routes = {
   '': renderHome,
   training: renderTraining,
+  food: () => F.renderFood(),
   progress: renderProgress,
   settings: renderSettings,
   plan: renderPlan,
@@ -29,7 +31,7 @@ function render() {
   if (C.enabled && !C.user) return paint(renderAuth(), 'home');
   if (!state.setupDone) return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
-  const tab = { '': 'home', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
+  const tab = { '': 'home', food: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
   paint(fn(arg), tab);
 }
 
@@ -834,6 +836,7 @@ function editSupp(s) {
 // ---------------- Start ----------------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+F.setRerender(() => render());
 C.setOnChange((what) => {
   if (what === 'recovery') return askNewPassword();
   const sheetOpen = !document.getElementById('sheet').hidden;

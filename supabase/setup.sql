@@ -116,3 +116,12 @@ grant execute on function public.set_blocked(uuid, boolean) to authenticated;
 grant usage on schema public to authenticated;
 grant select, insert, update on public.user_data to authenticated;
 grant select on public.profiles to authenticated;
+
+-- KI-Nutzung pro Tag (für das Tageslimit; nur die Edge Function schreibt hier).
+create table if not exists public.ai_usage (
+  user_id uuid references auth.users on delete cascade,
+  day date not null,
+  count int not null default 0,
+  primary key (user_id, day)
+);
+alter table public.ai_usage enable row level security;

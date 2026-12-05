@@ -1,0 +1,117 @@
+// Supabase Edge Function "analyze-food":
+// Schätzt Nährwerte aus einem Foto oder einer Textbeschreibung mit Claude.
+// Benötigt das Secret ANTHROPIC_API_KEY. SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const DAILY_LIMIT = 30;
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["is_food", "title", "items", "note"],
+  properties: {
+    is_food: { type: "boolean", description: "false, wenn auf dem Bild bzw. im Text kein Essen oder Getränk ist" },
+    title: { type: "string", description: "Kurzer deutscher Name der Mahlzeit, z. B. 'Hähnchen mit Reis'" },
+    note: { type: "string", description: "Ein kurzer Satz zur Unsicherheit der Schätzung, auf Deutsch" },
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "grams", "kcal", "protein", "carbs", "fat"],
+        properties: {
+          name: { type: "string" },
+          grams: { type: "number", description: "geschätzte Menge in g (bei Getränken ml)" },
+          kcal: { type: "number" },
+          protein: { type: "number", description: "g" },
+          carbs: { type: "number", description: "g" },
+          fat: { type: "number", description: "g" },
+        },
+      },
+    },
+  },
+};
+
+const SYSTEM = `Du bist ein Ernährungsassistent in einer deutschen Fitness-App.
+Du schätzt aus einem Foto oder einer kurzen Beschreibung, was gegessen wurde, und gibst für jede erkennbare Komponente Menge und Nährwerte an.
+Schätze Portionsgrößen anhand von Teller, Besteck und Verpackungen realistisch. Berücksichtige sichtbares Öl, Soßen und Toppings.
+Wenn der Nutzer Mengen nennt, übernimm sie genau. Nutze übliche Nährwerttabellen (z. B. BLS, USDA).
+Antworte nur mit dem verlangten JSON. Namen auf Deutsch.`;
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "Nur POST" }, 405);
+
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const token = (req.headers.get("Authorization") || "").replace("Bearer ", "");
+  const { data: userData, error: authError } = await admin.auth.getUser(token);
+  if (authError || !userData.user) return json({ error: "Bitte melde dich an." }, 401);
+  const userId = userData.user.id;
+
+  const { data: profile } = await admin.from("profiles").select("is_admin, blocked").eq("id", userId).maybeSingle();
+  if (!profile || profile.blocked) return json({ error: "Kein Zugriff." }, 403);
+
+  // Tageslimit (Admins ohne Limit)
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: usage } = await admin.from("ai_usage").select("count").eq("user_id", userId).eq("day", today).maybeSingle();
+  const used = usage?.count ?? 0;
+  if (!profile.is_admin && used >= DAILY_LIMIT) {
+    return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
+  }
+
+  let body: { image?: string; mediaType?: string; text?: string };
+  try { body = await req.json(); } catch { return json({ error: "Ungültige Anfrage." }, 400); }
+  if (!body.image && !body.text) return json({ error: "Foto oder Text fehlt." }, 400);
+  if (body.image && body.image.length > 7_000_000) return json({ error: "Foto ist zu groß." }, 413);
+
+  // deno-lint-ignore no-explicit-any
+  const content: any[] = [];
+  if (body.image) {
+    content.push({
+      type: "image",
+      source: { type: "base64", media_type: body.mediaType || "image/jpeg", data: body.image },
+    });
+  }
+  content.push({
+    type: "text",
+    text: body.text
+      ? `Beschreibung des Nutzers: ${body.text.slice(0, 1000)}`
+      : "Was ist auf diesem Foto zu essen oder zu trinken? Schätze Mengen und Nährwerte.",
+  });
+
+  const client = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+  try {
+    // deno-lint-ignore no-explicit-any
+    const response: any = await client.beta.messages.create({
+      model: "claude-opus-5-5",
+      max_tokens: 4000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system: SYSTEM,
+      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+      messages: [{ role: "user", content }],
+    } as any);
+
+    if (response.stop_reason === "refusal") return json({ error: "Die KI konnte dieses Bild nicht auswerten." }, 422);
+    const textBlock = response.content.find((b: { type: string }) => b.type === "text");
+    if (!textBlock || textBlock.type !== "text") return json({ error: "Keine Antwort von der KI." }, 502);
+    const result = JSON.parse(textBlock.text);
+
+    await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + 1 });
+    return json(result);
+  } catch (e) {
+    if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
+    if (e instanceof Anthropic.AuthenticationError) return json({ error: "KI-Schlüssel fehlt oder ist ungültig." }, 500);
+    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}).` }, 502);
+    console.error(e);
+    return json({ error: "Unbekannter Fehler bei der KI." }, 500);
+  }
+});

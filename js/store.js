@@ -81,6 +81,20 @@ export function merge(a, b) {
   out.suppLog = { ...older.suppLog };
   for (const [d, ids] of Object.entries(newer.suppLog || {})) out.suppLog[d] = [...new Set([...(out.suppLog[d] || []), ...ids])];
   if (out.active && sessions.has(out.active.id)) out.active = null;
+  if (older.nutrition || newer.nutrition) {
+    const on = older.nutrition || { log: [], favorites: [] };
+    const nn = newer.nutrition || { log: [], favorites: [] };
+    const log = new Map();
+    for (const e of [...on.log, ...nn.log]) {
+      const prev = log.get(e.id);
+      if (!prev || (e.updatedAt || e.ts) >= (prev.updatedAt || prev.ts)) log.set(e.id, e);
+    }
+    out.nutrition = {
+      ...on, ...nn,
+      log: [...log.values()].sort((x, y) => x.ts - y.ts),
+      favorites: [...new Set([...(on.favorites || []), ...(nn.favorites || [])])],
+    };
+  }
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return out;
 }
