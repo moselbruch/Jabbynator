@@ -111,3 +111,8 @@ revoke all on function public.set_blocked(uuid, boolean) from anon;
 grant execute on function public.create_invite() to authenticated;
 grant execute on function public.list_users() to authenticated;
 grant execute on function public.set_blocked(uuid, boolean) to authenticated;
+
+-- Tabellenrechte für angemeldete Nutzer (die Zeilen-Regeln oben schränken weiter ein).
+grant usage on schema public to authenticated;
+grant select, insert, update on public.user_data to authenticated;
+grant select on public.profiles to authenticated;
