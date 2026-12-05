@@ -7,7 +7,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.3';
+const VERSION = '1.4';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -553,20 +553,74 @@ function renderProgress(arg) {
   return page;
 }
 
+let calOffset = 0; // Monate zurück/vor
+
 function calendar() {
-  const days = new Map();
-  state.sessions.forEach((s) => days.set(dayKey(s.start), s.dayName));
+  const byDay = new Map();
+  state.sessions.forEach((s) => { const k = dayKey(s.start); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(s); });
   const today = new Date();
-  const start = new Date(today);
-  start.setDate(start.getDate() - 34 - ((today.getDay() + 6) % 7));
+  const todayK = dayKey(today);
+  const w = S.week();
+  const month = new Date(today.getFullYear(), today.getMonth() + calOffset, 1);
+  const start = new Date(month);
+  start.setDate(1 - ((month.getDay() + 6) % 7));
   const grid = h('div', { class: 'cal' }, ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d) => h('div', { class: 'cal-h' }, d)));
-  for (let d = new Date(start); d <= today || d.getDay() !== 1; d.setDate(d.getDate() + 1)) {
+  for (let d = new Date(start); d.getMonth() === month.getMonth() || d < month || d.getDay() !== 1; d.setDate(d.getDate() + 1)) {
     const k = dayKey(d);
-    const name = days.get(k);
-    grid.append(h('div', { class: `cal-d ${name ? 'on' : ''} ${k === dayKey() ? 'today' : ''} ${d > today ? 'future' : ''}`, title: name || '' }, d.getDate()));
+    const done = byDay.get(k);
+    const future = k > todayK;
+    const planned = (future || k === todayK) && !done && S.dayById(w[S.weekdayIndex(d)]);
+    const other = d.getMonth() !== month.getMonth();
+    const day = new Date(d);
+    grid.append(h('button', {
+      class: `cal-d ${done ? 'on' : ''} ${planned ? 'planned' : ''} ${k === todayK ? 'today' : ''} ${other ? 'other' : ''}`,
+      onclick: () => showDay(day),
+    }, d.getDate()));
   }
   const n = state.sessions.filter((s) => S.daysBetween(s.start, today) < 28).length;
-  return h('div', { class: 'card stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Kalender'), h('span', { class: 'muted small' }, `${n} Trainings in 4 Wochen`)), grid);
+  const title = month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row between' },
+      h('button', { class: 'btn icon', onclick: () => { calOffset--; render(); } }, '‹'),
+      h('h2', {}, title),
+      h('button', { class: 'btn icon', onclick: () => { calOffset++; render(); } }, '›')),
+    grid,
+    h('div', { class: 'cal-legend small muted' },
+      h('span', {}, h('i', { class: 'dot on' }), ' trainiert'), h('span', {}, h('i', { class: 'dot planned' }), ' geplant'),
+      h('span', {}, `${n} ${n === 1 ? 'Training' : 'Trainings'} in 4 Wochen`)));
+}
+
+function showDay(date) {
+  const k = dayKey(date);
+  const sessions = state.sessions.filter((s) => dayKey(s.start) === k);
+  const title = new Date(date).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+  const body = h('div', { class: 'stack' });
+  if (sessions.length) {
+    sessions.forEach((s) => {
+      const mins = s.end ? Math.round((s.end - s.start) / 60000) : null;
+      body.append(h('div', { class: 'card inner stack' },
+        h('div', { class: 'row between' }, h('h3', {}, s.dayName), h('span', { class: 'muted small' },
+          `${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${mins ? ` · ${mins} Min.` : ''}`)),
+        s.entries.map((e) => h('div', { class: 'day-ex' },
+          h('div', {}, ex(e.exId)?.name || '?'),
+          h('div', { class: 'muted small' }, histLine(e) || 'keine Sätze')))));
+    });
+  }
+  const isFutureOrToday = k >= dayKey();
+  const plannedDay = S.dayById(S.week()[S.weekdayIndex(date)]);
+  if (!sessions.length || (k === dayKey() && !sessions.some((s) => s.dayId === plannedDay?.id))) {
+    if (plannedDay) {
+      body.append(h('div', { class: 'card inner stack' },
+        h('div', { class: 'muted small' }, isFutureOrToday ? 'Geplant' : 'War geplant, aber nicht trainiert'),
+        h('h3', {}, plannedDay.name),
+        plannedDay.items.map((it) => h('div', { class: 'day-ex' }, h('div', {}, ex(it.exId)?.name || '?'),
+          h('div', { class: 'muted small' }, ex(it.exId)?.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`))),
+        k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: () => { closeSheet(); start(plannedDay.id); } }, 'Jetzt starten') : null));
+    } else if (!sessions.length) {
+      body.append(h('p', { class: 'muted' }, 'Ruhetag laut Plan.'));
+    }
+  }
+  openSheet(title, body);
 }
 
 function bodyweightProgress() {

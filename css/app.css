@@ -214,3 +214,14 @@ body.timer-on { padding-bottom: calc(150px + var(--safe-b)); }
 .stats.four strong { font-size: 19px; }
 .weekday .wd { width: 40px; height: 40px; border-radius: 12px; background: var(--btn); display: grid; place-items: center; font-weight: 700; flex: none; }
 .weekday.today .wd { background: var(--accent); color: #fff; }
+button.cal-d { appearance: none; border: 0; color: inherit; font: inherit; font-size: 13px; padding: 0; }
+.cal-d.planned { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); font-weight: 600; }
+.cal-d.other { opacity: .35; }
+.cal-d.future { opacity: 1; }
+.cal-legend { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.cal-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+.cal-legend .dot.on { background: var(--accent); }
+.cal-legend .dot.planned { box-shadow: inset 0 0 0 2px var(--accent); }
+.card.inner { background: var(--bg); box-shadow: none; }
+.day-ex { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.day-ex:last-child { border-bottom: 0; }
