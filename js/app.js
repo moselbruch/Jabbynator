@@ -1,13 +1,14 @@
 import * as S from './store.js';
 import * as C from './cloud.js';
 import * as F from './nutrition.js';
+import * as P from './photos.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.4';
+const VERSION = '1.5';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -549,6 +550,7 @@ function renderProgress(arg) {
     h('div', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'muted small' }, `${fmtDate(last.date)}: ${histLine(last.entry)}`)),
     S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : null, h('span', { class: 'muted' }, '›'))));
   page.append(card);
+  page.append(P.photosCard());
   page.append(bodyweightProgress());
   return page;
 }
@@ -925,6 +927,7 @@ if ('serviceWorker' in navigator) {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 F.setRerender(() => render());
+P.setRerender(() => { if (location.hash.startsWith('#/progress') && document.getElementById('sheet').hidden) render(); });
 C.setOnChange((what) => {
   if (what === 'recovery') return askNewPassword();
   const sheetOpen = !document.getElementById('sheet').hidden;

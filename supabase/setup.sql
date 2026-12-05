@@ -125,3 +125,5 @@ create table if not exists public.ai_usage (
   primary key (user_id, day)
 );
 alter table public.ai_usage enable row level security;
+
+-- Fortschrittsfotos: siehe photos.sql

@@ -225,3 +225,13 @@ button.cal-d { appearance: none; border: 0; color: inherit; font: inherit; font-
 .card.inner { background: var(--bg); box-shadow: none; }
 .day-ex { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .day-ex:last-child { border-bottom: 0; }
+
+/* Fortschrittsfotos */
+.photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.photo { appearance: none; border: 0; padding: 0; background: none; color: inherit; font: inherit; display: flex; flex-direction: column; gap: 4px; }
+.photo img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; background: var(--btn); }
+.photo span { font-size: 11px; color: var(--muted); text-align: center; }
+.photo-full { width: 100%; border-radius: 14px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.compare img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; background: var(--btn); }
+.compare select { font-size: 14px; padding: 8px; min-height: 40px; }
