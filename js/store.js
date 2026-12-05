@@ -93,6 +93,7 @@ export function merge(a, b) {
       ...on, ...nn,
       log: [...log.values()].sort((x, y) => x.ts - y.ts),
       favorites: [...new Set([...(on.favorites || []), ...(nn.favorites || [])])],
+      water: { ...(on.water || {}), ...(nn.water || {}) },
     };
   }
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);

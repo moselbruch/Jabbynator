@@ -279,3 +279,9 @@ body.demo-f1 .demo img:nth-child(2) { opacity: 1; }
 .ok { color: #16a34a; }
 .list-row.today { font-weight: 600; }
 .center { text-align: center; }
+
+/* Wasser */
+.fill.water { background: #3b82f6; }
+.fill.water.done { background: var(--ok, #16a34a); }
+.water-btns { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
+.water-btns .btn { white-space: nowrap; }

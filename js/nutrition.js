@@ -162,6 +162,8 @@ export function renderFood() {
         h('div', { class: 'bar' }, h('div', { class: `fill ${key} ${over ? 'over' : ''}`, style: `width:${pct}%` })));
     })));
 
+  page.append(waterCard(k));
+
   page.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary big grow', onclick: () => takePhoto(k) }, '📷 Foto'),
     h('button', { class: 'btn big', onclick: () => describeText(k) }, '✍️ Text'),
@@ -365,4 +367,39 @@ async function shrinkImage(file) {
   };
   const big = draw(1024, 0.8);
   return { data: big.split(',')[1], thumb: draw(72, 0.55) };
+}
+
+
+// ---------- Wasser ----------
+const fmtL = (ml) => `${(ml / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} l`;
+function waterGoal() {
+  const n = N();
+  if (n.waterGoal) return n.waterGoal;
+  const bw = state.bodyweight[state.bodyweight.length - 1];
+  const kg = (bw && bw.kg) || (n.profile && n.profile.weight) || 80;
+  return Math.round((kg * 35) / 250) * 250; // ca. 35 ml pro kg, auf 250 ml gerundet
+}
+function addWater(k, ml) {
+  const n = N();
+  n.water = { ...(n.water || {}) };
+  n.water[k] = Math.max(0, (n.water[k] || 0) + ml);
+  const old = dayKey(new Date(Date.now() - 120 * 864e5));
+  for (const key of Object.keys(n.water)) if (key < old) delete n.water[key];
+  save();
+  rerender();
+}
+function waterCard(k) {
+  const goal = waterGoal();
+  const ml = (N().water || {})[k] || 0;
+  const pct = Math.min(100, (ml / goal) * 100);
+  return h('div', { class: 'card stack water' },
+    h('div', { class: 'row between' },
+      h('span', { class: 'strong' }, '💧 Wasser'),
+      h('button', { class: 'plain small', onclick: () => askNumber('Tagesziel Wasser', goal / 1000, (v) => { if (v) { N().waterGoal = Math.round(v * 1000); save(); rerender(); } }, { unit: 'Liter' }) },
+        h('strong', {}, fmtL(ml)), ` / ${fmtL(goal)} `, h('span', { class: 'muted' }, ml >= goal ? '✓ geschafft' : `· noch ${fmtL(goal - ml)}`))),
+    h('div', { class: 'bar' }, h('div', { class: `fill water ${ml >= goal ? 'done' : ''}`, style: `width:${pct}%` })),
+    h('div', { class: 'water-btns' },
+      h('button', { class: 'btn', onclick: () => addWater(k, 250) }, '🥛 +250 ml'),
+      h('button', { class: 'btn', onclick: () => addWater(k, 500) }, '🍶 +500 ml'),
+      h('button', { class: 'btn icon', 'aria-label': 'Rückgängig', disabled: !ml, onclick: () => addWater(k, -250) }, '−')));
 }
