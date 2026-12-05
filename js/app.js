@@ -4,13 +4,14 @@ import * as F from './nutrition.js';
 import * as P from './photos.js';
 import * as D from './demos.js';
 import * as AI from './aiplan.js';
+import * as B from './buddy.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.12';
+const VERSION = '1.13';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -23,6 +24,7 @@ const routes = {
   '': renderHome,
   training: renderTraining,
   food: () => F.renderFood(),
+  buddy: (id) => B.renderBuddy(id),
   progress: renderProgress,
   settings: renderSettings,
   plan: renderPlan,
@@ -168,6 +170,7 @@ function renderHome() {
       h('button', { class: 'btn primary block', onclick: () => go('#/plan') }, 'Plan bearbeiten')));
   }
 
+  page.append(B.homeCard() || '');
   page.append(suppToday());
   page.append(bodyweightCard());
   page.append(installHint());
@@ -585,7 +588,7 @@ function calendar() {
       onclick: () => showDay(day),
     }, done ? [h('span', { class: 'cal-n' }, d.getDate()), h('span', { class: 'cal-check' }, '✓')] : d.getDate()));
   }
-  const streak = trainingStreak(byDay);
+  const streak = S.streak();
   const n = state.sessions.filter((s) => S.daysBetween(s.start, today) < 28).length;
   const title = month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return h('div', { class: 'card stack' },
@@ -601,24 +604,6 @@ function calendar() {
     h('div', { class: 'cal-legend small muted' },
       h('span', {}, h('i', { class: 'dot on' }), ' trainiert'), h('span', {}, h('i', { class: 'dot planned' }), ' geplant'),
       h('span', {}, `${n} ${n === 1 ? 'Training' : 'Trainings'} in 4 Wochen`)));
-}
-
-// Serie: geplante Trainingstage in Folge erledigt. Ein verpasster geplanter Tag setzt auf 0.
-// Ruhetage unterbrechen nicht; Extra-Trainings an Ruhetagen zählen mit.
-function trainingStreak(byDay) {
-  if (!state.sessions.length) return 0;
-  const w = S.week();
-  const first = dayKey(state.sessions.reduce((m, s) => Math.min(m, s.start), Infinity));
-  let count = 0;
-  const d = new Date();
-  for (let i = 0; i < 3660; i++, d.setDate(d.getDate() - 1)) {
-    const k = dayKey(d);
-    if (k < first) break;
-    if (byDay.has(k)) { count++; continue; }
-    const planned = S.dayById(w[S.weekdayIndex(d)]);
-    if (planned && i > 0) break; // heute zählt erst als verpasst, wenn der Tag vorbei ist
-  }
-  return count;
 }
 
 function showDay(date) {
@@ -708,6 +693,7 @@ function renderSettings() {
     h('button', { class: 'list-row', onclick: () => askTime('Erinnerung abends', 'remindEvening') }, h('span', { class: 'grow' }, '🔔 Erinnerung abends'), h('span', { class: 'muted' }, st.remindEvening)),
     h('p', { class: 'small muted' }, 'Push-Erinnerungen werden mit dem Login freigeschaltet. Die Uhrzeiten sind schon gespeichert.')));
   if (C.user) page.append(accountCard());
+  if (C.user) page.append(B.settingsRow());
   if (C.profile && C.profile.is_admin) page.append(adminCard());
   page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Daten'),
     h('p', { class: 'small muted' }, C.user ? 'Deine Daten werden automatisch in deinem Konto gesichert. Zusätzlich kannst du eine Backup-Datei speichern.' : 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei.'),
@@ -967,9 +953,11 @@ if ('serviceWorker' in navigator) {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 F.setRerender(() => render());
 AI.setRerender(render);
+B.setRerender(() => { if (document.getElementById('sheet').hidden && (location.hash === '' || location.hash === '#/' || location.hash.startsWith('#/buddy') || location.hash.startsWith('#/settings'))) render(); });
 P.setRerender(() => { if (location.hash.startsWith('#/progress') && document.getElementById('sheet').hidden) render(); });
 C.setOnChange((what) => {
   if (what === 'recovery') return askNewPassword();
+  if (what === 'auth') { B.reset(); B.handleLink(); }
   const sheetOpen = !document.getElementById('sheet').hidden;
   if (what === 'sync' || what === 'profile') { if (location.hash.startsWith('#/settings') && !sheetOpen) render(); return; }
   if (!sheetOpen) render();
@@ -977,6 +965,7 @@ C.setOnChange((what) => {
 C.init().catch((e) => console.error(e)).finally(() => {
   if (location.search.includes('invite=')) window.history.replaceState(null, '', location.pathname + location.hash);
   render();
+  B.handleLink();
 });
 // Laufzeit im Training-Kopf aktualisieren
 setInterval(() => { if (state.active && location.hash === '#/training' && document.getElementById('sheet').hidden) render(); }, 60000);

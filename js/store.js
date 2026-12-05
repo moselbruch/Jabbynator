@@ -243,6 +243,24 @@ export function week() {
   return w;
 }
 
+// Serie: geplante Trainingstage in Folge erledigt. Ein verpasster geplanter Tag setzt auf 0.
+// Ruhetage unterbrechen nicht; Extra-Trainings an Ruhetagen zählen mit.
+export function streak() {
+  if (!state.sessions.length) return 0;
+  const w = week();
+  const done = new Set(state.sessions.map((s) => dayKey(s.start)));
+  const first = dayKey(state.sessions.reduce((m, s) => Math.min(m, s.start), Infinity));
+  let count = 0;
+  const d = new Date();
+  for (let i = 0; i < 3660; i++, d.setDate(d.getDate() - 1)) {
+    const k = dayKey(d);
+    if (k < first) break;
+    if (done.has(k)) { count++; continue; }
+    if (dayById(w[weekdayIndex(d)]) && i > 0) break; // heute zählt erst als verpasst, wenn der Tag vorbei ist
+  }
+  return count;
+}
+
 export const dayById = (id) => state.days.find((d) => d.id === id) || null;
 
 /** Was steht heute an? -> {restToday, today (Einheit|null), next (nächste Einheit), doneToday} */

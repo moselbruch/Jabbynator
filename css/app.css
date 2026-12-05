@@ -266,3 +266,13 @@ body.demo-f1 .demo img:nth-child(2) { opacity: 1; }
 .wd-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .wd-pick .btn { padding: 12px 0; min-width: 0; }
 .ai-card { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* Buddys */
+.buddy-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line, rgba(127,127,127,.2)); }
+.buddy-row a { color: inherit; text-decoration: none; gap: 8px; }
+.buddy-row .pill { margin-left: 8px; }
+.buddy-msg { gap: 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.btn.motivate { background: color-mix(in srgb, var(--accent) 16%, var(--card, transparent)); color: var(--accent); font-weight: 600; }
+.ok { color: #16a34a; }
+.list-row.today { font-weight: 600; }
+.center { text-align: center; }
