@@ -7,30 +7,59 @@ import * as C from './cloud.js';
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
 
-const GOALS = [['muscle', 'Muskelaufbau', 'Mehr Muskeln, sichtbare Form'], ['strength', 'Kraft', 'Schwerer heben, weniger Wiederholungen'], ['fatloss', 'Fett verlieren', 'Muskeln halten, Körperfett senken'], ['fitness', 'Fit & gesund', 'Allgemeine Fitness, Ausdauer']];
+const SEX = [['m', 'Mann'], ['f', 'Frau']];
+const AGES = [['u18', 'Unter 18'], ['18', '18 bis 29'], ['30', '30 bis 44'], ['45', '45 bis 59'], ['60', '60 oder älter']];
+const GOALS_M = [['muscle', 'Muskelaufbau', 'Mehr Muskeln, sichtbare Form'], ['strength', 'Kraft', 'Schwerer heben, weniger Wiederholungen'], ['fatloss', 'Fett verlieren', 'Muskeln halten, Körperfett senken'], ['fitness', 'Fit & gesund', 'Allgemeine Fitness, Ausdauer']];
+const GOALS_F = [['tone', 'Straffen & formen', 'Definierter Körper, Muskeln aufbauen'], ['fatloss', 'Abnehmen', 'Körperfett senken, Muskeln halten'], ['strength', 'Kraft', 'Stärker werden'], ['fitness', 'Fit & gesund', 'Allgemeine Fitness, Ausdauer']];
+const FOCUS_M = [['balanced', 'Ausgewogen', 'Ganzer Körper gleichmäßig'], ['chest_arms', 'Brust & Arme'], ['vshape', 'Rücken & Schultern', 'Breites Kreuz, V-Form'], ['legs', 'Beine']];
+const FOCUS_F = [['balanced', 'Ausgewogen', 'Ganzer Körper gleichmäßig'], ['glutes', 'Po & Beine'], ['core', 'Bauch & Taille'], ['upper', 'Oberkörper & Haltung', 'Arme, Rücken, Schultern']];
+const PHASE_F = [['none', 'Nein'], ['pregnant', 'Ich bin schwanger'], ['postpartum', 'Geburt in den letzten 12 Monaten']];
 const LEVELS = [['beginner', 'Anfänger', 'unter 1 Jahr Training'], ['intermediate', 'Fortgeschritten', '1 bis 3 Jahre'], ['advanced', 'Erfahren', 'über 3 Jahre']];
-const MINUTES = [[45, '45 Minuten'], [60, '60 Minuten'], [90, '90 Minuten']];
+const MINUTES = [[30, '30 Minuten'], [45, '45 Minuten'], [60, '60 Minuten'], [90, '90 Minuten']];
 const EQUIP = [['gym', 'Fitnessstudio', 'Geräte, Kabelzug, Hanteln'], ['dumbbells', 'Zuhause mit Kurzhanteln', 'Kurzhanteln und Bank'], ['bodyweight', 'Nur Körpergewicht', 'evtl. Klimmzugstange']];
+const CARDIO = [['none', 'Kein Cardio'], ['after', 'Kurz nach dem Krafttraining', '10 bis 20 Minuten'], ['days', 'Eigene Cardio-Einheiten', 'z. B. Laufband, Rad, Schwimmen']];
+const PAINS = [['knee', 'Knie'], ['back', 'Unterer Rücken'], ['shoulder', 'Schulter'], ['elbow', 'Ellbogen / Handgelenk'], ['hip', 'Hüfte'], ['neck', 'Nacken']];
+const TXT = {
+  sex: { m: 'Mann', f: 'Frau' }, age: { u18: 'unter 18 Jahre', 18: '18–29 Jahre', 30: '30–44 Jahre', 45: '45–59 Jahre', 60: '60+ Jahre' },
+  goal: { tone: 'Straffen & formen (Muskelaufbau, definiert)' },
+  focus: { balanced: 'ausgewogen', chest_arms: 'Brust & Arme', vshape: 'Rücken & Schultern (V-Form)', legs: 'Beine', glutes: 'Po & Beine', core: 'Bauch & Taille', upper: 'Oberkörper & Haltung' },
+  phase: { pregnant: 'SCHWANGER: nur schwangerschaftsgeeignete Übungen, keine Bauchlage/Rückenlage ab 2. Trimester, kein Pressen, moderate Intensität', postpartum: 'Geburt in den letzten 12 Monaten: Beckenboden/Rektusdiastase beachten, sanft steigern' },
+  cardio: { none: 'kein Cardio', after: '10–20 Min Cardio nach dem Krafttraining', days: 'eigene Cardio-Einheiten einplanen' },
+  pain: Object.fromEntries(PAINS),
+};
 
 export function canUse() { return C.enabled && !!C.user; }
 
 export function runPlanWizard() {
   if (!canUse()) return toast('Bitte zuerst anmelden.');
-  const a = Object.assign({ goal: 'muscle', level: 'intermediate', days: ['Montag', 'Mittwoch', 'Freitag'], minutes: 60, equipment: 'gym', extra: '' }, state.aiPlanAnswers || {});
+  const a = Object.assign({ sex: null, age: '30', goal: 'muscle', focus: 'balanced', phase: 'none', level: 'intermediate', days: ['Montag', 'Mittwoch', 'Freitag'], minutes: 60, equipment: 'gym', cardio: 'after', pains: [], extra: '' }, state.aiPlanAnswers || {});
+  if (!Array.isArray(a.pains)) a.pains = [];
+  const isF = () => a.sex === 'f';
   const steps = [
-    () => choice('Was ist dein Ziel?', GOALS, 'goal'),
-    () => choice('Wie viel Trainingserfahrung hast du?', LEVELS, 'level'),
-    weekdays,
-    () => choice('Wie lange soll ein Training dauern?', MINUTES, 'minutes'),
-    () => choice('Wo trainierst du?', EQUIP, 'equipment'),
-    extra,
+    { run: () => choice('Bist du ein Mann oder eine Frau?', SEX, 'sex', 'Damit Übungsauswahl und Schwerpunkte passen.') },
+    { run: () => choice('Wie alt bist du?', AGES, 'age') },
+    { when: () => a.sex !== 'm', run: () => choice('Bist du schwanger oder hattest du kürzlich eine Geburt?', PHASE_F, 'phase', 'Dann plant die KI besonders schonend. Sprich das Training bitte mit deiner Ärztin oder Hebamme ab.') },
+    { run: () => choice('Was ist dein Ziel?', isF() ? GOALS_F : GOALS_M, 'goal') },
+    { run: () => choice('Worauf soll der Schwerpunkt liegen?', isF() ? FOCUS_F : FOCUS_M, 'focus') },
+    { run: () => choice('Wie viel Trainingserfahrung hast du?', LEVELS, 'level') },
+    { run: weekdays },
+    { run: () => choice('Wie lange soll ein Training dauern?', MINUTES, 'minutes') },
+    { run: () => choice('Wo trainierst du?', EQUIP, 'equipment') },
+    { run: () => choice('Möchtest du Cardio im Plan?', CARDIO, 'cardio') },
+    { run: pains },
+    { run: extra },
   ];
-  let i = 0;
-  const next = () => (i < steps.length ? steps[i++]() : generate(a));
+  let i = 0; let q = 0;
+  const total = () => steps.filter((st) => !st.when || st.when()).length;
+  const next = () => {
+    while (i < steps.length) { const st = steps[i++]; if (!st.when || st.when()) { q++; return st.run(); } }
+    return generate(a);
+  };
   const header = (title, hint) => h('div', { class: 'stack' },
-    h('div', { class: 'small muted' }, `Frage ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
-  function choice(title, opts, key) {
-    openSheet('Plan mit KI', (close) => h('div', { class: 'stack' }, header(title),
+    h('div', { class: 'small muted' }, `Frage ${q} von ${total()}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
+  function choice(title, opts, key, hint) {
+    if (!opts.some(([v]) => v === a[key])) a[key] = null;
+    openSheet('Plan mit KI', (close) => h('div', { class: 'stack' }, header(title, hint),
       opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => { a[key] = v; close(); next(); } },
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
@@ -46,14 +75,41 @@ export function runPlanWizard() {
         h('button', { class: 'btn primary block', onclick: () => { if (!a.days.length) return toast('Bitte mindestens einen Tag wählen'); close(); next(); } }, 'Weiter'));
     });
   }
+  function pains() {
+    openSheet('Plan mit KI', (close) => {
+      const wrap = h('div', { class: 'stack' });
+      const draw = () => wrap.replaceChildren(
+        h('button', { class: `btn block left choice ${!a.pains.length ? 'sel' : ''}`, onclick: () => { a.pains = []; draw(); } }, 'Keine Beschwerden'),
+        ...PAINS.map(([v, label]) => h('button', { class: `btn block left choice ${a.pains.includes(v) ? 'sel' : ''}`, onclick: () => { a.pains = a.pains.includes(v) ? a.pains.filter((x) => x !== v) : [...a.pains, v]; draw(); } },
+          h('span', { class: 'grow' }, label), a.pains.includes(v) ? '✓' : '')));
+      draw();
+      return h('div', { class: 'stack' }, header('Hast du Beschwerden oder alte Verletzungen?', 'Mehrere möglich. Die KI wählt dann schonende Übungen.'), wrap,
+        h('button', { class: 'btn primary block', onclick: () => { close(); next(); } }, 'Weiter'));
+    });
+  }
   function extra() {
     openSheet('Plan mit KI', (close) => {
-      const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. Schwerpunkt Schultern, Knieprobleme, keine Kniebeugen' }, a.extra || '');
-      return h('div', { class: 'stack' }, header('Gibt es Besonderheiten?', 'Optional: Schwerpunkt, Verletzungen, Lieblingsübungen.'), ta,
+      const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. Lieblingsübungen, keine Kniebeugen, Wettkampf im Mai' }, a.extra || '');
+      return h('div', { class: 'stack' }, header('Sonst noch etwas?', 'Optional: Lieblingsübungen, Übungen, die du nicht magst, besondere Ziele.'), ta,
         h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
     });
   }
   next();
+}
+
+// Profil als Text für die KI (funktioniert auch mit der bisherigen Server-Funktion)
+function profileText(a) {
+  const parts = [
+    `Person: ${TXT.sex[a.sex] || 'k. A.'}, ${TXT.age[a.age] || 'Alter k. A.'}`,
+    a.sex === 'f' && TXT.phase[a.phase] ? TXT.phase[a.phase] : null,
+    TXT.goal[a.goal] ? `Ziel genauer: ${TXT.goal[a.goal]}` : null,
+    `Schwerpunkt: ${TXT.focus[a.focus] || 'ausgewogen'}`,
+    `Cardio: ${TXT.cardio[a.cardio] || 'nach Ermessen'}`,
+    `Beschwerden: ${a.pains.length ? a.pains.map((p) => TXT.pain[p]).join(', ') + ' (schonende Alternativen wählen)' : 'keine'}`,
+    a.age === 'u18' ? 'Minderjährig: Technik vor Gewicht, keine Maximalversuche' : null,
+    a.extra ? `Wünsche: ${a.extra}` : null,
+  ];
+  return parts.filter(Boolean).join('. ').slice(0, 590);
 }
 
 async function generate(a) {
@@ -62,7 +118,7 @@ async function generate(a) {
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
   try {
     const known = [...new Set(Object.values(state.exercises).map((e) => e.name))];
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, known } });
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, goal: a.goal === 'tone' ? 'muscle' : a.goal, extra: profileText(a), known } });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
       try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
