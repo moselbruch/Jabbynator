@@ -1,4 +1,5 @@
 import * as S from './store.js';
+import * as C from './cloud.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -25,6 +26,7 @@ const routes = {
 
 function render() {
   const [, name = '', arg] = location.hash.split('/');
+  if (C.enabled && !C.user) return paint(renderAuth(), 'home');
   if (!state.setupDone) return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
   const tab = { '': 'home', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
@@ -35,6 +37,7 @@ function paint(node, tab) {
   const y = view.dataset.route === location.hash ? window.scrollY : 0;
   view.dataset.route = location.hash;
   view.replaceChildren(node);
+  document.getElementById('tabs').hidden = C.enabled && !C.user;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   window.scrollTo(0, y);
   if (scrollToOpen) {
@@ -46,6 +49,58 @@ function paint(node, tab) {
 
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
 window.addEventListener('hashchange', render);
+
+// ---------------- Anmeldung ----------------
+const inviteCode = new URLSearchParams(location.search).get('invite') || sessionStorage.getItem('invite');
+if (inviteCode) sessionStorage.setItem('invite', inviteCode);
+let authMode = inviteCode ? 'signup' : 'login';
+
+function renderAuth() {
+  const msg = h('p', { class: 'small error' });
+  const field = (l, el) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, l), el);
+  const email = h('input', { class: 'text-input', type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'name@beispiel.de' });
+  const pw = h('input', { class: 'text-input', type: 'password', autocomplete: authMode === 'signup' ? 'new-password' : 'current-password', placeholder: 'mind. 6 Zeichen' });
+  const name = h('input', { class: 'text-input', type: 'text', autocomplete: 'given-name', placeholder: 'Vorname' });
+  const invite = h('input', { class: 'text-input', type: 'text', value: inviteCode || '', placeholder: 'aus deinem Einladungslink' });
+  const busy = async (btn, fn) => {
+    btn.disabled = true; msg.textContent = '';
+    try { await fn(); } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+  };
+  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, 'Jabbynator'));
+  if (authMode === 'login') {
+    const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => { await C.signIn(email.value.trim(), pw.value); render(); }) }, 'Anmelden');
+    page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Anmelden'), field('E-Mail', email), field('Passwort', pw), msg, btn,
+      h('button', { class: 'btn ghost block', onclick: () => busy(btn, async () => {
+        if (!email.value.trim()) throw new Error('Bitte zuerst deine E-Mail eingeben.');
+        await C.resetPassword(email.value.trim());
+        msg.textContent = 'Wir haben dir einen Link zum Zurücksetzen geschickt.';
+      }) }, 'Passwort vergessen?')),
+    h('button', { class: 'btn ghost block', onclick: () => { authMode = 'signup'; render(); } }, 'Neues Konto mit Einladung erstellen'));
+  } else {
+    const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => {
+      if (!name.value.trim()) throw new Error('Bitte gib deinen Namen ein.');
+      const r = await C.signUp(name.value.trim(), email.value.trim(), pw.value, invite.value.trim());
+      sessionStorage.removeItem('invite');
+      if (r.confirm) { authMode = 'login'; render(); toast('Fast fertig: Bestätige den Link in deiner E-Mail.'); }
+      else render();
+    }) }, 'Konto erstellen');
+    page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Konto erstellen'),
+      field('Name', name), field('E-Mail', email), field('Passwort', pw), field('Einladungscode', invite), msg, btn),
+    h('button', { class: 'btn ghost block', onclick: () => { authMode = 'login'; render(); } }, 'Ich habe schon ein Konto'));
+  }
+  page.append(installHint());
+  return page;
+}
+
+function askNewPassword() {
+  openSheet('Neues Passwort', (close) => {
+    const pw = h('input', { class: 'text-input', type: 'password', autocomplete: 'new-password', placeholder: 'mind. 6 Zeichen' });
+    const msg = h('p', { class: 'small error' });
+    return h('div', { class: 'stack' }, pw, msg, h('button', { class: 'btn primary block', onclick: async () => {
+      try { await C.setPassword(pw.value); close(); toast('Passwort geändert'); render(); } catch (e) { msg.textContent = e.message; }
+    } }, 'Speichern'));
+  });
+}
 
 // ---------------- Einrichtung ----------------
 function renderSetup() {
@@ -560,8 +615,10 @@ function renderSettings() {
     h('button', { class: 'list-row', onclick: () => askTime('Erinnerung morgens', 'remindMorning') }, h('span', { class: 'grow' }, '🔔 Erinnerung morgens'), h('span', { class: 'muted' }, st.remindMorning)),
     h('button', { class: 'list-row', onclick: () => askTime('Erinnerung abends', 'remindEvening') }, h('span', { class: 'grow' }, '🔔 Erinnerung abends'), h('span', { class: 'muted' }, st.remindEvening)),
     h('p', { class: 'small muted' }, 'Push-Erinnerungen werden mit dem Login freigeschaltet. Die Uhrzeiten sind schon gespeichert.')));
+  if (C.user) page.append(accountCard());
+  if (C.profile && C.profile.is_admin) page.append(adminCard());
   page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Daten'),
-    h('p', { class: 'small muted' }, 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei, bis der Login mit Online-Speicherung fertig ist.'),
+    h('p', { class: 'small muted' }, C.user ? 'Deine Daten werden automatisch in deinem Konto gesichert. Zusätzlich kannst du eine Backup-Datei speichern.' : 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei.'),
     h('button', { class: 'btn block', onclick: exportBackup }, 'Backup speichern'),
     h('button', { class: 'btn block', onclick: importBackup }, 'Backup wiederherstellen'),
     h('button', { class: 'btn block', onclick: exportCSV }, 'Als Tabelle exportieren (CSV)'),
@@ -569,6 +626,49 @@ function renderSettings() {
   page.append(installHint());
   page.append(h('p', { class: 'small muted center' }, `Jabbynator ${VERSION}`));
   return page;
+}
+
+function accountCard() {
+  const st = C.status;
+  const syncText = !navigator.onLine ? 'Offline: wird synchronisiert, sobald du Empfang hast'
+    : st.syncing ? 'Synchronisiere …'
+    : st.error ? `Fehler: ${st.error}`
+    : st.lastSync ? `Gesichert um ${new Date(st.lastSync).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`
+    : 'Noch nicht synchronisiert';
+  return h('div', { class: 'card stack' }, h('h2', {}, 'Konto'),
+    h('div', {}, h('strong', {}, (C.profile && C.profile.name) || ''), h('div', { class: 'muted small' }, C.user.email)),
+    h('div', { class: `small ${st.error ? 'error' : 'muted'}` }, '☁️ ', syncText),
+    h('button', { class: 'btn block', onclick: () => C.pull() }, 'Jetzt synchronisieren'),
+    h('button', { class: 'btn danger block', onclick: () => confirmSheet('Abmelden?', 'Deine Daten bleiben in deinem Konto gespeichert.', 'Abmelden', async () => { await C.signOut(); render(); }) }, 'Abmelden'));
+}
+
+function adminCard() {
+  const list = h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Lade …'));
+  const loadUsers = async () => {
+    try {
+      const users = await C.listUsers();
+      list.replaceChildren(...users.map((u) => h('div', { class: 'list-row' },
+        h('div', { class: 'grow' }, h('div', {}, u.name || '–', u.is_admin ? h('span', { class: 'pill' }, 'Admin') : null, u.blocked ? h('span', { class: 'pill' }, 'gesperrt') : null),
+          h('div', { class: 'muted small' }, u.email)),
+        !u.is_admin && h('button', { class: `btn small ${u.blocked ? '' : 'danger'}`, onclick: async () => {
+          try { await C.setBlocked(u.id, !u.blocked); loadUsers(); } catch (e) { toast(e.message); }
+        } }, u.blocked ? 'Freigeben' : 'Sperren'))));
+    } catch (e) { list.replaceChildren(h('p', { class: 'small error' }, e.message)); }
+  };
+  loadUsers();
+  return h('div', { class: 'card stack' }, h('h2', {}, 'Admin'),
+    h('p', { class: 'small muted' }, 'Jeder Einladungslink funktioniert genau einmal. Trainingsdaten anderer Nutzer siehst du nicht.'),
+    h('button', { class: 'btn primary block', onclick: async () => {
+      try {
+        const link = await C.createInvite();
+        const text = `Hier ist deine Einladung zu Jabbynator: ${link}`;
+        if (navigator.share) { try { await navigator.share({ title: 'Jabbynator', text }); } catch (e) { /* abgebrochen */ } }
+        else { await navigator.clipboard.writeText(link); toast('Link kopiert'); }
+        openSheet('Einladungslink', h('div', { class: 'stack' }, h('p', { class: 'small selectable' }, link),
+          h('button', { class: 'btn block', onclick: async () => { await navigator.clipboard.writeText(link); toast('Link kopiert'); } }, 'Kopieren')));
+      } catch (e) { toast(e.message); }
+    } }, 'Einladungslink erstellen'),
+    h('div', { class: 'group-label' }, 'Nutzer'), list);
 }
 
 function askTime(title, key) {
@@ -734,6 +834,15 @@ function editSupp(s) {
 // ---------------- Start ----------------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-render();
+C.setOnChange((what) => {
+  if (what === 'recovery') return askNewPassword();
+  const sheetOpen = !document.getElementById('sheet').hidden;
+  if (what === 'sync' || what === 'profile') { if (location.hash.startsWith('#/settings') && !sheetOpen) render(); return; }
+  if (!sheetOpen) render();
+});
+C.init().catch((e) => console.error(e)).finally(() => {
+  if (location.search.includes('invite=')) window.history.replaceState(null, '', location.pathname + location.hash);
+  render();
+});
 // Laufzeit im Training-Kopf aktualisieren
 setInterval(() => { if (state.active && location.hash === '#/training' && document.getElementById('sheet').hidden) render(); }, 60000);

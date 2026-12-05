@@ -183,3 +183,7 @@ p { margin: 0; }
 
 body.timer-on { padding-bottom: calc(150px + var(--safe-b)); }
 .entry { scroll-margin-top: calc(8px + var(--safe-t)); }
+.error { color: var(--danger); }
+.error:empty { display: none; }
+.selectable { -webkit-user-select: text; user-select: text; word-break: break-all; }
+#tabs[hidden] { display: none; }

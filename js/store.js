@@ -2,7 +2,10 @@
 // dass es später mit einem Konto synchronisiert werden kann (IDs + Zeitstempel).
 import { buildTemplate, buildSuppTemplate } from './template.js';
 
-const KEY = 'jabbynator.v1';
+const LEGACY_KEY = 'jabbynator.v1';
+let KEY = LEGACY_KEY;
+const listeners = [];
+export const onSave = (fn) => listeners.push(fn);
 
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -46,9 +49,45 @@ function load() {
   return empty();
 }
 
-export function save() {
-  state.updatedAt = Date.now();
+export function save({ silent = false } = {}) {
+  if (!silent) state.updatedAt = Date.now();
   localStorage.setItem(KEY, JSON.stringify(state));
+  if (!silent) listeners.forEach((fn) => fn());
+}
+
+/** Auf die Daten eines Kontos umschalten. Daten von vor dem Login werden übernommen. */
+export function useAccount(userId) {
+  KEY = userId ? `${LEGACY_KEY}.${userId}` : LEGACY_KEY;
+  if (userId && !localStorage.getItem(KEY) && localStorage.getItem(LEGACY_KEY)) {
+    localStorage.setItem(KEY, localStorage.getItem(LEGACY_KEY));
+    localStorage.removeItem(LEGACY_KEY);
+  }
+  state = load();
+}
+
+/** Zwei Datenstände zusammenführen (z. B. iPhone + Server). Nichts Erfasstes geht verloren. */
+export function merge(a, b) {
+  if (!b || !b.setupDone) return a;
+  if (!a || !a.setupDone) return Object.assign(empty(), b);
+  const [newer, older] = (a.updatedAt || 0) >= (b.updatedAt || 0) ? [a, b] : [b, a];
+  const out = Object.assign(empty(), JSON.parse(JSON.stringify(newer)));
+  out.exercises = { ...older.exercises, ...newer.exercises };
+  const sessions = new Map();
+  for (const s of [...older.sessions, ...newer.sessions]) sessions.set(s.id, s);
+  out.sessions = [...sessions.values()].sort((x, y) => x.start - y.start);
+  const bw = new Map();
+  for (const x of [...older.bodyweight, ...newer.bodyweight]) bw.set(x.date, x);
+  out.bodyweight = [...bw.values()].sort((x, y) => x.date.localeCompare(y.date));
+  out.suppLog = { ...older.suppLog };
+  for (const [d, ids] of Object.entries(newer.suppLog || {})) out.suppLog[d] = [...new Set([...(out.suppLog[d] || []), ...ids])];
+  if (out.active && sessions.has(out.active.id)) out.active = null;
+  out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
+  return out;
+}
+
+export function adopt(next) {
+  state = Object.assign(empty(), next);
+  save({ silent: true });
 }
 
 export function replaceState(next) {
