@@ -113,9 +113,10 @@ export function applyTemplate({ plan = true, supps = true } = {}) {
   if (plan) {
     const t = buildTemplate(uid);
     Object.assign(state.exercises, t.exercises);
-    state.days = t.days;
-    state.week = null;
-    week();
+    // Vorlage ab Montag: Mo Brust/Bizeps, Di Rücken/Trizeps, Mi Beine/Bauch, Do Ruhe, Fr Schultern, Sa Arme/Cardio, So Ruhe
+    state.week = t.days.slice(0, 7).map((d) => (d.rest ? null : d.id));
+    state.days = t.days.filter((d) => !d.rest);
+    state.weekMondayStart = true;
   }
   if (supps) state.supps = buildSuppTemplate(uid, '2026-12-05');
   state.setupDone = true;
@@ -216,8 +217,22 @@ export const weekdayIndex = (d = new Date()) => (new Date(d).getDay() + 6) % 7; 
 
 /** Wochenplan: 7 Plätze (Mo–So), jeweils die ID einer Einheit oder null für Ruhetag.
  *  Ältere Daten (Reihenfolge mit Ruhetagen) werden einmalig umgewandelt. */
+const OLD_TEMPLATE_WEEK = ['Beine & Bauch', null, 'Schultern & Nacken + Bauch', 'Arme, Bauch & Cardio', null, 'Brust & Bizeps', 'Rücken & Trizeps'];
+
 export function week() {
-  if (Array.isArray(state.week) && state.week.length === 7) return state.week;
+  if (Array.isArray(state.week) && state.week.length === 7) {
+    // Einmalig: unveränderte alte Vorlage (Start Samstag) auf Start Montag umstellen.
+    if (!state.weekMondayStart) {
+      state.weekMondayStart = true;
+      const names = state.week.map((id) => (dayById(id) ? dayById(id).name : null));
+      if (names.every((n, i) => n === OLD_TEMPLATE_WEEK[i])) {
+        const w = state.week;
+        state.week = [w[5], w[6], w[0], null, w[2], w[3], null];
+        save();
+      } else save({ silent: true });
+    }
+    return state.week;
+  }
   const seq = state.days || [];
   const w = [null, null, null, null, null, null, null];
   const start = seq.length === 7 ? 5 : 0; // die Vorlage beginnt am Samstag
