@@ -16,14 +16,40 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+// Mikronährstoffe (Einheiten wie in der App)
+const MICROS: Record<string, string> = {
+  fiber: "Ballaststoffe in g", sugar: "Zucker in g", salt: "Salz in g", vitD: "Vitamin D in µg", b12: "Vitamin B12 in µg",
+  vitC: "Vitamin C in mg", magnesium: "Magnesium in mg", zinc: "Zink in mg", iron: "Eisen in mg", calcium: "Calcium in mg",
+  potassium: "Kalium in mg", omega3: "Omega-3-Fettsäuren gesamt in g",
+};
+const microObject = (nullable: boolean) => ({
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(MICROS),
+  properties: Object.fromEntries(Object.entries(MICROS).map(([k, d]) => [k, { type: nullable ? ["number", "null"] : "number", description: d }])),
+});
+
+const LABEL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["is_label", "name", "serving", "nutrients"],
+  properties: {
+    is_label: { type: "boolean", description: "false, wenn keine Nährwert-Tabelle eines Nahrungsergänzungsmittels lesbar ist" },
+    name: { type: "string", description: "Produktname, falls erkennbar" },
+    serving: { type: "string", description: "Bezugsmenge der Werte, z. B. '2 Kapseln' oder '1 Messlöffel (5 g)'" },
+    nutrients: { ...microObject(true), description: "Gehalt pro Bezugsmenge; null, wenn nicht auf dem Etikett" },
+  },
+};
+
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["is_food", "title", "items", "note"],
+  required: ["is_food", "title", "items", "note", "micros"],
   properties: {
     is_food: { type: "boolean", description: "false, wenn auf dem Bild bzw. im Text kein Essen oder Getränk ist" },
     title: { type: "string", description: "Kurzer deutscher Name der Mahlzeit, z. B. 'Hähnchen mit Reis'" },
     note: { type: "string", description: "Ein kurzer Satz zur Unsicherheit der Schätzung, auf Deutsch" },
+    micros: { ...microObject(false), description: "Geschätzte Mikronährstoffe der gesamten Mahlzeit in der angegebenen Menge" },
     items: {
       type: "array",
       items: {
@@ -70,7 +96,7 @@ Deno.serve(async (req) => {
     return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
   }
 
-  let body: { image?: string; mediaType?: string; text?: string };
+  let body: { image?: string; mediaType?: string; text?: string; mode?: string };
   try { body = await req.json(); } catch { return json({ error: "Ungültige Anfrage." }, 400); }
   if (!body.image && !body.text) return json({ error: "Foto oder Text fehlt." }, 400);
   if (body.image && body.image.length > 7_000_000) return json({ error: "Foto ist zu groß." }, 413);
@@ -83,9 +109,12 @@ Deno.serve(async (req) => {
       source: { type: "base64", media_type: body.mediaType || "image/jpeg", data: body.image },
     });
   }
+  const isLabel = body.mode === "label";
   content.push({
     type: "text",
-    text: body.text
+    text: isLabel
+      ? "Lies die Nährwert-Tabelle dieses Nahrungsergänzungsmittels ab. Gib die Werte pro Tagesportion/Bezugsmenge an, rechne in die verlangten Einheiten um (z. B. IE Vitamin D: 40 IE = 1 µg; EPA+DHA+ALA zusammen als Omega-3 in g). Nicht vorhandene Nährstoffe = null."
+      : body.text
       ? `Beschreibung des Nutzers: ${body.text.slice(0, 1000)}`
       : "Was ist auf diesem Foto zu essen oder zu trinken? Schätze Mengen und Nährwerte.",
   });
@@ -102,8 +131,8 @@ Deno.serve(async (req) => {
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: SYSTEM,
-      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+      system: isLabel ? "Du liest Etiketten von Nahrungsergänzungsmitteln in einer deutschen Fitness-App genau ab. Erfinde keine Werte. Antworte nur mit dem verlangten JSON." : SYSTEM,
+      output_config: { effort: "low", format: { type: "json_schema", schema: isLabel ? LABEL_SCHEMA : SCHEMA } },
       messages: [{ role: "user", content }],
     } as any);
 

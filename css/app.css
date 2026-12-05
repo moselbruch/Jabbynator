@@ -285,3 +285,12 @@ body.demo-f1 .demo img:nth-child(2) { opacity: 1; }
 .fill.water.done { background: var(--ok, #16a34a); }
 .water-btns { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
 .water-btns .btn { white-space: nowrap; }
+
+/* Mikronährstoffe */
+.bar { display: flex; }
+.fill.micro { background: #8b5cf6; }
+.fill.supp { background: #f59e0b; }
+.fill.micro.over { background: var(--danger, #dc2626); }
+.dot-micro, .dot-supp { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+.dot-micro { background: #8b5cf6; } .dot-supp { background: #f59e0b; }
+button.plain.block { width: 100%; background: none; border: 0; color: inherit; font: inherit; padding: 0; text-align: left; }

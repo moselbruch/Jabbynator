@@ -163,6 +163,7 @@ export function renderFood() {
     })));
 
   page.append(waterCard(k));
+  page.append(microCard(k, entries));
 
   page.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary big grow', onclick: () => takePhoto(k) }, '📷 Foto'),
@@ -237,6 +238,7 @@ async function analyze(payload, k, thumb) {
     if (!data.is_food || !data.items?.length) throw new Error('Auf dem Foto wurde kein Essen erkannt.');
     const ts = k === dayKey() ? Date.now() : new Date(k + 'T12:00').getTime();
     const entry = { id: S.uid(), ts, date: k, meal: mealFor(ts), title: data.title, note: data.note, items: data.items, factor: 1, thumb, source: payload.image ? 'photo' : 'text' };
+    if (data.micros) { entry.micros = data.micros; entry.microsKcal = totals(data.items).kcal; }
     entry.key = entryKey(entry.title, entry.items);
     closeSheet();
     reviewEntry(entry, true);
@@ -355,7 +357,7 @@ function loadImage(file) {
   });
 }
 
-async function shrinkImage(file) {
+async function shrinkImage(file, maxSize = 1024) {
   const img = await loadImage(file);
   const draw = (max, quality) => {
     const s = Math.min(1, max / Math.max(img.width, img.height));
@@ -365,7 +367,7 @@ async function shrinkImage(file) {
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/jpeg', quality);
   };
-  const big = draw(1024, 0.8);
+  const big = draw(maxSize, 0.8);
   return { data: big.split(',')[1], thumb: draw(72, 0.55) };
 }
 
@@ -402,4 +404,134 @@ function waterCard(k) {
       h('button', { class: 'btn', onclick: () => addWater(k, 250) }, '🥛 +250 ml'),
       h('button', { class: 'btn', onclick: () => addWater(k, 500) }, '🍶 +500 ml'),
       h('button', { class: 'btn icon', 'aria-label': 'Rückgängig', disabled: !ml, onclick: () => addWater(k, -250) }, '−')));
+}
+
+
+// ---------- Vitamine & Mineralstoffe ----------
+// Richtwerte für Erwachsene (DGE-Referenzwerte, gerundet) – nur zur Orientierung, keine Empfehlung.
+export const MICROS = [
+  // key, label, unit, Richtwert Mann, Richtwert Frau, Obergrenze statt Ziel
+  ['fiber', 'Ballaststoffe', 'g', 30, 30, false],
+  ['sugar', 'Zucker', 'g', 50, 50, true],
+  ['salt', 'Salz', 'g', 6, 6, true],
+  ['vitD', 'Vitamin D', 'µg', 20, 20, false],
+  ['b12', 'Vitamin B12', 'µg', 4, 4, false],
+  ['vitC', 'Vitamin C', 'mg', 110, 95, false],
+  ['magnesium', 'Magnesium', 'mg', 350, 300, false],
+  ['zinc', 'Zink', 'mg', 14, 8, false],
+  ['iron', 'Eisen', 'mg', 11, 15, false],
+  ['calcium', 'Calcium', 'mg', 1000, 1000, false],
+  ['potassium', 'Kalium', 'mg', 4000, 4000, false],
+  ['omega3', 'Omega-3', 'g', 1.6, 1.1, false],
+];
+const fmtMicro = (v) => (v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100).toLocaleString('de-DE');
+
+function entryMicros(e) {
+  if (!e.micros) return null;
+  const now = totals(e.items, e.factor).kcal;
+  const scale = e.microsKcal > 0 ? now / e.microsKcal : (e.factor || 1);
+  const out = {};
+  for (const [key] of MICROS) out[key] = (e.micros[key] || 0) * scale;
+  return out;
+}
+
+function suppMicros(k) {
+  const out = {};
+  const date = new Date(k + 'T12:00');
+  for (const sp of state.supps || []) {
+    if (!sp.nutrients || !S.suppDone(sp.id, date)) continue;
+    for (const [key, v] of Object.entries(sp.nutrients)) out[key] = (out[key] || 0) + (Number(v) || 0);
+  }
+  return out;
+}
+
+let microOpen = false;
+function microCard(k, entries) {
+  const sex = (N().profile && N().profile.sex) || 'm';
+  const withMicros = entries.filter((e) => e.micros);
+  const food = {};
+  for (const e of withMicros) { const m = entryMicros(e); for (const key in m) food[key] = (food[key] || 0) + m[key]; }
+  const supp = suppMicros(k);
+  const hasSupp = Object.keys(supp).length > 0;
+  const rows = MICROS.map(([key, label, unit, rm, rf, isMax]) => {
+    const goal = sex === 'f' ? rf : rm;
+    const f = food[key] || 0;
+    const sp = supp[key] || 0;
+    const total = f + sp;
+    return { key, label, unit, goal, isMax, f, sp, total, ok: isMax ? total <= goal : total >= goal };
+  });
+  const reached = rows.filter((r) => !r.isMax && r.ok).length;
+  const head = h('button', { class: 'row between plain block', onclick: () => { microOpen = !microOpen; rerender(); } },
+    h('span', { class: 'strong' }, '🧪 Vitamine & Mineralstoffe'),
+    h('span', { class: 'small muted' }, `${reached}/${rows.filter((r) => !r.isMax).length} erreicht ${microOpen ? '▾' : '▸'}`));
+  const card = h('div', { class: 'card stack' }, head);
+  if (!microOpen) return card;
+  if (!withMicros.length && !hasSupp) card.append(h('p', { class: 'small muted' }, 'Sobald du Essen per Foto oder Text erfasst, schätzt die KI auch Vitamine und Mineralstoffe. Abgehakte Supplemente mit Etikett-Werten zählen mit.'));
+  rows.forEach((r) => {
+    const pct = Math.min(100, (r.total / r.goal) * 100);
+    const fp = r.total ? (r.f / r.total) * pct : 0;
+    card.append(h('div', { class: 'macro' },
+      h('div', { class: 'row between' }, h('span', {}, r.label),
+        h('span', { class: 'small' }, h('strong', {}, fmtMicro(r.total)), ` / ${r.isMax ? 'max. ' : ''}${fmtMicro(r.goal)} ${r.unit}`,
+          r.sp ? h('span', { class: 'muted' }, ` · ${fmtMicro(r.sp)} aus Supplementen`) : null)),
+      h('div', { class: 'bar' },
+        h('div', { class: `fill micro ${r.isMax && !r.ok ? 'over' : ''}`, style: `width:${fp}%` }),
+        h('div', { class: 'fill supp', style: `width:${pct - fp}%` }))));
+  });
+  card.append(h('p', { class: 'small muted' },
+    `Richtwerte für Erwachsene (DGE), ${sex === 'f' ? 'Frau' : 'Mann'}. Die Werte aus Essen sind KI-Schätzungen${entries.length > withMicros.length ? ` (${entries.length - withMicros.length} ältere Einträge ohne Werte)` : ''}. Keine medizinische Beratung.`),
+    hasSupp ? h('div', { class: 'small' }, h('span', { class: 'dot-micro' }), ' Essen  ', h('span', { class: 'dot-supp' }), ' Supplemente') : null);
+  return card;
+}
+
+/** Nährwert-Tabelle eines Supplements fotografieren und übernehmen. */
+export function scanLabel(supp, done) {
+  if (!C.user) return toast('Dafür musst du angemeldet sein.');
+  const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment' });
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    openSheet('KI liest das Etikett …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small' }, 'Dauert meist 5 bis 15 Sekunden.')));
+    try {
+      const { data: img } = await shrinkImage(file, 1600);
+      const { data, error } = await C.client.functions.invoke('analyze-food', { body: { image: img, mediaType: 'image/jpeg', mode: 'label' } });
+      if (error) {
+        let msg = 'Die KI ist gerade nicht erreichbar.';
+        try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+        throw new Error(msg);
+      }
+      if (!data.is_label) throw new Error('Auf dem Foto war keine Nährwert-Tabelle lesbar. Bitte näher ran und ohne Spiegelung.');
+      const found = Object.fromEntries(Object.entries(data.nutrients || {}).filter(([, v]) => v != null && v > 0));
+      reviewLabel(supp, found, data.serving, done);
+    } catch (e) {
+      openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler beim Lesen'));
+    }
+  });
+  input.click();
+}
+
+function reviewLabel(supp, found, serving, done) {
+  openSheet(`Werte für ${supp.name || 'Supplement'}`, (close) => {
+    const vals = { ...found };
+    const list = h('div', { class: 'stack' });
+    const draw = () => list.replaceChildren(...(Object.keys(vals).length ? MICROS.filter(([k]) => vals[k] != null).map(([k, label, unit]) =>
+      h('button', { class: 'list-row plain left', onclick: () => askNumber(`${label} (${unit})`, vals[k], (v) => { if (v == null || v === 0) delete vals[k]; else vals[k] = v; draw(); }, { unit }) },
+        h('span', { class: 'grow' }, label), h('strong', {}, `${fmtMicro(vals[k])} ${unit}`), h('span', { class: 'muted' }, ' ✎')))
+      : [h('p', { class: 'muted' }, 'Keiner der 12 Nährstoffe gefunden.')]));
+    draw();
+    return h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, `Laut Etikett pro ${serving || 'Portion'}. Prüfe kurz, ob das zu deiner Menge „${supp.amount || '–'}“ passt. Antippen zum Ändern.`),
+      list,
+      h('button', { class: 'btn primary block', onclick: () => {
+        const same = (state.supps || []).filter((x) => x.name.trim().toLowerCase() === (supp.name || '').trim().toLowerCase());
+        for (const x of same.length ? same : [supp]) x.nutrients = { ...vals };
+        supp.nutrients = { ...vals };
+        save(); close(); toast(same.length > 1 ? `Gespeichert für alle ${same.length} Einträge „${supp.name}“` : 'Werte gespeichert'); done && done();
+      } }, 'Übernehmen'));
+  });
+}
+
+export function nutrientSummary(supp) {
+  if (!supp.nutrients || !Object.keys(supp.nutrients).length) return null;
+  return MICROS.filter(([k]) => supp.nutrients[k]).map(([k, label, unit]) => `${label} ${fmtMicro(supp.nutrients[k])} ${unit}`).join(' · ');
 }
