@@ -32,8 +32,20 @@ const microObject = (nullable: boolean) => ({
 const LABEL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["is_label", "name", "serving", "nutrients"],
+  required: ["is_label", "name", "serving", "nutrients", "macros"],
   properties: {
+    macros: {
+      type: "object",
+      additionalProperties: false,
+      required: ["kcal", "protein", "carbs", "fat"],
+      description: "Brennwert und Makros pro Bezugsmenge; null, wenn nicht auf dem Etikett (Kapseln ohne Angabe = null)",
+      properties: {
+        kcal: { type: ["number", "null"], description: "kcal" },
+        protein: { type: ["number", "null"], description: "Eiweiß in g" },
+        carbs: { type: ["number", "null"], description: "Kohlenhydrate in g" },
+        fat: { type: ["number", "null"], description: "Fett in g" },
+      },
+    },
     is_label: { type: "boolean", description: "false, wenn keine Nährwert-Tabelle eines Nahrungsergänzungsmittels lesbar ist" },
     name: { type: "string", description: "Produktname, falls erkennbar" },
     serving: { type: "string", description: "Bezugsmenge der Werte, z. B. '2 Kapseln' oder '1 Messlöffel (5 g)'" },
@@ -113,7 +125,7 @@ Deno.serve(async (req) => {
   content.push({
     type: "text",
     text: isLabel
-      ? "Lies die Nährwert-Tabelle dieses Nahrungsergänzungsmittels ab. Gib die Werte pro Tagesportion/Bezugsmenge an, rechne in die verlangten Einheiten um (z. B. IE Vitamin D: 40 IE = 1 µg; EPA+DHA+ALA zusammen als Omega-3 in g). Nicht vorhandene Nährstoffe = null."
+      ? "Lies die Nährwert-Tabelle dieses Nahrungsergänzungsmittels ab. Gib die Werte pro Tagesportion/Bezugsmenge an, rechne in die verlangten Einheiten um (z. B. IE Vitamin D: 40 IE = 1 µg; EPA+DHA+ALA zusammen als Omega-3 in g). Lies auch Brennwert (kcal), Eiweiß, Kohlenhydrate und Fett pro Bezugsmenge ab. Nicht vorhandene Werte = null."
       : body.text
       ? `Beschreibung des Nutzers: ${body.text.slice(0, 1000)}`
       : "Was ist auf diesem Foto zu essen oder zu trinken? Schätze Mengen und Nährwerte.",

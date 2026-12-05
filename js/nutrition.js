@@ -9,7 +9,7 @@ let rerender = () => {};
 export const setRerender = (fn) => (rerender = fn);
 
 export const MEALS = { breakfast: 'Frühstück', lunch: 'Mittag', dinner: 'Abend', snack: 'Snack' };
-const MACROS = [['kcal', 'Kalorien', 'kcal'], ['protein', 'Eiweiß', 'g'], ['carbs', 'Kohlenhydrate', 'g'], ['fat', 'Fett', 'g']];
+export const MACROS = [['kcal', 'Kalorien', 'kcal'], ['protein', 'Eiweiß', 'g'], ['carbs', 'Kohlenhydrate', 'g'], ['fat', 'Fett', 'g']];
 
 export function N() {
   if (!state.nutrition) state.nutrition = { profile: null, targets: null, log: [], favorites: [] };
@@ -135,6 +135,8 @@ export function renderFood() {
   const isToday = k === dayKey();
   const entries = dayEntries(k);
   const sum = entries.reduce((acc, e) => { const t = totals(e.items, e.factor); for (const x in acc) acc[x] += t[x]; return acc; }, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+  const suppList = suppEntries(k);
+  for (const { m } of suppList) for (const x in sum) sum[x] += Number(m[x]) || 0;
   const shift = (d) => { const x = new Date(k + 'T12:00'); x.setDate(x.getDate() + d); viewDay = dayKey(x) === dayKey() ? null : dayKey(x); rerender(); };
 
   const page = h('div', { class: 'page' },
@@ -180,7 +182,19 @@ export function renderFood() {
       h('div', { class: 'row between' }, h('h2', {}, label), h('span', { class: 'muted small' }, `${r0(mt)} kcal`)),
       list.map((e) => entryRow(e))));
   }
-  if (!entries.length) page.append(h('p', { class: 'muted center small' }, isToday ? 'Noch nichts erfasst. Fotografier einfach deine nächste Mahlzeit.' : 'An diesem Tag wurde nichts erfasst.'));
+  if (suppList.length) {
+    const st = suppList.reduce((a, x) => a + (Number(x.m.kcal) || 0), 0);
+    page.append(h('div', { class: 'card stack' },
+      h('div', { class: 'row between' }, h('h2', {}, '💊 Supplemente'), h('span', { class: 'muted small' }, `${r0(st)} kcal`)),
+      suppList.map(({ sp, m }) => h('div', { class: 'list-row plain' },
+        h('span', { class: 'thumb ph' }, '💊'),
+        h('span', { class: 'grow left' }, h('div', {}, sp.name),
+          h('div', { class: 'muted small' }, `${sp.amount ? sp.amount + ' · ' : ''}E ${r0(m.protein || 0)} · K ${r0(m.carbs || 0)} · F ${r0(m.fat || 0)}${m.est ? ' · geschätzt' : ''}`)),
+        h('strong', {}, `${r0(m.kcal || 0)}`))),
+      h('p', { class: 'small muted' }, 'Abgehakt auf der Startseite.'),
+      h('a', { class: 'btn ghost block', href: '#/supps' }, '💊 Supplemente bearbeiten / hinzufügen')));
+  }
+  if (!entries.length && !suppList.length) page.append(h('p', { class: 'muted center small' }, isToday ? 'Noch nichts erfasst. Fotografier einfach deine nächste Mahlzeit.' : 'An diesem Tag wurde nichts erfasst.'));
   return page;
 }
 
@@ -437,6 +451,18 @@ function entryMicros(e) {
   return out;
 }
 
+// Kalorien/Makros der abgehakten Supplemente (pro Einnahme)
+const SHAKE_EST = { kcal: 120, protein: 24, carbs: 3, fat: 2 };
+export function suppMacroValues(sp) {
+  if (sp.macros) return sp.macros;
+  if (/protein|whey|shake|casein/i.test(sp.name || '')) return { ...SHAKE_EST, est: true };
+  return null;
+}
+export function suppEntries(k) {
+  const date = new Date(k + 'T12:00');
+  return (state.supps || []).filter((sp) => S.suppDone(sp.id, date)).map((sp) => ({ sp, m: suppMacroValues(sp) })).filter((x) => x.m && (x.m.kcal || x.m.protein || x.m.carbs || x.m.fat));
+}
+
 function suppMicros(k) {
   const out = {};
   const date = new Date(k + 'T12:00');
@@ -504,7 +530,9 @@ export function scanLabel(supp, done) {
       }
       if (!data.is_label) throw new Error('Auf dem Foto war keine Nährwert-Tabelle lesbar. Bitte näher ran und ohne Spiegelung.');
       const found = Object.fromEntries(Object.entries(data.nutrients || {}).filter(([, v]) => v != null && v > 0));
-      reviewLabel(supp, found, data.serving, done);
+      const mac = data.macros || {};
+      const macros = MACROS.some(([k]) => mac[k] != null) ? Object.fromEntries(MACROS.map(([k]) => [k, Math.round((Number(mac[k]) || 0) * 10) / 10])) : null;
+      reviewLabel(supp, found, data.serving, done, macros);
     } catch (e) {
       openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler beim Lesen'));
     }
@@ -512,7 +540,7 @@ export function scanLabel(supp, done) {
   input.click();
 }
 
-function reviewLabel(supp, found, serving, done) {
+function reviewLabel(supp, found, serving, done, macros) {
   openSheet(`Werte für ${supp.name || 'Supplement'}`, (close) => {
     const vals = { ...found };
     const list = h('div', { class: 'stack' });
@@ -523,11 +551,13 @@ function reviewLabel(supp, found, serving, done) {
     draw();
     return h('div', { class: 'stack' },
       h('p', { class: 'small muted' }, `Laut Etikett pro ${serving || 'Portion'}. Prüfe kurz, ob das zu deiner Menge „${supp.amount || '–'}“ passt. Antippen zum Ändern.`),
+      macros ? h('div', { class: 'small' }, `Kalorien & Makros: ${r0(macros.kcal)} kcal · E ${macros.protein} g · K ${macros.carbs} g · F ${macros.fat} g`) : null,
       list,
       h('button', { class: 'btn primary block', onclick: () => {
         const same = (state.supps || []).filter((x) => x.name.trim().toLowerCase() === (supp.name || '').trim().toLowerCase());
-        for (const x of same.length ? same : [supp]) x.nutrients = { ...vals };
+        for (const x of same.length ? same : [supp]) { x.nutrients = { ...vals }; if (macros) x.macros = { ...macros }; }
         supp.nutrients = { ...vals };
+        if (macros) supp.macros = { ...macros };
         save(); close(); toast(same.length > 1 ? `Gespeichert für alle ${same.length} Einträge „${supp.name}“` : 'Werte gespeichert'); done && done();
       } }, 'Übernehmen'));
   });

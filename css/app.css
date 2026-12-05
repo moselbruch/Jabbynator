@@ -302,3 +302,5 @@ button.plain.block { width: 100%; background: none; border: 0; color: inherit; f
 .shop.done .grow { text-decoration: line-through; opacity: .5; }
 button.plain { background: none; border: 0; color: inherit; font: inherit; padding: 0; text-align: left; }
 .warn { color: var(--danger, #dc2626); font-weight: 600; }
+
+.macro-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}

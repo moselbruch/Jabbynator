@@ -12,7 +12,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.25';
+const VERSION = '1.26';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -247,7 +247,11 @@ function start(dayId) {
 
 function suppToday() {
   const due = state.supps.filter((s) => S.suppDue(s));
-  if (!due.length) return null;
+  const addBtn = h('button', { class: 'btn ghost block', onclick: () => editSupp(null) }, '+ Supplement hinzufügen');
+  if (!due.length) {
+    return h('div', { class: 'card stack' }, h('h2', {}, 'Supplemente'),
+      h('div', { class: 'small muted' }, state.supps.length ? 'Heute steht nichts an.' : 'Noch keine Supplemente. Füg deine hinzu, dann kannst du sie hier abhaken.'), addBtn);
+  }
   const training = S.isTrainingDay();
   const groups = ['morning', 'meal', 'evening', 'pre', 'intra', 'post'];
   const done = due.filter((s) => S.suppDone(s.id)).length;
@@ -260,6 +264,7 @@ function suppToday() {
     card.append(h('div', { class: 'group-label' }, TIMES[g]));
     list.forEach((s) => card.append(suppRow(s)));
   }
+  card.append(addBtn);
   return card;
 }
 
@@ -267,7 +272,11 @@ function suppRow(s, rerender = render) {
   const done = S.suppDone(s.id);
   return h('button', { class: `check-row ${done ? 'done' : ''}`, onclick: () => { S.toggleSupp(s.id); rerender(); } },
     h('span', { class: 'box' }, done ? '✓' : ''),
-    h('span', { class: 'grow' }, h('span', {}, s.name), h('span', { class: 'muted small' }, ` · ${s.amount}`)));
+    h('span', { class: 'grow' }, h('span', {}, s.name), h('span', { class: 'muted small' }, `${s.amount ? ` · ${s.amount}` : ''}${kcalHint(s)}`)));
+}
+function kcalHint(s) {
+  const m = F.suppMacroValues(s);
+  return m && m.kcal ? ` · ${Math.round(m.kcal)} kcal` : '';
 }
 
 function bodyweightCard() {
@@ -1037,22 +1046,34 @@ function editSupp(s) {
     const days = h('select', { class: 'text-input' }, Object.entries(DAYSOPT).map(([k, v]) => h('option', { value: k, selected: s.days === k }, v)));
     const field = (l, el) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, l), el);
     const summary = F.nutrientSummary(s);
+    const est = F.suppMacroValues(s);
+    const mIn = Object.fromEntries(F.MACROS.map(([k]) => [k, h('input', { class: 'text-input', type: 'text', inputmode: 'decimal', placeholder: '0', value: s.macros && s.macros[k] ? String(s.macros[k]).replace('.', ',') : (est && est.est ? String(est[k]) : '') })]));
+    const readMacros = () => {
+      const m = Object.fromEntries(F.MACROS.map(([k]) => [k, parseFloat(String(mIn[k].value).replace(',', '.')) || 0]));
+      if (Object.values(m).some((v) => v > 0)) s.macros = m; else if (s.macros || (est && est.est)) s.macros = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+    };
     return h('div', { class: 'stack' }, field('Name', name), field('Menge', amount), field('Zeitpunkt', time), field('Tage', days),
       h('div', { class: 'card inner stack' },
-        h('div', { class: 'small muted' }, 'Nährstoffe pro Einnahme'),
+        h('div', { class: 'small muted' }, 'Kalorien & Makros pro Einnahme (zählen beim Essen mit, sobald abgehakt)'),
+        h('div', { class: 'macro-grid' }, F.MACROS.map(([k, label, unit]) => field(`${label} (${unit})`, mIn[k]))),
+        est && est.est && !s.macros ? h('div', { class: 'small muted' }, 'Geschätzt für einen Shake mit ca. 30 g Pulver in Wasser. Am besten Etikett fotografieren.') : null),
+      h('div', { class: 'card inner stack' },
+        h('div', { class: 'small muted' }, 'Vitamine & Mineralstoffe pro Einnahme'),
         h('div', { class: 'small' }, summary || 'Noch keine Werte. Fotografiere die Nährwert-Tabelle auf der Packung.'),
         h('button', { class: 'btn block', onclick: () => {
           if (!name.value.trim()) return toast('Bitte zuerst einen Namen eingeben');
           Object.assign(s, { name: name.value.trim(), amount: amount.value.trim(), time: time.value, days: days.value });
+          readMacros();
           if (isNew && !state.supps.includes(s)) state.supps.push(s);
           save(); F.scanLabel(s, () => editSupp(s));
         } }, summary ? '📷 Etikett neu fotografieren' : '📷 Etikett fotografieren'),
-        summary ? h('button', { class: 'btn ghost block', onclick: () => { delete s.nutrients; save(); close(); editSupp(s); } }, 'Werte entfernen') : null),
+        summary || s.macros ? h('button', { class: 'btn ghost block', onclick: () => { delete s.nutrients; delete s.macros; save(); close(); editSupp(s); } }, 'Werte entfernen') : null),
       h('button', { class: 'btn primary block', onclick: () => {
         if (!name.value.trim()) return toast('Bitte einen Namen eingeben');
         const changedAlt = s.days !== 'alt' && days.value === 'alt';
         Object.assign(s, { name: name.value.trim(), amount: amount.value.trim(), time: time.value, days: days.value });
         if (changedAlt) s.start = dayKey();
+        readMacros();
         if (isNew) state.supps.push(s);
         save(); close(); render();
       } }, 'Speichern'),
