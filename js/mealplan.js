@@ -18,6 +18,7 @@ function emptyPlan(name = 'Mein Ernährungsplan') {
   return { name, summary: '', days: S.WEEKDAYS.map(() => ({ meals: [] })), shopping: {}, createdAt: Date.now() };
 }
 
+const mealGrams = (m) => (m.items || []).reduce((a, it) => a + (it.grams || 0), 0);
 const mealTotals = (m) => F.totals(m.items || []);
 const dayTotals = (d) => d.meals.reduce((a, m) => { const t = mealTotals(m); for (const k in a) a[k] += t[k]; return a; }, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
 const macroLine = (t) => `${r0(t.kcal)} kcal · ${r0(t.protein)} g E · ${r0(t.carbs)} g KH · ${r0(t.fat)} g F`;
@@ -94,7 +95,8 @@ export function render() {
     h('div', { class: 'small muted' }, `${r0(tt.protein)}${tg ? `/${tg.protein}` : ''} g Eiweiß · ${r0(tt.carbs)} g KH · ${r0(tt.fat)} g Fett`),
     sortMeals(day.meals).map((m) => h('button', { class: 'list-row plain left', onclick: () => showMeal(m, selDay) },
       h('span', { class: 'grow' }, h('div', {}, h('span', { class: 'small muted' }, `${F.MEALS[m.meal] || ''} · `), m.title),
-        h('div', { class: 'small muted' }, macroLine(mealTotals(m)))), h('span', { class: 'muted' }, '›'))),
+        h('div', { class: 'small muted' }, macroLine(mealTotals(m)), p.sleeve ? ` · ${r0(mealGrams(m))} g` : '',
+          p.sleeve && mealGrams(m) > p.sleeve.portion * 1.1 ? h('span', { class: 'warn' }, ' zu viel?') : null)), h('span', { class: 'muted' }, '›'))),
     !day.meals.length ? h('p', { class: 'muted small' }, 'Noch keine Mahlzeiten an diesem Tag.') : null,
     h('button', { class: 'btn block', onclick: () => addMeal(selDay) }, '+ Mahlzeit hinzufügen'),
     day.meals.length ? h('button', { class: 'btn ghost block', onclick: () => copyDay(selDay) }, '⧉ Tag auf andere Tage kopieren') : null));
@@ -245,26 +247,48 @@ function shoppingCard(p) {
 // ---------- KI-Assistent ----------
 const DIETS = [['all', 'Ich esse alles'], ['nopork', 'Kein Schweinefleisch'], ['pesc', 'Pescetarisch', 'Fisch ja, Fleisch nein'], ['veg', 'Vegetarisch'], ['vegan', 'Vegan']];
 const MEALCOUNT = [[3, '3 Mahlzeiten'], [4, '4 Mahlzeiten', '3 Hauptmahlzeiten + 1 Snack'], [5, '5 Mahlzeiten', '3 Hauptmahlzeiten + 2 Snacks']];
+const SLEEVE = [[false, 'Nein'], [true, 'Ja, Schlauchmagen', 'Ich darf schon feste Kost essen']];
+const PORTIONS = [[100, 'ca. 100 g'], [150, 'ca. 150 g'], [200, 'ca. 200 g'], [250, 'ca. 250 g']];
+const SLEEVE_MEALS = [[5, '5 kleine Mahlzeiten'], [6, '6 kleine Mahlzeiten']];
 const EFFORTS = [['quick', 'Schnell', 'max. 15 Minuten, Meal-Prep'], ['normal', 'Normal', 'bis 30 Minuten'], ['cook', 'Ich koche gern', 'auch aufwendiger']];
 
 export function runWizard() {
   if (!C.enabled || !C.user) return toast('Bitte zuerst anmelden.');
   const n = F.N();
-  if (!n.targets) {
-    return confirmSheet('Erst deinen Bedarf ermitteln', 'Damit der Plan zu dir passt, braucht die App deine Tagesziele (Kalorien und Makros). Das sind 7 kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire());
-  }
-  const a = Object.assign({ diet: 'all', meals: 4, effort: 'normal', extra: '' }, state.mealPlanAnswers || {});
+  const a = Object.assign({ diet: 'all', meals: 4, effort: 'normal', extra: '', sleeve: false, portion: 150 }, state.mealPlanAnswers || {});
+  a.kcal = a.kcal || (n.targets ? n.targets.kcal : '');
+  a.protein = a.protein || (n.targets ? n.targets.protein : '');
   const steps = [
+    () => choice('Hattest du eine Schlauchmagen-OP?', SLEEVE, 'sleeve'),
+    () => (!a.sleeve && !n.targets
+      ? confirmSheet('Erst deinen Bedarf ermitteln', 'Damit der Plan zu dir passt, braucht die App deine Tagesziele (Kalorien und Makros). Das sind 7 kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire())
+      : next()),
+    () => (a.sleeve ? choice('Wie viel passt pro Mahlzeit?', PORTIONS, 'portion', 'Nimm die Menge, die mit deinem Ärzte- bzw. Ernährungsteam abgesprochen ist.') : next()),
+    () => (a.sleeve ? sleeveTargets() : next()),
     () => choice('Wie isst du?', DIETS, 'diet'),
-    () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'),
+    () => (a.sleeve ? (a.meals = Math.max(a.meals, 5), choice('Wie viele kleine Mahlzeiten am Tag?', SLEEVE_MEALS, 'meals')) : choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals')),
     () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'),
     extra,
   ];
   let i = 0;
   const next = () => (i < steps.length ? steps[i++]() : generate(a));
   const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Frage ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
-  function choice(title, opts, key) {
-    openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header(title),
+  function sleeveTargets() {
+    openSheet('Ernährungsplan mit KI', (close) => {
+      const kcal = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', value: a.kcal });
+      const prot = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', value: a.protein });
+      const field = (l, el) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, l), el);
+      return h('div', { class: 'stack' }, header('Deine Tagesziele', 'Trag die Werte ein, die dein Ärzte- bzw. Ernährungsteam für dich festgelegt hat. Nach einer Schlauchmagen-OP gelten andere Werte als beim normalen Bedarfsrechner.'),
+        field('Kalorien pro Tag (kcal)', kcal), field('Eiweiß pro Tag (g)', prot),
+        h('button', { class: 'btn primary block', onclick: () => {
+          const k = parseInt(kcal.value, 10); const p = parseInt(prot.value, 10);
+          if (!(k > 300) || !(p > 10)) return toast('Bitte beide Werte eintragen');
+          a.kcal = k; a.protein = p; close(); next();
+        } }, 'Weiter'));
+    });
+  }
+  function choice(title, opts, key, hint) {
+    openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header(title, hint),
       opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => { a[key] = v; close(); next(); } },
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
@@ -272,7 +296,7 @@ export function runWizard() {
     openSheet('Ernährungsplan mit KI', (close) => {
       const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
       return h('div', { class: 'stack' }, header('Abneigungen, Allergien, Lieblingsessen?', 'Optional.'), ta,
-        h('p', { class: 'small muted' }, `Ziel pro Tag: ${n.targets.kcal} kcal · ${n.targets.protein} g Eiweiß · ${n.targets.carbs} g KH · ${n.targets.fat} g Fett`),
+        h('p', { class: 'small muted' }, a.sleeve ? `Ziel pro Tag: ${a.kcal} kcal · ${a.protein} g Eiweiß · max. ${a.portion} g pro Mahlzeit` : `Ziel pro Tag: ${n.targets.kcal} kcal · ${n.targets.protein} g Eiweiß · ${n.targets.carbs} g KH · ${n.targets.fat} g Fett`),
         h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
     });
   }
@@ -284,7 +308,8 @@ async function generate(a) {
   openSheet('KI erstellt deinen Ernährungsplan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 1 bis 2 Minuten. Lass die App dabei offen.')));
   try {
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'meal', ...a, targets: F.N().targets } });
+    const t = a.sleeve ? { kcal: a.kcal, protein: a.protein, carbs: Math.round((a.kcal * 0.4) / 4), fat: Math.round((a.kcal * 0.3) / 9) } : F.N().targets;
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'meal', ...a, targets: t } });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
       try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
@@ -293,6 +318,7 @@ async function generate(a) {
     if (!data || !Array.isArray(data.days)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
     const p = emptyPlan(String(data.name || 'KI-Ernährungsplan'));
     p.summary = String(data.summary || '');
+    if (a.sleeve) { p.sleeve = { portion: a.portion }; p.summary += ` Für Schlauchmagen: max. ${a.portion} g pro Mahlzeit, langsam essen, getrennt trinken. Bitte mit deinem Ernährungsteam abstimmen.`; }
     for (const d of data.days) {
       const i = S.WEEKDAYS.indexOf(d.weekday);
       if (i < 0) continue;
@@ -310,4 +336,4 @@ async function generate(a) {
 }
 
 // Für Tests
-export const _applyData = (data) => { const p = emptyPlan(data.name); p.summary = data.summary || ''; for (const d of data.days) { const i = S.WEEKDAYS.indexOf(d.weekday); if (i >= 0) p.days[i].meals = d.meals.map((m) => ({ id: S.uid(), ...m })); } state.mealPlan = p; save(); };
+export const _applyData = (data) => { const p = emptyPlan(data.name); p.summary = data.summary || ''; if (data.sleeve) p.sleeve = data.sleeve; for (const d of data.days) { const i = S.WEEKDAYS.indexOf(d.weekday); if (i >= 0) p.days[i].meals = d.meals.map((m) => ({ id: S.uid(), ...m })); } state.mealPlan = p; save(); };

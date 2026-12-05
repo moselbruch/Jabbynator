@@ -175,7 +175,20 @@ Deno.serve(async (req) => {
     `Abneigungen/Allergien/Wünsche: ${String(b.extra || "keine").slice(0, 600)}`,
   ].join("\n");
 
-  const prompt = isMeal ? mealPrompt : [
+  const sleeve = isMeal && b.sleeve === true;
+  const portion = Math.min(Math.max(Number(b.portion) || 150, 60), 400);
+  const sleevePrompt = sleeve ? [
+    "",
+    "WICHTIG: Der Nutzer hat einen Schlauchmagen (Sleeve-Gastrektomie) und ist in der Phase mit fester Kost.",
+    `- Jede Mahlzeit insgesamt höchstens ${portion} g (Summe aller Zutaten, verzehrfertig), lieber etwas weniger.`,
+    "- 5 bis 6 kleine Mahlzeiten, Eiweiß zuerst: jede Mahlzeit eiweißreich (mageres Fleisch, Fisch, Eier, Magerquark, Skyr, Hüttenkäse, Tofu, Hülsenfrüchte).",
+    "- Weiche, gut kaubare Zubereitung (dünsten, schmoren, pürieren möglich). Kein Reis/Brot in großen Mengen, nichts Trockenes, Zähes oder Faseriges.",
+    "- Kein Zucker, keine Süßgetränke, keine Kohlensäure, kein Alkohol, nichts Frittiertes oder sehr Fettes.",
+    "- Getränke nicht zu den Mahlzeiten einplanen (Trinken getrennt, 30 Minuten Abstand).",
+    "- Halte die vorgegebenen Kalorien und das Eiweißziel ein; schreibe in 'prep' kurze Hinweise wie 'langsam essen, gut kauen' wo sinnvoll.",
+  ].join("\n") : "";
+
+  const prompt = isMeal ? mealPrompt + sleevePrompt : [
     `Ziel: ${LABELS.goal[b.goal || ""] || "Muskelaufbau"}`,
     `Erfahrung: ${LABELS.level[b.level || ""] || "Fortgeschritten"}`,
     `Trainingstage: ${days.join(", ")} (${days.length} pro Woche)`,
