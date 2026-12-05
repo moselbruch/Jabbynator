@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
       model: "claude-opus-5-5",
-      max_tokens: 4000,
+      max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: SYSTEM,
@@ -101,6 +101,7 @@ Deno.serve(async (req) => {
     } as any);
 
     if (response.stop_reason === "refusal") return json({ error: "Die KI konnte dieses Bild nicht auswerten." }, 422);
+    if (response.stop_reason === "max_tokens") return json({ error: "Die Antwort der KI war zu lang. Bitte nochmal versuchen." }, 502);
     const textBlock = response.content.find((b: { type: string }) => b.type === "text");
     if (!textBlock || textBlock.type !== "text") return json({ error: "Keine Antwort von der KI." }, 502);
     const result = JSON.parse(textBlock.text);
@@ -110,8 +111,8 @@ Deno.serve(async (req) => {
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "KI-Schlüssel fehlt oder ist ungültig." }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}).` }, 502);
+    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${String(e.message).slice(0, 200)}` }, 502);
     console.error(e);
-    return json({ error: "Unbekannter Fehler bei der KI." }, 500);
+    return json({ error: `Unbekannter Fehler bei der KI: ${String((e as Error)?.message ?? e).slice(0, 200)}` }, 500);
   }
 });

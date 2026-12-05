@@ -114,7 +114,7 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
       model: "claude-opus-5-5",
-      max_tokens: 12000,
+      max_tokens: 20000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: SYSTEM,
@@ -133,8 +133,8 @@ Deno.serve(async (req) => {
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "KI-Schlüssel fehlt oder ist ungültig." }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}).` }, 502);
+    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${String(e.message).slice(0, 200)}` }, 502);
     console.error(e);
-    return json({ error: "Unbekannter Fehler bei der KI." }, 500);
+    return json({ error: `Unbekannter Fehler bei der KI: ${String((e as Error)?.message ?? e).slice(0, 200)}` }, 500);
   }
 });
