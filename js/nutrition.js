@@ -540,17 +540,19 @@ export function scanLabel(supp, done) {
   input.click();
 }
 
-function reviewLabel(supp, found, serving, done, macros) {
+export function editNutrients(supp, done) { reviewLabel(supp, { ...(supp.nutrients || {}) }, supp.amount || 'Einnahme', done, null, true); }
+
+function reviewLabel(supp, found, serving, done, macros, all = false) {
   openSheet(`Werte für ${supp.name || 'Supplement'}`, (close) => {
     const vals = { ...found };
     const list = h('div', { class: 'stack' });
-    const draw = () => list.replaceChildren(...(Object.keys(vals).length ? MICROS.filter(([k]) => vals[k] != null).map(([k, label, unit]) =>
-      h('button', { class: 'list-row plain left', onclick: () => askNumber(`${label} (${unit})`, vals[k], (v) => { if (v == null || v === 0) delete vals[k]; else vals[k] = v; draw(); }, { unit }) },
-        h('span', { class: 'grow' }, label), h('strong', {}, `${fmtMicro(vals[k])} ${unit}`), h('span', { class: 'muted' }, ' ✎')))
+    const draw = () => list.replaceChildren(...(all || Object.keys(vals).length ? MICROS.filter(([k]) => all || vals[k] != null).map(([k, label, unit]) =>
+      h('button', { class: 'list-row plain left', onclick: () => askNumber(`${label} (${unit})`, vals[k], (v) => { if (v == null || v === 0) delete vals[k]; else vals[k] = v; setTimeout(() => reviewLabel(supp, vals, serving, done, macros, all), 0); }, { unit }) },
+        h('span', { class: 'grow' }, label), h('strong', {}, vals[k] != null ? `${fmtMicro(vals[k])} ${unit}` : '–'), h('span', { class: 'muted' }, ' ✎')))
       : [h('p', { class: 'muted' }, 'Keiner der 12 Nährstoffe gefunden.')]));
     draw();
     return h('div', { class: 'stack' },
-      h('p', { class: 'small muted' }, `Laut Etikett pro ${serving || 'Portion'}. Prüfe kurz, ob das zu deiner Menge „${supp.amount || '–'}“ passt. Antippen zum Ändern.`),
+      all ? h('p', { class: 'small muted' }, `Trag die Werte von der Packung ein, pro ${serving}. Antippen zum Ändern.`) : h('p', { class: 'small muted' }, `Laut Etikett pro ${serving || 'Portion'}. Prüfe kurz, ob das zu deiner Menge „${supp.amount || '–'}“ passt. Antippen zum Ändern.`),
       macros ? h('div', { class: 'small' }, `Kalorien & Makros: ${r0(macros.kcal)} kcal · E ${macros.protein} g · K ${macros.carbs} g · F ${macros.fat} g`) : null,
       list,
       h('button', { class: 'btn primary block', onclick: () => {
