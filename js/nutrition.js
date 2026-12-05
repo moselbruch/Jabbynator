@@ -463,13 +463,30 @@ export function suppEntries(k) {
   return (state.supps || []).filter((sp) => S.suppDone(sp.id, date)).map((sp) => ({ sp, m: suppMacroValues(sp) })).filter((x) => x.m && (x.m.kcal || x.m.protein || x.m.carbs || x.m.fat));
 }
 
+// Vitamine/Mineralstoffe pro Einnahme: eigene Werte, sonst Schätzung aus Name + Menge (Husseins Plan: D3 5.000 I.E. pro Kapsel)
+const capsules = (amount) => { const m = String(amount || '').match(/(\d+)\s*(kapsel|tablette|softgel|caps)/i); return m ? +m[1] : null; };
+const mgOf = (amount) => { const m = String(amount || '').match(/(\d+(?:[.,]\d+)?)\s*mg/i); return m ? parseFloat(m[1].replace(',', '.')) : null; };
+export function suppMicroValues(sp) {
+  if (sp.nutrients && Object.keys(sp.nutrients).length) return sp.nutrients;
+  const name = sp.name || ''; const n = capsules(sp.amount); const mg = mgOf(sp.amount);
+  if (/d3|vitamin d/i.test(name) && n) return { vitD: 125 * n, est: true };
+  if (/zink|zinc/i.test(name) && mg) return { zinc: mg, est: true };
+  if (/magnesium/i.test(name) && mg) return { magnesium: mg, est: true };
+  if (/omega|fisch(ö|oe)l|fish/i.test(name) && n) return { omega3: 0.5 * n, est: true };
+  return null;
+}
+const NO_MICROS = /kreatin|creatin|protein|whey|shake|casein|eaa|bcaa|koffein|caffeine|booster/i;
+
 function suppMicros(k) {
-  const out = {};
+  const out = {}; const missing = [];
   const date = new Date(k + 'T12:00');
   for (const sp of state.supps || []) {
-    if (!sp.nutrients || !S.suppDone(sp.id, date)) continue;
-    for (const [key, v] of Object.entries(sp.nutrients)) out[key] = (out[key] || 0) + (Number(v) || 0);
+    if (!S.suppDone(sp.id, date)) continue;
+    const v = suppMicroValues(sp);
+    if (!v) { if (!NO_MICROS.test(sp.name || '') && !missing.includes(sp.name)) missing.push(sp.name); continue; }
+    for (const [key, x] of Object.entries(v)) if (key !== 'est') out[key] = (out[key] || 0) + (Number(x) || 0);
   }
+  Object.defineProperty(out, 'missing', { value: missing, enumerable: false });
   return out;
 }
 
@@ -493,6 +510,7 @@ function microCard(k, entries) {
     h('span', { class: 'strong' }, '🧪 Vitamine & Mineralstoffe'),
     h('span', { class: 'small muted' }, `${reached}/${rows.filter((r) => !r.isMax).length} erreicht ${microOpen ? '▾' : '▸'}`));
   const card = h('div', { class: 'card stack' }, head);
+  if (supp.missing.length) card.append(h('a', { class: 'small warnbox', href: '#/supps' }, `Abgehakt, aber ohne Werte: ${supp.missing.join(', ')}. Antippen und Werte vom Etikett eintragen, dann zählen sie mit.`));
   if (!microOpen) return card;
   if (!withMicros.length && !hasSupp) card.append(h('p', { class: 'small muted' }, 'Sobald du Essen per Foto oder Text erfasst, schätzt die KI auch Vitamine und Mineralstoffe. Abgehakte Supplemente mit Etikett-Werten zählen mit.'));
   rows.forEach((r) => {
@@ -540,7 +558,10 @@ export function scanLabel(supp, done) {
   input.click();
 }
 
-export function editNutrients(supp, done) { reviewLabel(supp, { ...(supp.nutrients || {}) }, supp.amount || 'Einnahme', done, null, true); }
+export function editNutrients(supp, done) {
+  const v = { ...(suppMicroValues(supp) || {}) }; delete v.est;
+  reviewLabel(supp, v, supp.amount || 'Einnahme', done, null, true);
+}
 
 function reviewLabel(supp, found, serving, done, macros, all = false) {
   openSheet(`Werte für ${supp.name || 'Supplement'}`, (close) => {
@@ -566,6 +587,7 @@ function reviewLabel(supp, found, serving, done, macros, all = false) {
 }
 
 export function nutrientSummary(supp) {
-  if (!supp.nutrients || !Object.keys(supp.nutrients).length) return null;
-  return MICROS.filter(([k]) => supp.nutrients[k]).map(([k, label, unit]) => `${label} ${fmtMicro(supp.nutrients[k])} ${unit}`).join(' · ');
+  const v = suppMicroValues(supp);
+  if (!v) return null;
+  return MICROS.filter(([k]) => v[k]).map(([k, label, unit]) => `${label} ${fmtMicro(v[k])} ${unit}`).join(' · ') + (v.est ? ' (geschätzt aus Name und Menge, bitte mit Etikett prüfen)' : '');
 }

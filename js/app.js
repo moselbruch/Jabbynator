@@ -12,7 +12,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.27';
+const VERSION = '1.28';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -1074,7 +1074,7 @@ function editSupp(s) {
           if (isNew && !state.supps.includes(s)) state.supps.push(s);
           save(); F.editNutrients(s, () => editSupp(s));
         } }, '✎ Von Hand eintragen'),
-        summary || s.macros ? h('button', { class: 'btn ghost block', onclick: () => { delete s.nutrients; delete s.macros; save(); close(); editSupp(s); } }, 'Werte entfernen') : null),
+        (s.nutrients && Object.keys(s.nutrients).length) || s.macros ? h('button', { class: 'btn ghost block', onclick: () => { delete s.nutrients; delete s.macros; save(); close(); editSupp(s); } }, 'Werte entfernen') : null),
       h('button', { class: 'btn primary block', onclick: () => {
         if (!name.value.trim()) return toast('Bitte einen Namen eingeben');
         const changedAlt = s.days !== 'alt' && days.value === 'alt';
