@@ -11,7 +11,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.13';
+const VERSION = '1.14';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -125,11 +125,20 @@ function renderSetup() {
     installHint());
 }
 
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; render(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; render(); });
+
 function installHint() {
   if (isStandalone()) return null;
-  return h('div', { class: 'card hint' },
+  const android = /android/i.test(navigator.userAgent);
+  return h('div', { class: 'card hint stack' },
     h('strong', {}, 'Tipp: Als App installieren'),
-    h('p', { class: 'small' }, 'Tippe in Safari unten auf das Teilen-Symbol (Quadrat mit Pfeil) und dann auf „Zum Home-Bildschirm“. Danach startet Jabbynator wie eine normale App, auch ohne Empfang.'));
+    installPrompt
+      ? h('button', { class: 'btn primary block', onclick: async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); } }, '📲 Jabbynator installieren')
+      : h('p', { class: 'small' }, android
+        ? 'Tippe in Chrome oben rechts auf ⋮ und dann auf „App installieren“ bzw. „Zum Startbildschirm hinzufügen“. Danach startet Jabbynator wie eine normale App, auch ohne Empfang.'
+        : 'Tippe in Safari unten auf das Teilen-Symbol (Quadrat mit Pfeil) und dann auf „Zum Home-Bildschirm“. Danach startet Jabbynator wie eine normale App, auch ohne Empfang.'));
 }
 
 // ---------------- Heute ----------------

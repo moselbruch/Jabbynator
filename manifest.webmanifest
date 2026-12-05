@@ -2,6 +2,8 @@
   "name": "Jabbynator",
   "short_name": "Jabbynator",
   "lang": "de",
+  "id": "./",
+  "description": "Trainings-App: Gewichte und Wiederholungen mit einem Tipp erfassen.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
