@@ -11,7 +11,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.18';
+const VERSION = '1.19';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -181,6 +181,12 @@ function renderHome() {
       h('button', { class: 'btn primary block', onclick: () => go('#/plan') }, 'Plan bearbeiten')));
   }
 
+  const todayExtras = S.extrasFor(new Date());
+  if (todayExtras.length && !state.active) {
+    page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
+      todayExtras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
+        h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))));
+  }
   page.append(B.homeCard() || '');
   page.append(suppToday());
   page.append(bodyweightCard());
@@ -197,6 +203,24 @@ function chooseDay() {
     h('div', { class: 'small muted' }, 'Oder eine Einheit aus deinem Plan:'),
     state.days.filter((d) => !d.rest).map((d) =>
       h('button', { class: 'btn block left', onclick: () => { close(); start(d.id); } }, d.name))));
+}
+
+function planExtra(date) {
+  const k = dayKey(date);
+  const title = new Date(date).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'short' });
+  const add = (item, close) => {
+    close();
+    if (k === dayKey() && !state.active) {
+      return confirmSheet('Gleich starten?', 'Das Extra ist für heute. Willst du direkt loslegen?', 'Jetzt starten', () => (item.t === 'cardio' ? startCardio() : start(item.dayId)));
+    }
+    S.addExtra(date, item); render(); toast(`Eingeplant für ${title}`);
+  };
+  openSheet(`Extra für ${title}`, (close) => h('div', { class: 'stack' },
+    h('button', { class: 'btn primary block left', onclick: () => add({ t: 'cardio' }, close) },
+      h('span', { class: 'grow' }, h('div', {}, '🏃 Cardio'), h('div', { class: 'small' }, 'Laufband, Rad, Crosstrainer …'))),
+    h('div', { class: 'small muted' }, 'Oder eine Einheit aus deinem Plan:'),
+    state.days.filter((d) => !d.rest).map((d) => h('button', { class: 'btn block left', onclick: () => add({ t: 'day', dayId: d.id }, close) }, d.name)),
+    k !== dayKey() ? null : h('button', { class: 'btn ghost block', onclick: () => { close(); start(null); } }, '➕ Freies Training jetzt starten')));
 }
 
 function startCardio() {
@@ -607,7 +631,7 @@ function calendar() {
     const k = dayKey(d);
     const done = byDay.get(k);
     const future = k > todayK;
-    const planned = (future || k === todayK) && !done && S.planFor(d);
+    const planned = (future || k === todayK) && !done && (S.planFor(d) || S.extrasFor(d).length);
     const other = d.getMonth() !== month.getMonth();
     const day = new Date(d);
     grid.append(h('button', {
@@ -689,6 +713,17 @@ function showDay(date) {
     } else if (!sessions.length) {
       body.append(h('p', { class: 'muted' }, S.isMoved(date) ? 'Ruhetag (Training verschoben).' : 'Ruhetag laut Plan.'));
     }
+  }
+  const extras = S.extrasFor(date);
+  if (isFutureOrToday && extras.length) {
+    body.append(h('div', { class: 'card inner stack' }, h('div', { class: 'muted small' }, 'Extra geplant'),
+      extras.map((x) => h('div', { class: 'row', style: 'gap:8px' },
+        h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`),
+        k === dayKey() && !state.active ? h('button', { class: 'btn primary', onclick: () => { closeSheet(); S.removeExtra(date, x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } }, 'Start') : null,
+        h('button', { class: 'btn icon', 'aria-label': 'Entfernen', onclick: () => { S.removeExtra(date, x.id); closeSheet(); showDay(date); render(); } }, '✕')))));
+  }
+  if (isFutureOrToday) {
+    body.append(h('button', { class: 'btn block', onclick: () => { closeSheet(); planExtra(date); } }, '➕ Extra-Training oder Cardio einplanen'));
   }
   if (isFutureOrToday && S.isMoved(date) && !sessions.length) {
     body.append(h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(date); closeSheet(); render(); } }, '↩ Wie im Plan'));

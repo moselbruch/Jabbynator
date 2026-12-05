@@ -291,6 +291,27 @@ export function resetDay(date) {
   save();
 }
 
+/** Zusätzlich geplante Trainings pro Datum: [{ id, t: 'cardio' | 'day', dayId? }] */
+export const extrasFor = (date) => ((state.extras || {})[dayKey(date)] || []);
+export function addExtra(date, item) {
+  const k = dayKey(date);
+  const ex = { ...(state.extras || {}) };
+  const old = dayKey(new Date(Date.now() - 30 * 864e5));
+  for (const key of Object.keys(ex)) if (key < old) delete ex[key];
+  ex[k] = [...(ex[k] || []), { id: uid(), ...item }];
+  state.extras = ex;
+  save();
+}
+export function removeExtra(date, id) {
+  const k = dayKey(date);
+  const ex = { ...(state.extras || {}) };
+  ex[k] = (ex[k] || []).filter((x) => x.id !== id);
+  if (!ex[k].length) delete ex[k];
+  state.extras = ex;
+  save();
+}
+export const extraName = (x) => (x.t === 'cardio' ? 'Cardio' : (dayById(x.dayId) || { name: 'Training' }).name);
+
 export const isMoved = (date) => Object.prototype.hasOwnProperty.call(state.overrides || {}, dayKey(date));
 
 /** Was steht heute an? -> {restToday, today (Einheit|null), next (nächste Einheit), doneToday} */
