@@ -7,7 +7,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.0';
+const VERSION = '1.3';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -856,7 +856,19 @@ function editSupp(s) {
 }
 
 // ---------------- Start ----------------
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // Neue Version automatisch laden: sobald ein neuer Service Worker übernimmt, Seite neu laden (nicht mitten im Satz-Eintragen).
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && document.getElementById('sheet').hidden) location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => {
+      reg.update();
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update(); });
+    })
+    .catch(() => {});
+}
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 F.setRerender(() => render());
 C.setOnChange((what) => {
