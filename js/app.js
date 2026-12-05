@@ -11,7 +11,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.22';
+const VERSION = '1.23';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -297,9 +297,29 @@ let scrollToOpen = false;
 function renderTraining() {
   const s = state.active;
   if (!s) {
+    const plan = S.todayPlan();
+    const main = plan.today && !plan.doneToday ? plan.today : null;
+    const extras = S.extrasFor(new Date());
     return h('div', { class: 'page' }, h('h1', {}, 'Training'),
-      h('div', { class: 'card stack' }, h('p', { class: 'muted' }, 'Gerade läuft kein Training.'),
-        h('button', { class: 'btn primary block big', onclick: () => go('#/') }, 'Zur Startseite')),
+      main ? h('div', { class: 'card accent stack' },
+        h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : 'Heute laut Plan'),
+        h('h2', {}, main.name),
+        h('p', { class: 'muted small' }, `${main.items.length} Übungen`),
+        h('button', { class: 'btn primary block big', onclick: () => start(main.id) }, 'Training starten'))
+        : h('div', { class: 'card stack' },
+          h('div', { class: 'muted small' }, plan.doneToday ? 'Heute erledigt ✓' : 'Heute Ruhetag 😴'),
+          plan.next ? h('p', { class: 'muted small' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`) : null),
+      extras.length ? h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
+        extras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
+          h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))) : null,
+      h('div', { class: 'card stack' }, h('h2', {}, main ? 'Oder etwas anderes' : 'Training starten'),
+        h('button', { class: 'btn block left', onclick: startCardio },
+          h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small muted' }, 'Laufband, Rad, Crosstrainer …'))),
+        h('button', { class: 'btn block left', onclick: () => start(null) },
+          h('span', { class: 'grow' }, h('div', {}, '➕ Freies Training'), h('div', { class: 'small muted' }, 'Übungen selbst zusammenstellen'))),
+        state.days.filter((d) => !d.rest && (!main || d.id !== main.id)).map((d) =>
+          h('button', { class: 'btn block left', onclick: () => start(d.id) },
+            h('span', { class: 'grow' }, h('div', {}, d.name), h('div', { class: 'small muted' }, `${d.items.length} Übungen`)), h('span', { class: 'muted' }, '›')))),
       recentSessions());
   }
   keepAwake(true);
