@@ -3,13 +3,14 @@ import * as C from './cloud.js';
 import * as F from './nutrition.js';
 import * as P from './photos.js';
 import * as D from './demos.js';
+import * as AI from './aiplan.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.10';
+const VERSION = '1.11';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -117,7 +118,8 @@ function renderSetup() {
       h('button', { class: 'btn primary block', onclick: () => { S.applyTemplate(); go('#/'); } },
         'Vorlage „5er-Split (Hussein)“ übernehmen'),
       h('p', { class: 'small muted' }, 'Enthält alle Einheiten, Übungen und Supplemente aus dem Plan. Du kannst alles später ändern.'),
-      h('button', { class: 'btn block', onclick: () => { S.startBlank(); go('#/plan'); } }, 'Eigenen Plan erstellen')),
+      h('button', { class: 'btn block', onclick: () => { S.startBlank(); go('#/plan'); } }, 'Eigenen Plan erstellen'),
+      AI.canUse() ? h('button', { class: 'btn block', onclick: () => AI.runPlanWizard() }, '✨ Plan von der KI erstellen lassen') : null),
     installHint());
 }
 
@@ -801,7 +803,11 @@ function renderPlan(dayId) {
   const page = h('div', { class: 'page' },
     h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Mehr')),
     h('h1', {}, 'Trainingsplan'),
-    h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit oder einen Ruhetag zuzuweisen.'));
+    h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit oder einen Ruhetag zuzuweisen.'),
+    h('div', { class: 'card stack ai-card' },
+      h('div', {}, h('strong', {}, '✨ Plan mit KI erstellen'), h('div', { class: 'small muted' }, '6 kurze Fragen, dann baut die KI dir einen passenden Wochenplan. Du kannst ihn danach frei bearbeiten.')),
+      h('button', { class: 'btn primary block', onclick: () => AI.runPlanWizard() }, 'Fragen starten'),
+      state.planBackup ? h('button', { class: 'btn ghost block', onclick: () => AI.restoreBackup() }, '↩ Vorherigen Plan wiederherstellen') : null));
   const weekCard = h('div', { class: 'card stack' }, h('h2', {}, 'Woche'));
   S.WEEKDAYS.forEach((wd, i) => {
     const d = S.dayById(w[i]);
@@ -960,6 +966,7 @@ if ('serviceWorker' in navigator) {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 F.setRerender(() => render());
+AI.setRerender(render);
 P.setRerender(() => { if (location.hash.startsWith('#/progress') && document.getElementById('sheet').hidden) render(); });
 C.setOnChange((what) => {
   if (what === 'recovery') return askNewPassword();

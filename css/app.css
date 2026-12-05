@@ -262,3 +262,7 @@ body.demo-f1 .demo img:nth-child(2) { opacity: 1; }
 .btn.icon.demo-btn { color: var(--accent); font-size: 16px; }
 .btn.icon.demo-btn.none { opacity: .45; }
 .day-ex.row { display: flex; align-items: center; gap: 8px; }
+
+.wd-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.wd-pick .btn { padding: 12px 0; min-width: 0; }
+.ai-card { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
