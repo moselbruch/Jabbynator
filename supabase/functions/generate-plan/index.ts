@@ -120,6 +120,23 @@ const MEAL_SCHEMA = {
     },
   },
 };
+const RECIPE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["minutes", "tools", "steps", "tips"],
+  properties: {
+    minutes: { type: "number", description: "Gesamtzeit in Minuten" },
+    tools: { type: "array", items: { type: "string" }, description: "Benötigte Küchengeräte, z. B. 'Pfanne', 'kleiner Topf'" },
+    steps: { type: "array", items: { type: "string" }, description: "4 bis 10 genaue Arbeitsschritte, je 1 bis 2 Sätze, mit Mengen, Hitzestufe/Temperatur und Zeit" },
+    tips: { type: "string", description: "1 bis 2 Sätze: Würzen, Aufbewahren, Meal-Prep oder Variante" },
+  },
+};
+const RECIPE_SYSTEM = `Du bist Koch in einer deutschen Fitness-App und schreibst genaue, anfängertaugliche Rezepte.
+Regeln:
+- Verwende genau die angegebenen Zutaten und Mengen (Gramm roh). Salz, Pfeffer, Gewürze, Kräuter und etwas Wasser darfst du ergänzen, aber kein zusätzliches Öl/Fett, Zucker oder andere Zutaten mit nennenswerten Kalorien.
+- Jeder Schritt nennt konkret Mengen, Hitzestufe (z. B. mittlere Hitze, Stufe 6 von 9) oder Backofentemperatur (Ober-/Unterhitze bzw. Umluft) und Zeiten, und woran man erkennt, dass es fertig ist (z. B. Kerntemperatur, Farbe).
+- Reihenfolge so, dass alles gleichzeitig fertig wird. Sicher garen (Geflügel durch).
+- Keine medizinischen Aussagen. Antworte nur mit dem verlangten JSON, alles auf Deutsch.`;
 const MEAL_SYSTEM = `Du bist Ernährungscoach in einer deutschen Fitness-App und erstellst einen 7-Tage-Ernährungsplan.
 Regeln:
 - Jeder Tag trifft die Zielwerte möglichst genau (Kalorien ±5 %, Eiweiß mindestens das Ziel).
@@ -163,8 +180,9 @@ Deno.serve(async (req) => {
   let b: any;
   try { b = await req.json(); } catch { return json({ error: "Ungültige Anfrage." }, 400); }
   const isMeal = b.kind === "meal";
+  const isRecipe = b.kind === "recipe";
   const days = (b.days || []).filter((d: unknown) => typeof d === "string").slice(0, 7);
-  if (!isMeal && !days.length) return json({ error: "Bitte mindestens einen Trainingstag wählen." }, 400);
+  if (!isMeal && !isRecipe && !days.length) return json({ error: "Bitte mindestens einen Trainingstag wählen." }, 400);
 
   const t = b.targets || {};
   const mealPrompt = [
@@ -188,7 +206,17 @@ Deno.serve(async (req) => {
     "- Halte die vorgegebenen Kalorien und das Eiweißziel ein; schreibe in 'prep' kurze Hinweise wie 'langsam essen, gut kauen' wo sinnvoll.",
   ].join("\n") : "";
 
-  const prompt = isMeal ? mealPrompt + sleevePrompt : [
+  // deno-lint-ignore no-explicit-any
+  const recipeItems = isRecipe ? (Array.isArray(b.items) ? b.items : []).slice(0, 15).map((x: any) => `- ${String(x.name || "").slice(0, 80)}: ${Math.round(Number(x.grams) || 0)} g`).join("\n") : "";
+  if (isRecipe && !recipeItems) return json({ error: "Keine Zutaten angegeben." }, 400);
+  const recipePrompt = isRecipe ? [
+    `Gericht: ${String(b.title || "Mahlzeit").slice(0, 100)}`,
+    `Zutaten (für 1 Portion):\n${recipeItems}`,
+    b.prep ? `Bisherige Kurzanleitung: ${String(b.prep).slice(0, 300)}` : "",
+    b.sleeve ? "Hinweis: für Schlauchmagen – weich garen, gut kaubar, nichts Frittiertes." : "",
+  ].filter(Boolean).join("\n") : "";
+
+  const prompt = isRecipe ? recipePrompt : isMeal ? mealPrompt + sleevePrompt : [
     `Ziel: ${LABELS.goal[b.goal || ""] || "Muskelaufbau"}`,
     `Erfahrung: ${LABELS.level[b.level || ""] || "Fortgeschritten"}`,
     `Trainingstage: ${days.join(", ")} (${days.length} pro Woche)`,
@@ -210,9 +238,9 @@ Deno.serve(async (req) => {
       max_tokens: 21000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: isMeal ? MEAL_SYSTEM : SYSTEM,
-      output_config: { effort: isMeal ? "low" : "medium", format: { type: "json_schema", schema: isMeal ? MEAL_SCHEMA : SCHEMA } },
-      messages: [{ role: "user", content: `${isMeal ? "Erstelle meinen Ernährungsplan." : "Erstelle meinen Trainingsplan."}\n${prompt}` }],
+      system: isRecipe ? RECIPE_SYSTEM : isMeal ? MEAL_SYSTEM : SYSTEM,
+      output_config: { effort: isRecipe || isMeal ? "low" : "medium", format: { type: "json_schema", schema: isRecipe ? RECIPE_SCHEMA : isMeal ? MEAL_SCHEMA : SCHEMA } },
+      messages: [{ role: "user", content: `${isRecipe ? "Schreibe eine genaue Kochanleitung." : isMeal ? "Erstelle meinen Ernährungsplan." : "Erstelle meinen Trainingsplan."}\n${prompt}` }],
     } as any);
 
     if (response.stop_reason === "refusal") return json({ error: "Die KI konnte keinen Plan erstellen." }, 422);

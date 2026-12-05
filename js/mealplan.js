@@ -120,11 +120,54 @@ function showMeal(m, di) {
         it.grams = v; save(); close(); showMeal(m, di); rerender();
       }, { unit: 'g' }) }, h('div', {}, it.name), h('div', { class: 'small muted' }, `${r0(it.grams)} g · ${r0(it.kcal)} kcal · ${r0(it.protein)} g E ✎`)),
       h('button', { class: 'btn icon', onclick: () => { m.items.splice(idx, 1); save(); close(); showMeal(m, di); rerender(); } }, '✕'))),
-    m.prep ? h('p', { class: 'small' }, '👨‍🍳 ', m.prep) : null,
+    recipeBlock(m, di, close),
     di === S.weekdayIndex() ? (eatenToday(m) ? h('p', { class: 'ok' }, '✓ Heute gegessen') : h('button', { class: 'btn primary block', onclick: () => { close(); logMeal(m); } }, '✓ Gegessen')) : null,
     h('button', { class: 'btn block', onclick: () => askText('Name des Gerichts', m.title, (v) => { if (v) { m.title = v; save(); rerender(); } }) }, '✎ Umbenennen'),
     h('div', { class: 'chips' }, MEAL_ORDER.map((k) => h('button', { class: `btn ${m.meal === k ? 'primary' : ''}`, onclick: () => { m.meal = k; save(); close(); showMeal(m, di); rerender(); } }, F.MEALS[k]))),
     h('button', { class: 'btn danger block', onclick: () => { p.days[di].meals = p.days[di].meals.filter((x) => x !== m); save(); close(); rerender(); } }, 'Aus dem Plan entfernen')));
+}
+
+function recipeBlock(m, di, close) {
+  const r = m.recipe;
+  if (r && Array.isArray(r.steps) && r.steps.length) {
+    return h('div', { class: 'card inner stack recipe' },
+      h('div', { class: 'row between' }, h('strong', {}, '👨‍🍳 Zubereitung'), h('span', { class: 'small muted' }, r.minutes ? `ca. ${Math.round(r.minutes)} Min.` : '')),
+      r.tools && r.tools.length ? h('div', { class: 'small muted' }, `Du brauchst: ${r.tools.join(', ')}`) : null,
+      h('ol', { class: 'steps' }, r.steps.map((st) => h('li', {}, st))),
+      r.tips ? h('p', { class: 'small muted' }, '💡 ', r.tips) : null,
+      h('button', { class: 'btn ghost block', onclick: () => { close(); loadRecipe(m, di, true); } }, '↻ Anleitung neu erstellen'));
+  }
+  return h('div', { class: 'card inner stack' },
+    m.prep ? h('p', { class: 'small' }, '👨‍🍳 ', m.prep) : null,
+    h('button', { class: 'btn block', onclick: () => { close(); loadRecipe(m, di); } }, '📖 Genaue Kochanleitung'));
+}
+
+async function loadRecipe(m, di, force = false) {
+  if (!C.enabled || !C.user) return toast('Dafür musst du angemeldet sein.');
+  const p = plan();
+  const key = (m.title || '').trim().toLowerCase();
+  // Gleiches Gericht woanders im Plan schon mit Anleitung? Dann übernehmen.
+  if (!force) {
+    const same = p.days.flatMap((d) => d.meals).find((x) => x !== m && x.recipe && (x.title || '').trim().toLowerCase() === key);
+    if (same) { m.recipe = JSON.parse(JSON.stringify(same.recipe)); save(); return showMeal(m, di); }
+  }
+  openSheet('KI schreibt die Anleitung …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small' }, 'Dauert meist 10 bis 30 Sekunden.')));
+  try {
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'recipe', title: m.title, prep: m.prep, items: (m.items || []).map((x) => ({ name: x.name, grams: x.grams })), sleeve: !!p.sleeve } });
+    if (error) {
+      let msg = 'Die KI ist gerade nicht erreichbar.';
+      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      throw new Error(msg);
+    }
+    if (!data || !Array.isArray(data.steps) || !data.steps.length) throw new Error('Die KI hat keine Anleitung geliefert. Ist die Funktion „generate-plan“ schon neu deployed?');
+    const recipe = { minutes: Number(data.minutes) || 0, tools: (data.tools || []).map(String).slice(0, 8), steps: data.steps.map(String).slice(0, 12), tips: String(data.tips || '') };
+    for (const x of p.days.flatMap((d) => d.meals)) if ((x.title || '').trim().toLowerCase() === key) x.recipe = recipe;
+    m.recipe = recipe;
+    save(); closeSheet(); showMeal(m, di);
+  } catch (e) {
+    closeSheet();
+    openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler'));
+  }
 }
 
 function copyDay(di) {

@@ -306,3 +306,4 @@ button.plain { background: none; border: 0; color: inherit; font: inherit; paddi
 
 .macro-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .warnbox{display:block;padding:10px 12px;border-radius:12px;background:rgba(255,149,0,.14);color:inherit;text-decoration:none}
+.steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px;font-size:15px;line-height:1.45}
