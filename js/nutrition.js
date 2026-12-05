@@ -227,8 +227,9 @@ async function analyze(payload, k, thumb) {
   try {
     const { data, error } = await C.client.functions.invoke('analyze-food', { body: payload });
     if (error) {
-      let msg = 'Die KI ist gerade nicht erreichbar.';
+      let msg = `Die KI ist gerade nicht erreichbar. (${error.message || 'unbekannt'})`;
       try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      if (error.context && error.context.status === 404) msg = 'Die Funktion „analyze-food“ ist in Supabase nicht angelegt.';
       throw new Error(msg);
     }
     if (!data.is_food || !data.items?.length) throw new Error('Auf dem Foto wurde kein Essen erkannt.');
@@ -238,8 +239,9 @@ async function analyze(payload, k, thumb) {
     closeSheet();
     reviewEntry(entry, true);
   } catch (e) {
-    closeSheet();
-    toast(e.message || 'Fehler bei der Erkennung');
+    openSheet('Erkennung hat nicht geklappt', h('div', { class: 'stack' },
+      h('p', {}, e.message || 'Fehler bei der Erkennung'),
+      h('p', { class: 'small muted' }, 'Schick mir gern einen Screenshot davon.')));
   }
 }
 
