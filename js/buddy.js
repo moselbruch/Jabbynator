@@ -142,27 +142,40 @@ async function pushState() {
 }
 
 export async function enablePush() {
-  const st = await pushState();
-  if (st === 'unsupported') {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     return openSheet('Benachrichtigungen', h('p', {}, 'Auf dem iPhone gehen Benachrichtigungen nur, wenn Jabbynator auf dem Home-Bildschirm installiert ist: In Safari auf Teilen (Quadrat mit Pfeil) → „Zum Home-Bildschirm“. Dann die App von dort öffnen und hier nochmal tippen.'));
   }
-  if (st === 'denied') return toast('Benachrichtigungen sind blockiert. Erlaube sie in den iPhone-Einstellungen bei Jabbynator.');
+  if (Notification.permission === 'denied') return toast('Benachrichtigungen sind blockiert. Erlaube sie in den iPhone-Einstellungen bei Jabbynator.');
+  let step = 'Erlaubnis';
   try {
+    // Erst die Erlaubnis abfragen (muss direkt nach dem Tippen passieren), dann den Rest.
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') return toast('Ohne Erlaubnis keine Benachrichtigungen.');
+    step = 'Schlüssel vom Server';
     const { data, error } = await C.client.functions.invoke('push', { body: { action: 'key' } });
-    if (error || !data || !data.publicKey) throw new Error('key');
+    if (error) {
+      let msg = error.message || '';
+      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      if (error.context && error.context.status === 404) msg = 'Die Funktion „push“ ist in Supabase noch nicht angelegt.';
+      throw new Error(msg);
+    }
+    if (!data || !data.publicKey) throw new Error('Server hat keinen Schlüssel geliefert (buddies.sql ausgeführt?)');
+    step = 'Anmeldung beim Push-Dienst';
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(data.publicKey) });
+    step = 'Speichern';
     const j = sub.toJSON();
     const { error: e2 } = await C.client.from('push_subscriptions').upsert({ endpoint: j.endpoint, user_id: C.user.id, sub: j });
-    if (e2) throw e2;
+    if (e2) throw new Error(/push_subscriptions|schema|relation/i.test(e2.message) ? 'Tabelle fehlt, bitte buddies.sql ausführen.' : e2.message);
     pushOn = 'on';
     toast('Benachrichtigungen sind an 🔔');
     rerender();
   } catch (e) {
-    toast('Benachrichtigungen konnten nicht eingeschaltet werden.');
+    openSheet('Hat nicht geklappt', h('div', { class: 'stack' },
+      h('p', {}, `Schritt: ${step}`),
+      h('p', { class: 'small muted' }, `Fehler: ${(e && e.message) || e}`),
+      h('p', { class: 'small' }, 'Schick mir gern einen Screenshot davon.')));
   }
 }
 
