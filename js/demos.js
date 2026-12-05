@@ -1,0 +1,107 @@
+// Ausführungs-Animationen: je zwei Bilder (Start/Ende) aus der gemeinfreien
+// Free Exercise DB (github.com/yuhonas/free-exercise-db, Unlicense), die sich abwechseln.
+import { h, openSheet, closeSheet, toast } from './ui.js';
+import { save } from './store.js';
+
+const BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/';
+const IMG = (id, n) => `${BASE}exercises/${id}/${n}.jpg`;
+
+// Zuordnung über den Übungsnamen (Reihenfolge zählt: spezielle Regeln zuerst).
+const RULES = [
+  [/butterfly reverse|hintere schulter|reverse fly/, 'Reverse_Machine_Flyes'],
+  [/butterfly|pec.?deck/, 'Butterfly'],
+  [/brustpresse.*(schräg|obere)|schrägbank/, 'Leverage_Incline_Chest_Press'],
+  [/brustpresse|bankdrücken/, 'Leverage_Chest_Press'],
+  [/kabelzug.*brust|cable cross|kabel.?cross/, 'Low_Cable_Crossover'],
+  [/hammer/, 'Hammer_Curls'],
+  [/preacher|scott/, 'Preacher_Curl'],
+  [/kurzhantelrudern|einarmiges.*rudern/, 'One-Arm_Dumbbell_Row'],
+  [/rudern am gerät|maschinenrudern/, 'Leverage_Iso_Row'],
+  [/rudern.*kabel|kabelrudern/, 'Seated_Cable_Rows'],
+  [/latzug|lat.?pulldown/, 'Wide-Grip_Lat_Pulldown'],
+  [/rückenstrecker|hyperext/, 'Hyperextensions_Back_Extensions'],
+  [/trizepsdrücken.*(reverse|untergriff)/, 'Reverse_Grip_Triceps_Pushdown'],
+  [/trizepsdrücken.*seil/, 'Triceps_Pushdown_-_Rope_Attachment'],
+  [/trizepsdrücken/, 'Triceps_Pushdown'],
+  [/einarmiges trizepsstrecken/, 'Dumbbell_One-Arm_Triceps_Extension'],
+  [/trizepsstrecken.*(sz|stange)/, 'Standing_Overhead_Barbell_Triceps_Extension'],
+  [/trizepsstrecken/, 'Seated_Triceps_Press'],
+  [/wadenheben.*(sitz)/, 'Seated_Calf_Raise'],
+  [/waden/, 'Standing_Calf_Raises'],
+  [/beinpresse/, 'Leg_Press'],
+  [/beinstrecker/, 'Leg_Extensions'],
+  [/beinbeuger sitzend/, 'Seated_Leg_Curl'],
+  [/beinbeuger/, 'Lying_Leg_Curls'],
+  [/kniebeuge|squat/, 'Barbell_Squat'],
+  [/crunch/, 'Crunches'],
+  [/beinheben.*häng/, 'Hanging_Leg_Raise'],
+  [/beinheben/, 'Flat_Bench_Lying_Leg_Raise'],
+  [/schulterpresse|schulterdrücken/, 'Leverage_Shoulder_Press'],
+  [/seitheben/, 'Side_Lateral_Raise'],
+  [/shrug/, 'Barbell_Shrug'],
+  [/laufband/, 'Walking_Treadmill'],
+  [/crosstrainer|ellipt/, 'Elliptical_Trainer'],
+  [/fahrrad|ergometer|bike/, 'Recumbent_Bike'],
+];
+
+export function demoId(exo) {
+  if (!exo) return null;
+  if (exo.demo !== undefined) return exo.demo || null; // '' = bewusst keine Animation
+  const n = exo.name.toLowerCase();
+  const hit = RULES.find(([re]) => re.test(n));
+  return hit ? hit[1] : null;
+}
+
+// Beide Bilder liegen übereinander, eine globale Uhr blendet zwischen ihnen um.
+setInterval(() => document.body.classList.toggle('demo-f1'), 900);
+
+export function demoBox(id, opts = {}) {
+  return h('div', { class: `demo ${opts.small ? 'small' : ''}`, onclick: opts.onclick },
+    h('img', { src: IMG(id, 0), alt: 'Startposition', loading: 'lazy' }),
+    h('img', { src: IMG(id, 1), alt: 'Endposition', loading: 'lazy' }));
+}
+
+const credit = () => h('div', { class: 'muted small' }, 'Bilder: Free Exercise DB (gemeinfrei)');
+
+export function showDemo(exo, rerender) {
+  const id = demoId(exo);
+  openSheet(exo.name, h('div', { class: 'stack' },
+    id ? demoBox(id) : h('p', { class: 'muted' }, 'Für diese Übung ist noch keine Animation hinterlegt.'),
+    id && credit(),
+    h('button', { class: 'btn block', onclick: () => { closeSheet(); pickDemo(exo, rerender); } }, id ? 'Andere Animation wählen' : 'Animation auswählen'),
+    id && h('button', { class: 'btn ghost block', onclick: () => { exo.demo = ''; save(); closeSheet(); rerender(); } }, 'Keine Animation anzeigen')));
+}
+
+let db = null;
+async function loadDb() {
+  if (db) return db;
+  const res = await fetch(`${BASE}dist/exercises.json`);
+  if (!res.ok) throw new Error('load');
+  db = (await res.json()).map((x) => ({ id: x.id, name: x.name, eq: x.equipment || '', muscle: (x.primaryMuscles || [])[0] || '' }));
+  return db;
+}
+
+// Deutsche Suchbegriffe auf Englisch übersetzen, damit die Suche in der (englischen) Datenbank klappt.
+const DE = { brust: 'chest', rücken: 'back', schulter: 'shoulder', bizeps: 'curl', trizeps: 'triceps', bein: 'leg', waden: 'calf', bauch: 'ab', kabel: 'cable', kurzhantel: 'dumbbell', langhantel: 'barbell', maschine: 'machine', presse: 'press', rudern: 'row', heben: 'raise', strecken: 'extension', beugen: 'curl', kniebeuge: 'squat', kreuzheben: 'deadlift', ausfallschritt: 'lunge', liegestütz: 'push-up', klimmzug: 'pull-up', dips: 'dip', seitheben: 'lateral raise', fliegende: 'fly' };
+
+export function pickDemo(exo, rerender) {
+  openSheet('Animation wählen', (close) => {
+    const list = h('div', { class: 'stack list' }, h('p', { class: 'muted' }, 'Lädt …'));
+    const input = h('input', { class: 'text-input', type: 'search', placeholder: 'Suchen, z. B. „curl“ oder „Brust“' });
+    const draw = () => {
+      if (!db) return;
+      let q = input.value.trim().toLowerCase();
+      Object.entries(DE).forEach(([de, en]) => { q = q.replace(de, en); });
+      const words = q.split(/\s+/).filter(Boolean);
+      const hits = db.filter((x) => words.every((w) => `${x.name} ${x.eq} ${x.muscle}`.toLowerCase().includes(w))).slice(0, 40);
+      list.replaceChildren(...(hits.length ? hits.map((x) => h('button', { class: 'list-row demo-pick', onclick: () => {
+        exo.demo = x.id; save(); close(); rerender(); toast('Animation gespeichert');
+      } }, h('img', { src: IMG(x.id, 0), loading: 'lazy', alt: '' }), h('div', { class: 'grow left' }, h('div', {}, x.name), h('div', { class: 'muted small' }, x.eq))))
+        : [h('p', { class: 'muted' }, 'Nichts gefunden. Versuch einen anderen Begriff.')]));
+    };
+    input.addEventListener('input', draw);
+    input.value = exo.name.split(/[ (/]/)[0];
+    loadDb().then(draw).catch(() => list.replaceChildren(h('p', { class: 'muted' }, 'Die Bilddatenbank ist gerade nicht erreichbar. Bitte später nochmal versuchen.')));
+    return h('div', { class: 'stack' }, input, list, credit());
+  });
+}

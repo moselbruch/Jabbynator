@@ -2,13 +2,14 @@ import * as S from './store.js';
 import * as C from './cloud.js';
 import * as F from './nutrition.js';
 import * as P from './photos.js';
+import * as D from './demos.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.6';
+const VERSION = '1.7';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -291,6 +292,8 @@ function entryCard(e, i) {
     h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
   if (!open) return card;
 
+  const demo = D.demoId(exo);
+  if (demo) card.append(D.demoBox(demo, { small: true, onclick: () => D.showDemo(exo, render) }));
   if (exo.note) card.append(h('div', { class: 'note', onclick: () => editNote(exo) }, '📝 ', exo.note));
   if (hist.length) {
     card.append(h('div', { class: 'hist' }, hist.map((x) => h('div', {},
@@ -421,6 +424,7 @@ function entryMenu(e, i) {
       openIdx = i; save(); render();
     }, 'Tauschen gegen …'); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); editNote(exo); } }, '📝 Notiz'),
+    h('button', { class: 'btn block left', onclick: () => { closeSheet(); D.showDemo(exo, render); } }, '🎬 Ausführung / Animation'),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Pausenzeit (Sekunden)', exo.rest, (v) => { if (v) { exo.rest = Math.round(v); save(); } }, { decimals: false }); } }, `⏱ Pause: ${exo.rest} s`),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Gewichtsschritt für + / −', exo.step, (v) => { if (v) { exo.step = v; save(); render(); } }, { unit: 'kg' }); } }, `Gewichtsschritt: ${fmtKg(exo.step)} kg`),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: act(() => { const k = e.sets.map((x) => !x.done).lastIndexOf(true); if (k >= 0) { const [rm] = e.sets.splice(k, 1); if (!rm.warm) e.targets.pop(); } }) }, '− Letzten offenen Satz entfernen'),
@@ -663,6 +667,10 @@ function renderExercise(id) {
   const page = h('div', { class: 'page' },
     h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/progress' }, '‹ Zurück')),
     h('h1', {}, e.name));
+  const demo = D.demoId(e);
+  page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Ausführung'),
+    demo ? D.demoBox(demo, { onclick: () => D.showDemo(e, render) }) : h('p', { class: 'muted' }, 'Noch keine Animation hinterlegt.'),
+    h('button', { class: 'btn ghost', onclick: () => D.showDemo(e, render) }, demo ? 'Animation ändern' : 'Animation auswählen')));
   const pts = hist.slice().reverse().map((x) => ({
     x: x.date,
     y: e.type === 'weight' ? Math.max(...workingSets(x.entry).map((s) => s.w || 0))
