@@ -11,7 +11,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.17';
+const VERSION = '1.18';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -158,7 +158,7 @@ function renderHome() {
       h('div', { class: 'muted small' }, 'Heute erledigt ✓'),
       h('h2', {}, plan.doneToday.dayName),
       plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
-      h('button', { class: 'btn block', onclick: chooseDay }, 'Noch eine Einheit starten')));
+      h('button', { class: 'btn block', onclick: chooseDay }, '➕ Extra-Training oder Cardio')));
   } else if (plan.restToday) {
     page.append(h('div', { class: 'card stack' },
       h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
@@ -166,7 +166,7 @@ function renderHome() {
       plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
       plan.next && h('button', { class: 'btn block', onclick: () => start(plan.next.id) }, `Trotzdem trainieren: ${plan.next.name}`),
       plan.moved && h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); } }, '↩ Verschieben rückgängig'),
-      h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
+      h('button', { class: 'btn ghost block', onclick: chooseDay }, '➕ Extra-Training, Cardio oder andere Einheit')));
   } else if (plan.today) {
     const n = plan.today.items.length;
     page.append(h('div', { class: 'card accent stack' },
@@ -175,7 +175,7 @@ function renderHome() {
       h('p', { class: 'muted small' }, `${n} Übungen`),
       h('button', { class: 'btn primary block big', onclick: () => start(plan.today.id) }, 'Training starten'),
       h('button', { class: 'btn block', onclick: () => moveDialog(new Date()) }, '📅 Heute nicht? Verschieben'),
-      h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
+      h('button', { class: 'btn ghost block', onclick: chooseDay }, '➕ Extra-Training, Cardio oder andere Einheit')));
   } else {
     page.append(h('div', { class: 'card stack' }, h('p', {}, 'Dein Plan hat noch keine Trainingstage.'),
       h('button', { class: 'btn primary block', onclick: () => go('#/plan') }, 'Plan bearbeiten')));
@@ -189,10 +189,26 @@ function renderHome() {
 }
 
 function chooseDay() {
-  openSheet('Einheit wählen', (close) => h('div', { class: 'stack' },
+  openSheet('Extra-Training', (close) => h('div', { class: 'stack' },
+    h('button', { class: 'btn primary block left', onclick: () => { close(); startCardio(); } },
+      h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small' }, 'Laufband, Rad, Crosstrainer …'))),
+    h('button', { class: 'btn block left', onclick: () => { close(); start(null); } },
+      h('span', { class: 'grow' }, h('div', {}, '➕ Freies Training'), h('div', { class: 'small muted' }, 'Übungen selbst zusammenstellen'))),
+    h('div', { class: 'small muted' }, 'Oder eine Einheit aus deinem Plan:'),
     state.days.filter((d) => !d.rest).map((d) =>
-      h('button', { class: 'btn block left', onclick: () => { close(); start(d.id); } }, d.name)),
-    h('button', { class: 'btn ghost block', onclick: () => { close(); start(null); } }, 'Freies Training (leer)')));
+      h('button', { class: 'btn block left', onclick: () => { close(); start(d.id); } }, d.name))));
+}
+
+function startCardio() {
+  if (state.active) return go('#/training');
+  const cardio = Object.values(state.exercises).find((e) => e.type === 'cardio') || S.addExercise('Cardio', 'cardio');
+  unlockAudio();
+  S.startSession(null);
+  state.active.dayName = 'Cardio';
+  state.active.entries = [S.newEntry(cardio.id, ['20-30 Min'])];
+  save();
+  openIdx = 0;
+  go('#/training');
 }
 
 function start(dayId) {
