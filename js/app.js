@@ -8,7 +8,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.5';
+const VERSION = '1.6';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -577,8 +577,9 @@ function calendar() {
     grid.append(h('button', {
       class: `cal-d ${done ? 'on' : ''} ${planned ? 'planned' : ''} ${k === todayK ? 'today' : ''} ${other ? 'other' : ''}`,
       onclick: () => showDay(day),
-    }, d.getDate()));
+    }, done ? [h('span', { class: 'cal-n' }, d.getDate()), h('span', { class: 'cal-check' }, '✓')] : d.getDate()));
   }
+  const streak = trainingStreak(byDay);
   const n = state.sessions.filter((s) => S.daysBetween(s.start, today) < 28).length;
   const title = month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return h('div', { class: 'card stack' },
@@ -586,10 +587,32 @@ function calendar() {
       h('button', { class: 'btn icon', onclick: () => { calOffset--; render(); } }, '‹'),
       h('h2', {}, title),
       h('button', { class: 'btn icon', onclick: () => { calOffset++; render(); } }, '›')),
+    h('div', { class: `streak ${streak ? '' : 'zero'}` },
+      h('span', { class: 'flame' }, '🔥'),
+      h('div', {}, h('div', { class: 'streak-n' }, streak),
+        h('div', { class: 'small muted' }, streak === 1 ? 'Training in Folge eingehalten' : 'Trainings in Folge eingehalten'))),
     grid,
     h('div', { class: 'cal-legend small muted' },
       h('span', {}, h('i', { class: 'dot on' }), ' trainiert'), h('span', {}, h('i', { class: 'dot planned' }), ' geplant'),
       h('span', {}, `${n} ${n === 1 ? 'Training' : 'Trainings'} in 4 Wochen`)));
+}
+
+// Serie: geplante Trainingstage in Folge erledigt. Ein verpasster geplanter Tag setzt auf 0.
+// Ruhetage unterbrechen nicht; Extra-Trainings an Ruhetagen zählen mit.
+function trainingStreak(byDay) {
+  if (!state.sessions.length) return 0;
+  const w = S.week();
+  const first = dayKey(state.sessions.reduce((m, s) => Math.min(m, s.start), Infinity));
+  let count = 0;
+  const d = new Date();
+  for (let i = 0; i < 3660; i++, d.setDate(d.getDate() - 1)) {
+    const k = dayKey(d);
+    if (k < first) break;
+    if (byDay.has(k)) { count++; continue; }
+    const planned = S.dayById(w[S.weekdayIndex(d)]);
+    if (planned && i > 0) break; // heute zählt erst als verpasst, wenn der Tag vorbei ist
+  }
+  return count;
 }
 
 function showDay(date) {

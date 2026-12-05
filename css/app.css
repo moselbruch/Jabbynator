@@ -235,3 +235,12 @@ button.cal-d { appearance: none; border: 0; color: inherit; font: inherit; font-
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .compare img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; background: var(--btn); }
 .compare select { font-size: 14px; padding: 8px; min-height: 40px; }
+
+/* Haken + Serie */
+.cal-d.on { position: relative; }
+.cal-d .cal-n { position: absolute; top: 2px; left: 5px; font-size: 10px; font-weight: 600; opacity: .9; }
+.cal-d .cal-check { font-size: 17px; font-weight: 800; }
+.streak { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.streak .flame { font-size: 34px; line-height: 1; }
+.streak .streak-n { font-size: 26px; font-weight: 800; line-height: 1.1; }
+.streak.zero .flame { filter: grayscale(1); opacity: .5; }
