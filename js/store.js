@@ -114,6 +114,8 @@ export function applyTemplate({ plan = true, supps = true } = {}) {
     const t = buildTemplate(uid);
     Object.assign(state.exercises, t.exercises);
     state.days = t.days;
+    state.week = null;
+    week();
   }
   if (supps) state.supps = buildSuppTemplate(uid, '2026-12-05');
   state.setupDone = true;
@@ -121,7 +123,8 @@ export function applyTemplate({ plan = true, supps = true } = {}) {
 }
 
 export function startBlank() {
-  state.days = [{ id: uid(), name: 'Tag 1', rest: false, items: [] }];
+  state.days = [{ id: uid(), name: 'Einheit 1', rest: false, items: [] }];
+  state.week = [state.days[0].id, null, null, null, null, null, null];
   state.setupDone = true;
   save();
 }
@@ -207,37 +210,42 @@ export function bests(exId) {
   return { maxW, maxVol, bestByW };
 }
 
-// ---------- Plan-Reihenfolge ----------
+// ---------- Wochenplan ----------
+export const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+export const weekdayIndex = (d = new Date()) => (new Date(d).getDay() + 6) % 7; // 0 = Montag
 
-export function lastFinished() {
-  for (let i = state.sessions.length - 1; i >= 0; i--) {
-    const s = state.sessions[i];
-    if (state.days.some((d) => d.id === s.dayId)) return s;
-  }
-  return null;
+/** Wochenplan: 7 Plätze (Mo–So), jeweils die ID einer Einheit oder null für Ruhetag.
+ *  Ältere Daten (Reihenfolge mit Ruhetagen) werden einmalig umgewandelt. */
+export function week() {
+  if (Array.isArray(state.week) && state.week.length === 7) return state.week;
+  const seq = state.days || [];
+  const w = [null, null, null, null, null, null, null];
+  const start = seq.length === 7 ? 5 : 0; // die Vorlage beginnt am Samstag
+  seq.slice(0, 7).forEach((d, i) => { if (!d.rest) w[(start + i) % 7] = d.id; });
+  state.week = w;
+  state.days = seq.filter((d) => !d.rest);
+  save({ silent: true });
+  return w;
 }
 
-/** Was steht heute an? -> {restToday, next (Tag), doneToday (Session|null)} */
+export const dayById = (id) => state.days.find((d) => d.id === id) || null;
+
+/** Was steht heute an? -> {restToday, today (Einheit|null), next (nächste Einheit), doneToday} */
 export function todayPlan(now = new Date()) {
-  const days = state.days;
-  const trainDays = days.filter((d) => !d.rest);
+  const w = week();
   const doneToday = state.sessions.filter((s) => dayKey(s.start) === dayKey(now)).pop() || null;
-  if (!trainDays.length) return { restToday: false, next: null, doneToday };
-  const last = lastFinished();
-  if (!last) {
-    const first = days.findIndex((d) => !d.rest);
-    return { restToday: false, next: days[first], doneToday };
+  const wi = weekdayIndex(now);
+  const today = dayById(w[wi]);
+  let next = today;
+  let nextWeekday = wi;
+  if (!next || doneToday) {
+    next = null;
+    for (let k = 1; k <= 7; k++) {
+      const d = dayById(w[(wi + k) % 7]);
+      if (d) { next = d; nextWeekday = (wi + k) % 7; break; }
+    }
   }
-  const idx = days.findIndex((d) => d.id === last.dayId);
-  let i = (idx + 1) % days.length;
-  let rests = 0;
-  while (days[i].rest && rests < days.length) {
-    rests++;
-    i = (i + 1) % days.length;
-  }
-  const elapsed = daysBetween(last.start, now);
-  const restToday = !doneToday && elapsed >= 1 && elapsed <= rests;
-  return { restToday, next: days[i], doneToday };
+  return { restToday: !today, today, next, nextWeekday, doneToday };
 }
 
 export function isTrainingDay(date = new Date()) {
@@ -245,7 +253,7 @@ export function isTrainingDay(date = new Date()) {
   if (state.active && dayKey(state.active.start) === k) return true;
   if (state.sessions.some((s) => dayKey(s.start) === k)) return true;
   if (k !== dayKey()) return false;
-  return !todayPlan(date).restToday;
+  return !todayPlan(date).restToday || !!state.sessions.some((x) => dayKey(x.start) === k);
 }
 
 // ---------- Training ----------

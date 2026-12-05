@@ -212,3 +212,5 @@ body.timer-on { padding-bottom: calc(150px + var(--safe-b)); }
 .stats.four { grid-template-columns: repeat(4, 1fr); }
 .stats.four .stat { padding: 8px; }
 .stats.four strong { font-size: 19px; }
+.weekday .wd { width: 40px; height: 40px; border-radius: 12px; background: var(--btn); display: grid; place-items: center; font-weight: 700; flex: none; }
+.weekday.today .wd { background: var(--accent); color: #fff; }

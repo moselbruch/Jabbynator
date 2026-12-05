@@ -141,22 +141,22 @@ function renderHome() {
     page.append(h('div', { class: 'card stack' },
       h('div', { class: 'muted small' }, 'Heute erledigt ✓'),
       h('h2', {}, plan.doneToday.dayName),
-      plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${plan.next.name}`),
+      plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
       h('button', { class: 'btn block', onclick: chooseDay }, 'Noch eine Einheit starten')));
   } else if (plan.restToday) {
     page.append(h('div', { class: 'card stack' },
-      h('div', { class: 'muted small' }, 'Laut Plan'),
+      h('div', { class: 'muted small' }, `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
       h('h2', {}, 'Ruhetag 😴'),
-      h('p', { class: 'muted' }, `Als Nächstes kommt: ${plan.next.name}`),
-      h('button', { class: 'btn block', onclick: () => start(plan.next.id) }, `Trotzdem trainieren: ${plan.next.name}`),
+      plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
+      plan.next && h('button', { class: 'btn block', onclick: () => start(plan.next.id) }, `Trotzdem trainieren: ${plan.next.name}`),
       h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
-  } else if (plan.next) {
-    const n = plan.next.items.length;
+  } else if (plan.today) {
+    const n = plan.today.items.length;
     page.append(h('div', { class: 'card accent stack' },
-      h('div', { class: 'muted small' }, 'Als Nächstes'),
-      h('h2', {}, plan.next.name),
+      h('div', { class: 'muted small' }, `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
+      h('h2', {}, plan.today.name),
       h('p', { class: 'muted small' }, `${n} Übungen`),
-      h('button', { class: 'btn primary block big', onclick: () => start(plan.next.id) }, 'Training starten'),
+      h('button', { class: 'btn primary block big', onclick: () => start(plan.today.id) }, 'Training starten'),
       h('button', { class: 'btn ghost block', onclick: chooseDay }, 'Andere Einheit wählen')));
   } else {
     page.append(h('div', { class: 'card stack' }, h('p', {}, 'Dein Plan hat noch keine Trainingstage.'),
@@ -707,33 +707,55 @@ function importBackup() {
 // ---------------- Plan bearbeiten ----------------
 function renderPlan(dayId) {
   if (dayId) return renderDayEditor(dayId);
+  const w = S.week();
   const days = state.days;
-  const move = (i, d) => { days.splice(i + d, 0, days.splice(i, 1)[0]); save(); render(); };
+  const todayIdx = S.weekdayIndex();
   const page = h('div', { class: 'page' },
     h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Mehr')),
     h('h1', {}, 'Trainingsplan'),
-    h('p', { class: 'small muted' }, 'Die Tage laufen in dieser Reihenfolge immer wieder durch. Die App schlägt jeweils den nächsten vor.'));
-  const card = h('div', { class: 'card stack' });
-  days.forEach((d, i) => card.append(h('div', { class: 'list-row' },
-    h('span', { class: 'muted small num' }, i + 1),
-    h('a', { class: 'grow', href: d.rest ? null : `#/plan/${d.id}`, onclick: d.rest ? () => editDay(d) : null },
-      h('div', {}, d.name), h('div', { class: 'muted small' }, d.rest ? 'Ruhetag' : `${d.items.length} Übungen`)),
-    h('button', { class: 'btn icon', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
-    h('button', { class: 'btn icon', disabled: i === days.length - 1, onclick: () => move(i, 1) }, '↓'),
-    h('button', { class: 'btn icon', onclick: () => editDay(d) }, '⋯'))));
-  page.append(card,
-    h('div', { class: 'row gap' },
-      h('button', { class: 'btn grow', onclick: () => askText('Neuer Trainingstag', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; days.push(d); save(); go(`#/plan/${d.id}`); }, { placeholder: 'z. B. Brust & Bizeps' }) }, '+ Trainingstag'),
-      h('button', { class: 'btn grow', onclick: () => { days.push({ id: S.uid(), name: 'Ruhetag', rest: true, items: [] }); save(); render(); } }, '+ Ruhetag')),
+    h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit oder einen Ruhetag zuzuweisen.'));
+  const weekCard = h('div', { class: 'card stack' }, h('h2', {}, 'Woche'));
+  S.WEEKDAYS.forEach((wd, i) => {
+    const d = S.dayById(w[i]);
+    weekCard.append(h('button', { class: `list-row weekday ${i === todayIdx ? 'today' : ''}`, onclick: () => assignWeekday(i) },
+      h('span', { class: 'wd' }, wd.slice(0, 2)),
+      h('span', { class: 'grow left' }, h('div', { class: d ? '' : 'muted' }, d ? d.name : 'Ruhetag'),
+        h('div', { class: 'muted small' }, `${wd}${i === todayIdx ? ' · heute' : ''}${d ? ` · ${d.items.length} Übungen` : ''}`)),
+      h('span', { class: 'muted' }, 'ändern ›')));
+  });
+  const unitCard = h('div', { class: 'card stack' }, h('h2', {}, 'Einheiten'),
+    h('p', { class: 'small muted' }, 'Tippe auf eine Einheit, um ihre Übungen zu bearbeiten.'));
+  days.forEach((d) => {
+    const on = S.WEEKDAYS.filter((_, i) => w[i] === d.id).map((x) => x.slice(0, 2));
+    unitCard.append(h('div', { class: 'list-row' },
+      h('a', { class: 'grow', href: `#/plan/${d.id}` }, h('div', {}, d.name),
+        h('div', { class: 'muted small' }, `${d.items.length} Übungen · ${on.length ? on.join(', ') : 'keinem Tag zugewiesen'}`)),
+      h('button', { class: 'btn icon', onclick: () => editDay(d) }, '⋯')));
+  });
+  unitCard.append(h('button', { class: 'btn block', onclick: () => askText('Neue Einheit', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; days.push(d); save(); go(`#/plan/${d.id}`); }, { placeholder: 'z. B. Brust & Bizeps' }) }, '+ Neue Einheit'));
+  page.append(weekCard, unitCard,
     h('button', { class: 'btn ghost block', onclick: () => confirmSheet('Vorlage laden?', 'Ersetzt deinen Plan durch den 5er-Split. Dein Trainingsverlauf bleibt erhalten.', 'Vorlage laden', () => { S.applyTemplate({ plan: true, supps: false }); render(); }) }, 'Vorlage „5er-Split (Hussein)“ laden'));
   return page;
+}
+
+function assignWeekday(i) {
+  const w = S.week();
+  openSheet(S.WEEKDAYS[i], (close) => h('div', { class: 'stack' },
+    state.days.map((d) => h('button', { class: `btn block left choice ${w[i] === d.id ? 'sel' : ''}`, onclick: () => { w[i] = d.id; save(); close(); render(); } }, d.name)),
+    h('button', { class: `btn block left choice ${w[i] == null ? 'sel' : ''}`, onclick: () => { w[i] = null; save(); close(); render(); } }, '😴 Ruhetag'),
+    h('button', { class: 'btn ghost block', onclick: () => { close(); askText('Neue Einheit', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; state.days.push(d); w[i] = d.id; save(); go(`#/plan/${d.id}`); }); } }, '+ Neue Einheit für diesen Tag')));
 }
 
 function editDay(d) {
   openSheet(d.name, (close) => h('div', { class: 'stack' },
     h('button', { class: 'btn block left', onclick: () => { close(); askText('Name', d.name, (n) => { if (n) { d.name = n; save(); render(); } }); } }, 'Umbenennen'),
-    !d.rest && h('button', { class: 'btn block left', onclick: () => { close(); go(`#/plan/${d.id}`); } }, 'Übungen bearbeiten'),
-    h('button', { class: 'btn danger block left', onclick: () => { close(); confirmSheet('Tag löschen?', `„${d.name}“ wird aus dem Plan entfernt. Dein Verlauf bleibt erhalten.`, 'Löschen', () => { state.days = state.days.filter((x) => x !== d); save(); render(); }, true); } }, 'Löschen')));
+    h('button', { class: 'btn block left', onclick: () => { close(); go(`#/plan/${d.id}`); } }, 'Übungen bearbeiten'),
+    h('button', { class: 'btn danger block left', onclick: () => { close(); confirmSheet('Einheit löschen?', `„${d.name}“ wird aus dem Plan entfernt, die Wochentage werden zu Ruhetagen. Dein Verlauf bleibt erhalten.`, 'Löschen', () => {
+      state.days = state.days.filter((x) => x !== d);
+      const w = S.week();
+      for (let k = 0; k < 7; k++) if (w[k] === d.id) w[k] = null;
+      save(); render();
+    }, true); } }, 'Löschen')));
 }
 
 function renderDayEditor(dayId) {
