@@ -71,6 +71,68 @@ Regeln:
 - Beachte Verletzungen und Wünsche aus den Besonderheiten.
 - Keine medizinischen Aussagen. Antworte nur mit dem verlangten JSON, alles auf Deutsch.`;
 
+// ---------- Ernährungsplan ----------
+const MEAL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "summary", "days"],
+  properties: {
+    name: { type: "string", description: "Kurzer Name, z. B. 'Muskelaufbau 2.800 kcal'" },
+    summary: { type: "string", description: "1 bis 2 Sätze zum Plan" },
+    days: {
+      type: "array",
+      description: "Genau 7 Einträge, Montag bis Sonntag",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["weekday", "meals"],
+        properties: {
+          weekday: { type: "string", enum: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"] },
+          meals: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["meal", "title", "prep", "items"],
+              properties: {
+                meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] },
+                title: { type: "string", description: "Name des Gerichts auf Deutsch" },
+                prep: { type: "string", description: "Zubereitung in höchstens 1 kurzen Satz" },
+                items: {
+                  type: "array",
+                  description: "2 bis 5 Zutaten mit Menge und Nährwerten für diese Menge",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["name", "grams", "kcal", "protein", "carbs", "fat"],
+                    properties: {
+                      name: { type: "string", description: "Zutat, im Supermarkt übliche Bezeichnung" },
+                      grams: { type: "number", description: "g bzw. ml (roh/ungekocht)" },
+                      kcal: { type: "number" }, protein: { type: "number" }, carbs: { type: "number" }, fat: { type: "number" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+const MEAL_SYSTEM = `Du bist Ernährungscoach in einer deutschen Fitness-App und erstellst einen 7-Tage-Ernährungsplan.
+Regeln:
+- Jeder Tag trifft die Zielwerte möglichst genau (Kalorien ±5 %, Eiweiß mindestens das Ziel).
+- Alltagstaugliche Gerichte mit Zutaten aus deutschen Supermärkten, Zutaten über die Woche wiederverwenden (kurze Einkaufsliste).
+- Abwechslung über die Woche, Mengen in Gramm roh/ungekocht, Nährwerte nach üblichen Tabellen (BLS, USDA).
+- Ernährungsform, Abneigungen und Allergien strikt beachten. Kochaufwand beachten.
+- Keine medizinischen Aussagen. Antworte nur mit dem verlangten JSON, alles auf Deutsch.`;
+const DIET: Record<string, string> = {
+  all: "isst alles", nopork: "isst alles außer Schweinefleisch (halal-freundlich)", pesc: "pescetarisch",
+  veg: "vegetarisch", vegan: "vegan",
+};
+const EFFORT: Record<string, string> = { quick: "schnell, max. 15 Minuten pro Mahlzeit, gern Meal-Prep", normal: "normal, bis 30 Minuten", cook: "kocht gern, auch aufwendiger" };
+
 const LABELS: Record<string, Record<string, string>> = {
   goal: { muscle: "Muskelaufbau", strength: "Maximalkraft", fatloss: "Fett verlieren, Muskeln erhalten", fitness: "Allgemeine Fitness und Gesundheit" },
   level: { beginner: "Anfänger (unter 1 Jahr Training)", intermediate: "Fortgeschritten (1 bis 3 Jahre)", advanced: "Erfahren (über 3 Jahre)" },
@@ -97,12 +159,23 @@ Deno.serve(async (req) => {
     return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Anfragen erreicht. Morgen geht es weiter.` }, 429);
   }
 
-  let b: { goal?: string; level?: string; days?: string[]; minutes?: number; equipment?: string; extra?: string; known?: string[] };
+  // deno-lint-ignore no-explicit-any
+  let b: any;
   try { b = await req.json(); } catch { return json({ error: "Ungültige Anfrage." }, 400); }
-  const days = (b.days || []).filter((d) => typeof d === "string").slice(0, 7);
-  if (!days.length) return json({ error: "Bitte mindestens einen Trainingstag wählen." }, 400);
+  const isMeal = b.kind === "meal";
+  const days = (b.days || []).filter((d: unknown) => typeof d === "string").slice(0, 7);
+  if (!isMeal && !days.length) return json({ error: "Bitte mindestens einen Trainingstag wählen." }, 400);
 
-  const prompt = [
+  const t = b.targets || {};
+  const mealPrompt = [
+    `Zielwerte pro Tag: ${Math.round(Number(t.kcal) || 2500)} kcal, ${Math.round(Number(t.protein) || 150)} g Eiweiß, ${Math.round(Number(t.carbs) || 280)} g Kohlenhydrate, ${Math.round(Number(t.fat) || 80)} g Fett`,
+    `Ernährungsform: ${DIET[b.diet] || DIET.all}`,
+    `Mahlzeiten pro Tag: ${Math.min(Math.max(Number(b.meals) || 4, 2), 6)} (Frühstück, Mittag, Abend, Rest als Snacks)`,
+    `Kochaufwand: ${EFFORT[b.effort] || EFFORT.normal}`,
+    `Abneigungen/Allergien/Wünsche: ${String(b.extra || "keine").slice(0, 600)}`,
+  ].join("\n");
+
+  const prompt = isMeal ? mealPrompt : [
     `Ziel: ${LABELS.goal[b.goal || ""] || "Muskelaufbau"}`,
     `Erfahrung: ${LABELS.level[b.level || ""] || "Fortgeschritten"}`,
     `Trainingstage: ${days.join(", ")} (${days.length} pro Woche)`,
@@ -121,12 +194,12 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
       model: "claude-opus-5-5",
-      max_tokens: 20000,
+      max_tokens: 21000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: SYSTEM,
-      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      messages: [{ role: "user", content: `Erstelle meinen Trainingsplan.\n${prompt}` }],
+      system: isMeal ? MEAL_SYSTEM : SYSTEM,
+      output_config: { effort: isMeal ? "low" : "medium", format: { type: "json_schema", schema: isMeal ? MEAL_SCHEMA : SCHEMA } },
+      messages: [{ role: "user", content: `${isMeal ? "Erstelle meinen Ernährungsplan." : "Erstelle meinen Trainingsplan."}\n${prompt}` }],
     } as any);
 
     if (response.stop_reason === "refusal") return json({ error: "Die KI konnte keinen Plan erstellen." }, 422);

@@ -2,12 +2,13 @@
 import * as S from './store.js';
 import { state, save, dayKey } from './store.js';
 import * as C from './cloud.js';
+import * as M from './mealplan.js';
 import { h, fmtDate, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => (rerender = fn);
 
-const MEALS = { breakfast: 'Frühstück', lunch: 'Mittag', dinner: 'Abend', snack: 'Snack' };
+export const MEALS = { breakfast: 'Frühstück', lunch: 'Mittag', dinner: 'Abend', snack: 'Snack' };
 const MACROS = [['kcal', 'Kalorien', 'kcal'], ['protein', 'Eiweiß', 'g'], ['carbs', 'Kohlenhydrate', 'g'], ['fat', 'Fett', 'g']];
 
 export function N() {
@@ -162,6 +163,7 @@ export function renderFood() {
         h('div', { class: 'bar' }, h('div', { class: `fill ${key} ${over ? 'over' : ''}`, style: `width:${pct}%` })));
     })));
 
+  if (isToday) page.append(M.foodCard());
   page.append(waterCard(k));
   page.append(microCard(k, entries));
 
@@ -193,7 +195,7 @@ function entryRow(e) {
 }
 
 // ---------------- Erfassen ----------------
-function entryKey(title, items) {
+export function entryKey(title, items) {
   return (title + '|' + items.map((i) => `${i.name}:${Math.round(i.grams)}`).join(',')).toLowerCase();
 }
 

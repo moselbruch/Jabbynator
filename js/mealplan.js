@@ -1,0 +1,313 @@
+// Ernährungsplan: 7 Tage (Mo–So), selbst erstellt oder per KI, mit Einkaufsliste.
+import * as S from './store.js';
+import { state, save, dayKey } from './store.js';
+import * as C from './cloud.js';
+import * as F from './nutrition.js';
+import { h, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
+
+let rerender = () => {};
+export const setRerender = (fn) => (rerender = fn);
+
+const MEAL_ORDER = ['breakfast', 'lunch', 'dinner', 'snack'];
+const r0 = (n) => Math.round(n || 0);
+const plan = () => state.mealPlan || null;
+let selDay = null; // 0–6
+let tab = 'week';
+
+function emptyPlan(name = 'Mein Ernährungsplan') {
+  return { name, summary: '', days: S.WEEKDAYS.map(() => ({ meals: [] })), shopping: {}, createdAt: Date.now() };
+}
+
+const mealTotals = (m) => F.totals(m.items || []);
+const dayTotals = (d) => d.meals.reduce((a, m) => { const t = mealTotals(m); for (const k in a) a[k] += t[k]; return a; }, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+const macroLine = (t) => `${r0(t.kcal)} kcal · ${r0(t.protein)} g E · ${r0(t.carbs)} g KH · ${r0(t.fat)} g F`;
+
+function eatenToday(m) {
+  return F.N().log.some((e) => !e.deleted && e.date === dayKey() && e.planMealId === m.id);
+}
+
+function logMeal(m) {
+  const ts = Date.now();
+  const items = JSON.parse(JSON.stringify(m.items || []));
+  const entry = { id: S.uid(), ts, date: dayKey(), meal: m.meal || F.mealFor(ts), title: m.title, note: 'Aus dem Ernährungsplan', items, factor: 1, source: 'plan', planMealId: m.id };
+  entry.key = F.entryKey(entry.title, entry.items);
+  F.N().log.push(entry);
+  save();
+  toast(`${m.title} eingetragen ✓`);
+  rerender();
+}
+
+// ---------- Karte auf „Essen“ ----------
+export function foodCard() {
+  const p = plan();
+  if (!p) {
+    return h('div', { class: 'card stack' }, h('div', { class: 'strong' }, '📋 Ernährungsplan'),
+      h('p', { class: 'small muted' }, 'Ein Wochenplan mit Gerichten passend zu deinen Zielen, inklusive Einkaufsliste.'),
+      h('div', { class: 'row', style: 'gap:8px' },
+        h('button', { class: 'btn primary grow', onclick: runWizard }, '✨ Mit KI erstellen'),
+        h('button', { class: 'btn grow', onclick: () => { state.mealPlan = emptyPlan(); save(); location.hash = '#/mealplan'; } }, '✍️ Selbst')));
+  }
+  const wi = S.weekdayIndex();
+  const day = p.days[wi];
+  const card = h('div', { class: 'card stack' },
+    h('a', { class: 'row between', href: '#/mealplan', style: 'color:inherit;text-decoration:none' },
+      h('span', { class: 'strong' }, '📋 Heute im Plan'), h('span', { class: 'small muted' }, 'Woche & Einkaufsliste ›')));
+  if (!day.meals.length) card.append(h('p', { class: 'small muted' }, 'Für heute steht nichts im Plan.'));
+  sortMeals(day.meals).forEach((m) => {
+    const done = eatenToday(m);
+    card.append(h('div', { class: 'row', style: 'gap:8px' },
+      h('button', { class: 'plain grow left', onclick: () => showMeal(m, wi) },
+        h('div', {}, h('span', { class: 'small muted' }, `${F.MEALS[m.meal] || ''} · `), m.title),
+        h('div', { class: 'small muted' }, macroLine(mealTotals(m)))),
+      done ? h('span', { class: 'ok strong' }, '✓') : h('button', { class: 'btn', onclick: () => logMeal(m) }, '✓ Gegessen')));
+  });
+  return card;
+}
+
+const sortMeals = (meals) => meals.slice().sort((a, b) => MEAL_ORDER.indexOf(a.meal) - MEAL_ORDER.indexOf(b.meal));
+
+// ---------- Plan-Seite ----------
+export function render() {
+  const p = plan();
+  const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/food' }, '‹ Essen')));
+  if (!p) {
+    page.append(h('h1', {}, 'Ernährungsplan'), foodCard());
+    return page;
+  }
+  if (selDay == null) selDay = S.weekdayIndex();
+  page.append(h('h1', {}, p.name || 'Ernährungsplan'));
+  if (p.summary) page.append(h('p', { class: 'small muted' }, p.summary));
+  page.append(h('div', { class: 'seg' },
+    h('button', { class: `btn ${tab === 'week' ? 'primary' : ''}`, onclick: () => { tab = 'week'; rerender(); } }, '📅 Woche'),
+    h('button', { class: `btn ${tab === 'shop' ? 'primary' : ''}`, onclick: () => { tab = 'shop'; rerender(); } }, '🛒 Einkaufsliste')));
+  if (tab === 'shop') { page.append(shoppingCard(p)); return page; }
+
+  page.append(h('div', { class: 'wd-pick' }, S.WEEKDAYS.map((wd, i) => h('button', {
+    class: `btn ${i === selDay ? 'primary' : ''} ${i === S.weekdayIndex() ? 'today' : ''}`, onclick: () => { selDay = i; rerender(); },
+  }, wd.slice(0, 2)))));
+
+  const day = p.days[selDay];
+  const tt = dayTotals(day);
+  const tg = F.N().targets;
+  page.append(h('div', { class: 'card stack' },
+    h('div', { class: 'row between' }, h('h2', {}, S.WEEKDAYS[selDay]), h('span', { class: 'small muted' }, `${r0(tt.kcal)}${tg ? ` / ${tg.kcal}` : ''} kcal`)),
+    h('div', { class: 'small muted' }, `${r0(tt.protein)}${tg ? `/${tg.protein}` : ''} g Eiweiß · ${r0(tt.carbs)} g KH · ${r0(tt.fat)} g Fett`),
+    sortMeals(day.meals).map((m) => h('button', { class: 'list-row plain left', onclick: () => showMeal(m, selDay) },
+      h('span', { class: 'grow' }, h('div', {}, h('span', { class: 'small muted' }, `${F.MEALS[m.meal] || ''} · `), m.title),
+        h('div', { class: 'small muted' }, macroLine(mealTotals(m)))), h('span', { class: 'muted' }, '›'))),
+    !day.meals.length ? h('p', { class: 'muted small' }, 'Noch keine Mahlzeiten an diesem Tag.') : null,
+    h('button', { class: 'btn block', onclick: () => addMeal(selDay) }, '+ Mahlzeit hinzufügen'),
+    day.meals.length ? h('button', { class: 'btn ghost block', onclick: () => copyDay(selDay) }, '⧉ Tag auf andere Tage kopieren') : null));
+
+  page.append(h('div', { class: 'card stack' },
+    h('button', { class: 'btn block', onclick: runWizard }, '✨ Neuen Plan mit KI erstellen'),
+    h('button', { class: 'btn ghost block', onclick: () => askText('Name des Plans', p.name, (v) => { if (v) { p.name = v; save(); rerender(); } }) }, '✎ Plan umbenennen'),
+    h('button', { class: 'btn ghost danger block', onclick: () => confirmSheet('Plan löschen?', 'Der Ernährungsplan und die Einkaufsliste werden gelöscht. Dein Essens-Tagebuch bleibt.', 'Löschen', () => { state.mealPlan = null; save(); location.hash = '#/food'; }, true) }, 'Plan löschen')));
+  return page;
+}
+
+function showMeal(m, di) {
+  const p = plan();
+  openSheet(m.title, (close) => h('div', { class: 'stack' },
+    h('div', { class: 'small muted' }, `${S.WEEKDAYS[di]} · ${F.MEALS[m.meal] || ''} · ${macroLine(mealTotals(m))}`),
+    (m.items || []).map((it, idx) => h('div', { class: 'list-row' },
+      h('button', { class: 'plain grow left', onclick: () => askNumber(`${it.name} (g)`, it.grams, (v) => {
+        if (!v) return;
+        const f = it.grams ? v / it.grams : 1;
+        for (const k of ['kcal', 'protein', 'carbs', 'fat']) it[k] = (it[k] || 0) * f;
+        it.grams = v; save(); close(); showMeal(m, di); rerender();
+      }, { unit: 'g' }) }, h('div', {}, it.name), h('div', { class: 'small muted' }, `${r0(it.grams)} g · ${r0(it.kcal)} kcal · ${r0(it.protein)} g E ✎`)),
+      h('button', { class: 'btn icon', onclick: () => { m.items.splice(idx, 1); save(); close(); showMeal(m, di); rerender(); } }, '✕'))),
+    m.prep ? h('p', { class: 'small' }, '👨‍🍳 ', m.prep) : null,
+    di === S.weekdayIndex() ? (eatenToday(m) ? h('p', { class: 'ok' }, '✓ Heute gegessen') : h('button', { class: 'btn primary block', onclick: () => { close(); logMeal(m); } }, '✓ Gegessen')) : null,
+    h('button', { class: 'btn block', onclick: () => askText('Name des Gerichts', m.title, (v) => { if (v) { m.title = v; save(); rerender(); } }) }, '✎ Umbenennen'),
+    h('div', { class: 'chips' }, MEAL_ORDER.map((k) => h('button', { class: `btn ${m.meal === k ? 'primary' : ''}`, onclick: () => { m.meal = k; save(); close(); showMeal(m, di); rerender(); } }, F.MEALS[k]))),
+    h('button', { class: 'btn danger block', onclick: () => { p.days[di].meals = p.days[di].meals.filter((x) => x !== m); save(); close(); rerender(); } }, 'Aus dem Plan entfernen')));
+}
+
+function copyDay(di) {
+  const p = plan();
+  const sel = new Set();
+  openSheet(`${S.WEEKDAYS[di]} kopieren nach …`, (close) => {
+    const wrap = h('div', { class: 'wd-pick' });
+    const draw = () => wrap.replaceChildren(...S.WEEKDAYS.map((wd, i) => h('button', {
+      class: `btn ${sel.has(i) ? 'primary' : ''}`, disabled: i === di,
+      onclick: () => { sel.has(i) ? sel.delete(i) : sel.add(i); draw(); },
+    }, wd.slice(0, 2))));
+    draw();
+    return h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Die Mahlzeiten der gewählten Tage werden ersetzt.'), wrap,
+      h('button', { class: 'btn primary block', onclick: () => {
+        for (const i of sel) p.days[i].meals = p.days[di].meals.map((m) => ({ ...JSON.parse(JSON.stringify(m)), id: S.uid() }));
+        save(); close(); rerender(); toast('Kopiert');
+      } }, 'Kopieren'));
+  });
+}
+
+function addMeal(di) {
+  const p = plan();
+  const push = (m) => { p.days[di].meals.push({ id: S.uid(), prep: '', ...m }); save(); rerender(); };
+  openSheet('Mahlzeit hinzufügen', (close) => h('div', { class: 'stack' },
+    h('button', { class: 'btn primary block left', onclick: () => { close(); textMeal(di, push); } },
+      h('span', { class: 'grow' }, h('div', {}, '✍️ Beschreiben, KI rechnet'), h('div', { class: 'small' }, 'z. B. „100 g Haferflocken, 300 ml Milch, 1 Banane“'))),
+    h('button', { class: 'btn block left', onclick: () => { close(); fromLog(push); } },
+      h('span', { class: 'grow' }, h('div', {}, '↺ Aus deinem Essens-Tagebuch'), h('div', { class: 'small muted' }, 'Gerichte, die du schon eingetragen hast'))),
+    h('button', { class: 'btn block left', onclick: () => { close(); manualMeal(push); } },
+      h('span', { class: 'grow' }, h('div', {}, '🔢 Werte selbst eingeben'), h('div', { class: 'small muted' }, 'Name, Kalorien und Makros')))));
+}
+
+function textMeal(di, push) {
+  if (!C.user) return toast('Dafür musst du angemeldet sein.');
+  openSheet('Gericht beschreiben', (close) => {
+    const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. 200 g Hähnchenbrust, 150 g Reis, Brokkoli' });
+    setTimeout(() => ta.focus(), 50);
+    return h('div', { class: 'stack' }, ta, h('button', { class: 'btn primary block', onclick: async () => {
+      const text = ta.value.trim();
+      if (!text) return;
+      close();
+      openSheet('KI rechnet …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' })));
+      try {
+        const { data, error } = await C.client.functions.invoke('analyze-food', { body: { text } });
+        if (error || !data || !data.is_food) throw new Error('Konnte nicht berechnet werden.');
+        closeSheet();
+        push({ meal: guessMeal(di), title: data.title, items: data.items });
+      } catch (e) { closeSheet(); toast(e.message); }
+    } }, 'Berechnen'));
+  });
+}
+
+const guessMeal = (di) => { const have = new Set(plan().days[di].meals.map((m) => m.meal)); return MEAL_ORDER.find((k) => !have.has(k)) || 'snack'; };
+
+function fromLog(push) {
+  const seen = new Map();
+  for (const e of F.N().log.slice().reverse()) if (!e.deleted && !seen.has(e.title)) seen.set(e.title, e);
+  const list = [...seen.values()].slice(0, 30);
+  openSheet('Aus dem Tagebuch', (close) => h('div', { class: 'stack' },
+    list.length ? list.map((e) => h('button', { class: 'list-row plain left', onclick: () => {
+      close();
+      const items = JSON.parse(JSON.stringify(e.items)).map((it) => { for (const k of ['grams', 'kcal', 'protein', 'carbs', 'fat']) it[k] = (it[k] || 0) * (e.factor || 1); return it; });
+      push({ meal: e.meal || 'snack', title: e.title, items });
+    } }, h('span', { class: 'grow' }, h('div', {}, e.title), h('div', { class: 'small muted' }, macroLine(F.totals(e.items, e.factor))))))
+      : h('p', { class: 'muted' }, 'Noch nichts eingetragen.')));
+}
+
+function manualMeal(push) {
+  openSheet('Werte eingeben', (close) => {
+    const f = (ph, mode = 'decimal') => h('input', { class: 'text-input', type: 'text', inputmode: mode, placeholder: ph });
+    const name = h('input', { class: 'text-input', type: 'text', placeholder: 'Name, z. B. Proteinshake' });
+    const kcal = f('kcal', 'numeric'), p = f('Eiweiß g'), c = f('Kohlenhydrate g'), fat = f('Fett g');
+    const num = (x) => parseFloat(String(x.value).replace(',', '.')) || 0;
+    return h('div', { class: 'stack' }, name, kcal, p, c, fat,
+      h('button', { class: 'btn primary block', onclick: () => {
+        if (!name.value.trim()) return toast('Bitte einen Namen eingeben');
+        close();
+        push({ meal: 'snack', title: name.value.trim(), items: [{ name: name.value.trim(), grams: 0, kcal: num(kcal), protein: num(p), carbs: num(c), fat: num(fat) }] });
+      } }, 'Hinzufügen'));
+  });
+}
+
+// ---------- Einkaufsliste ----------
+const normName = (n) => String(n || '').trim().replace(/\s+/g, ' ');
+function shoppingList(p) {
+  const map = new Map();
+  p.days.forEach((d) => d.meals.forEach((m) => (m.items || []).forEach((it) => {
+    const key = normName(it.name).toLowerCase();
+    if (!key) return;
+    const cur = map.get(key) || { name: normName(it.name), grams: 0, count: 0 };
+    cur.grams += it.grams || 0;
+    cur.count++;
+    map.set(key, cur);
+  })));
+  return [...map.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}
+const fmtAmount = (g) => (g >= 1000 ? `${(Math.round(g / 100) / 10).toLocaleString('de-DE')} kg` : g > 0 ? `${Math.round(g)} g` : '');
+
+function shoppingCard(p) {
+  p.shopping = p.shopping || {};
+  const list = shoppingList(p);
+  const open = list.filter((x) => !p.shopping[x.key]);
+  const done = list.filter((x) => p.shopping[x.key]);
+  const row = (x) => h('button', { class: `list-row plain left shop ${p.shopping[x.key] ? 'done' : ''}`, onclick: () => { p.shopping[x.key] = !p.shopping[x.key]; save(); rerender(); } },
+    h('span', { class: 'cb' }, p.shopping[x.key] ? '☑' : '☐'), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
+  const text = () => open.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n');
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row between' }, h('h2', {}, 'Für die ganze Woche'), h('span', { class: 'small muted' }, `${open.length} offen`)),
+    list.length ? null : h('p', { class: 'muted' }, 'Noch keine Zutaten im Plan.'),
+    open.map(row), done.length ? h('div', { class: 'small muted' }, 'Erledigt') : null, done.map(row),
+    list.length ? h('button', { class: 'btn block', onclick: async () => {
+      const t = `Einkaufsliste:\n${text()}`;
+      if (navigator.share) { try { await navigator.share({ title: 'Einkaufsliste', text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+      await navigator.clipboard.writeText(t); toast('Liste kopiert');
+    } }, '📤 Liste teilen') : null,
+    done.length ? h('button', { class: 'btn ghost block', onclick: () => { p.shopping = {}; save(); rerender(); } }, '↺ Alle Haken entfernen') : null,
+    h('p', { class: 'small muted' }, 'Mengen sind roh/ungekocht für 7 Tage zusammengerechnet.'));
+}
+
+// ---------- KI-Assistent ----------
+const DIETS = [['all', 'Ich esse alles'], ['nopork', 'Kein Schweinefleisch'], ['pesc', 'Pescetarisch', 'Fisch ja, Fleisch nein'], ['veg', 'Vegetarisch'], ['vegan', 'Vegan']];
+const MEALCOUNT = [[3, '3 Mahlzeiten'], [4, '4 Mahlzeiten', '3 Hauptmahlzeiten + 1 Snack'], [5, '5 Mahlzeiten', '3 Hauptmahlzeiten + 2 Snacks']];
+const EFFORTS = [['quick', 'Schnell', 'max. 15 Minuten, Meal-Prep'], ['normal', 'Normal', 'bis 30 Minuten'], ['cook', 'Ich koche gern', 'auch aufwendiger']];
+
+export function runWizard() {
+  if (!C.enabled || !C.user) return toast('Bitte zuerst anmelden.');
+  const n = F.N();
+  if (!n.targets) {
+    return confirmSheet('Erst deinen Bedarf ermitteln', 'Damit der Plan zu dir passt, braucht die App deine Tagesziele (Kalorien und Makros). Das sind 7 kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire());
+  }
+  const a = Object.assign({ diet: 'all', meals: 4, effort: 'normal', extra: '' }, state.mealPlanAnswers || {});
+  const steps = [
+    () => choice('Wie isst du?', DIETS, 'diet'),
+    () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'),
+    () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'),
+    extra,
+  ];
+  let i = 0;
+  const next = () => (i < steps.length ? steps[i++]() : generate(a));
+  const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Frage ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
+  function choice(title, opts, key) {
+    openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header(title),
+      opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => { a[key] = v; close(); next(); } },
+        h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
+  }
+  function extra() {
+    openSheet('Ernährungsplan mit KI', (close) => {
+      const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
+      return h('div', { class: 'stack' }, header('Abneigungen, Allergien, Lieblingsessen?', 'Optional.'), ta,
+        h('p', { class: 'small muted' }, `Ziel pro Tag: ${n.targets.kcal} kcal · ${n.targets.protein} g Eiweiß · ${n.targets.carbs} g KH · ${n.targets.fat} g Fett`),
+        h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
+    });
+  }
+  next();
+}
+
+async function generate(a) {
+  state.mealPlanAnswers = a; save({ silent: true });
+  openSheet('KI erstellt deinen Ernährungsplan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
+    h('p', { class: 'muted small' }, 'Das dauert meist 1 bis 2 Minuten. Lass die App dabei offen.')));
+  try {
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'meal', ...a, targets: F.N().targets } });
+    if (error) {
+      let msg = 'Die KI ist gerade nicht erreichbar.';
+      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      throw new Error(msg);
+    }
+    if (!data || !Array.isArray(data.days)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
+    const p = emptyPlan(String(data.name || 'KI-Ernährungsplan'));
+    p.summary = String(data.summary || '');
+    for (const d of data.days) {
+      const i = S.WEEKDAYS.indexOf(d.weekday);
+      if (i < 0) continue;
+      p.days[i].meals = (d.meals || []).map((m) => ({ id: S.uid(), meal: MEAL_ORDER.includes(m.meal) ? m.meal : 'snack', title: String(m.title || 'Mahlzeit'), prep: String(m.prep || ''), items: (m.items || []).filter((x) => x && x.name) }));
+    }
+    if (!p.days.some((d) => d.meals.length)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
+    closeSheet();
+    const apply = () => { state.mealPlan = p; selDay = S.weekdayIndex(); tab = 'week'; save(); location.hash = '#/mealplan'; rerender(); toast('Ernährungsplan erstellt'); };
+    if (state.mealPlan && state.mealPlan.days.some((d) => d.meals.length)) confirmSheet('Plan ersetzen?', 'Dein bisheriger Ernährungsplan wird durch den neuen ersetzt.', 'Ersetzen', apply);
+    else apply();
+  } catch (e) {
+    closeSheet();
+    openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler beim Erstellen'));
+  }
+}
+
+// Für Tests
+export const _applyData = (data) => { const p = emptyPlan(data.name); p.summary = data.summary || ''; for (const d of data.days) { const i = S.WEEKDAYS.indexOf(d.weekday); if (i >= 0) p.days[i].meals = d.meals.map((m) => ({ id: S.uid(), ...m })); } state.mealPlan = p; save(); };

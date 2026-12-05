@@ -5,13 +5,14 @@ import * as P from './photos.js';
 import * as D from './demos.js';
 import * as AI from './aiplan.js';
 import * as B from './buddy.js';
+import * as M from './mealplan.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.23';
+const VERSION = '1.24';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -25,6 +26,7 @@ const routes = {
   training: renderTraining,
   food: () => F.renderFood(),
   buddy: (id) => B.renderBuddy(id),
+  mealplan: () => M.render(),
   progress: renderProgress,
   settings: renderSettings,
   plan: renderPlan,
@@ -36,7 +38,7 @@ function render() {
   if (C.enabled && !C.user) return paint(renderAuth(), 'home');
   if (!state.setupDone) return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
-  const tab = { '': 'home', food: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
+  const tab = { '': 'home', food: 'food', mealplan: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
   paint(fn(arg), tab);
 }
 
@@ -1075,6 +1077,7 @@ if ('serviceWorker' in navigator) {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 F.setRerender(() => render());
 AI.setRerender(render);
+M.setRerender(render);
 B.setRerender(() => { if (document.getElementById('sheet').hidden && (location.hash === '' || location.hash === '#/' || location.hash.startsWith('#/buddy') || location.hash.startsWith('#/settings'))) render(); });
 P.setRerender(() => { if (location.hash.startsWith('#/progress') && document.getElementById('sheet').hidden) render(); });
 C.setOnChange((what) => {
