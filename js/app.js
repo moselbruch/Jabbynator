@@ -13,7 +13,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.38';
+const VERSION = '1.39';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -893,6 +893,7 @@ function renderSettings() {
     h('p', { class: 'small muted' }, C.user ? 'Deine Daten werden automatisch in deinem Konto gesichert. Zusätzlich kannst du eine Backup-Datei speichern.' : 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei.'),
     h('button', { class: 'btn block', onclick: exportBackup }, 'Backup speichern'),
     h('button', { class: 'btn block', onclick: importBackup }, 'Backup wiederherstellen'),
+    C.user ? h('button', { class: 'btn block', onclick: serverBackups }, '🗄 Automatische Sicherungen') : null,
     h('button', { class: 'btn block', onclick: exportCSV }, 'Als Tabelle exportieren (CSV)'),
     h('button', { class: 'btn danger block', onclick: () => confirmSheet('Alles löschen?', 'Plan, Trainings, Supplemente und Körpergewicht werden von diesem Gerät gelöscht.', 'Alles löschen', () => { localStorage.clear(); location.hash = ''; location.reload(); }, true) }, 'Alle Daten löschen')));
   page.append(installHint());
@@ -942,7 +943,38 @@ function adminCard() {
           h('button', { class: 'btn block', onclick: async () => { await navigator.clipboard.writeText(link); toast('Link kopiert'); } }, 'Kopieren')));
       } catch (e) { toast(e.message); }
     } }, 'Einladungslink erstellen'),
-    h('div', { class: 'group-label' }, 'Nutzer'), list);
+    h('div', { class: 'group-label' }, 'Nutzer'), list,
+    h('div', { class: 'group-label' }, 'KI-Anfragen'), aiUsageBlock());
+}
+
+function aiUsageBlock() {
+  const box = h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Lade …'));
+  C.client.rpc('admin_ai_usage').then(({ data, error }) => {
+    if (error) return box.replaceChildren(h('p', { class: 'small muted' }, /admin_ai_usage|function/i.test(error.message) ? 'Bitte update-security-backup.sql in Supabase ausführen.' : error.message));
+    const rows = data || [];
+    const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+    box.replaceChildren(
+      h('div', { class: 'stats' }, stat(String(sum('today')), 'heute'), stat(String(sum('week')), '7 Tage'), stat(String(sum('month')), '30 Tage')),
+      ...rows.filter((r) => r.month).map((r) => h('div', { class: 'list-row plain' },
+        h('span', { class: 'grow' }, r.name || r.email || '–'), h('span', { class: 'small muted' }, `${r.today} · ${r.week} · ${r.month}`))),
+      h('p', { class: 'small muted' }, 'Zählt Foto-/Text-Erkennung, Etiketten, Pläne und Kochanleitungen (heute · 7 Tage · 30 Tage). Limit pro Nutzer: 30 am Tag, du als Admin unbegrenzt. Die genauen Kosten siehst du in der Anthropic Console unter Usage.'));
+  });
+  return box;
+}
+
+async function serverBackups() {
+  const { data, error } = await C.client.from('user_data_backups').select('week, data, created_at').order('week', { ascending: false });
+  if (error) return openSheet('Sicherungen', h('p', { class: 'small' }, /user_data_backups|relation|schema/i.test(error.message) ? 'Die automatische Sicherung ist noch nicht eingerichtet (update-security-backup.sql).' : error.message));
+  openSheet('Automatische Sicherungen', (close) => h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, 'Jeden Sonntag sichert der Server deine Daten. Die letzten 5 Wochen bleiben erhalten. Beim Wiederherstellen bleiben Trainings, die seitdem dazugekommen sind, erhalten.'),
+    (data || []).length ? data.map((b) => h('button', { class: 'list-row', onclick: () => {
+      close();
+      confirmSheet('Sicherung wiederherstellen?', `Stand ${fmtDate(b.created_at, { day: '2-digit', month: '2-digit', year: 'numeric' })}: ${(b.data.sessions || []).length} Trainings. Plan, Supplemente und Einstellungen werden auf diesen Stand gesetzt.`, 'Wiederherstellen', () => {
+        S.replaceState(S.merge({ ...b.data, updatedAt: Date.now() }, state));
+        toast('Sicherung wiederhergestellt'); go('#/');
+      });
+    } }, h('span', { class: 'grow' }, `Woche vom ${fmtDate(b.week + 'T12:00', { day: '2-digit', month: '2-digit', year: 'numeric' })}`), h('span', { class: 'small muted' }, `${(b.data.sessions || []).length} Trainings ›`)))
+      : h('p', { class: 'small' }, 'Noch keine Sicherung vorhanden.')));
 }
 
 function remindersCard() {

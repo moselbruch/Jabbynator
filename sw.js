@@ -1,5 +1,5 @@
 // Offline-Cache für die App-Dateien. Bei jeder Änderung VERSION erhöhen.
-const VERSION = 'jabby-v40';
+const VERSION = 'jabby-v41';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/photos.js', 'js/demos.js', 'js/aiplan.js', 'js/buddy.js', 'js/mealplan.js', 'js/barcode.js', 'js/insights.js', 'js/vendor/supabase.js',
@@ -7,7 +7,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -18,7 +18,6 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Netz zuerst (damit Updates ankommen), bei fehlendem Empfang aus dem Cache.
 const DEMO_CACHE = 'jabby-demos';
 const DEMO_HOST = 'raw.githubusercontent.com';
 
@@ -32,36 +31,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  // Bei schlechtem Empfang nach 2,5 s auf den Cache ausweichen.
-  const fromCache = () => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'));
-  const network = fetch(e.request, { cache: 'no-cache' }).then((res) => {
-    if (res.ok) {
-      const copy = res.clone();
-      caches.open(VERSION).then((c) => c.put(e.request, copy));
-    }
-    return res;
-  });
-  const timeout = new Promise((resolve) => setTimeout(resolve, 2500)).then(fromCache);
-  e.respondWith(
-    Promise.race([network, timeout])
-      .then((r) => r || network)
-      .catch(fromCache)
-  );
-});
-
-// Push-Benachrichtigungen (Buddy-Motivation)
-self.addEventListener('push', (e) => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Jabbynator', {
-    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' },
-  }));
-});
-
-self.addEventListener('notificationclick', (e) => {
-  e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    for (const c of list) { if ('focus' in c) return c.focus(); }
-    return self.clients.openWindow(e.notification.data && e.notification.data.url || './');
+  // Sofort aus dem Cache antworten (schnell, auch ohne Empfang) und im Hintergrund auffrischen.
+  // Neue Versionen kommen über einen neuen Service Worker (VERSION), der alle Dateien frisch lädt.
+  e.respondWith(caches.open(VERSION).then(async (c) => {
+    const hit = await c.match(e.request, { ignoreSearch: true });
+    const network = fetch(e.request, { cache: 'no-cache' }).then((res) => {
+      if (res.ok) c.put(e.request, res.clone());
+      return res;
+    });
+    if (hit) { try { e.waitUntil(network.catch(() => {})); } catch (err) { network.catch(() => {}); } return hit; }
+    return network.catch(async () => (await c.match('index.html')) || Response.error());
   }));
 });
