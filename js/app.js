@@ -14,13 +14,39 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.49';
+const VERSION = '1.50';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
 const TYPES = { weight: 'Gewicht + Wdh.', reps: 'Nur Wiederholungen', cardio: 'Cardio' };
 const DEVICES = ['Laufband', 'Fahrrad', 'Crosstrainer', 'Stepper', 'Rudergerät', 'Sonstiges'];
 const isStandalone = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+// ---------------- Hintergründe (männlich/weiblich) ----------------
+const BG = {
+  male: { home: 'bg/male/01_home_male.jpg', training: 'bg/male/02_training_male.jpg', essen: 'bg/male/03_essen_male.jpg', fortschritt: 'bg/male/04_fortschritt_male.jpg', profil: 'bg/male/05_profil_male.jpg' },
+  female: { home: 'bg/female/01_home_female.jpg', training: 'bg/female/02_training_female.jpg', essen: 'bg/female/03_essen_female.jpg', fortschritt: 'bg/female/04_fortschritt_female.jpg', profil: 'bg/female/05_profil_female.jpg' },
+};
+// Bildausschnitt (horizontal), damit die Person bei Querformat-Bildern sichtbar bleibt
+const BG_POS = { 'bg/male/01_home_male.jpg': '74%', 'bg/male/02_training_male.jpg': '62%', 'bg/male/03_essen_male.jpg': '66%', 'bg/female/01_home_female.jpg': '72%' };
+const SCREEN_OF_TAB = { home: 'home', training: 'training', food: 'essen', progress: 'fortschritt', settings: 'profil' };
+function genderOf() {
+  const g = state.profile && state.profile.gender;
+  if (g === 'male' || g === 'female') return g;
+  const sex = (state.nutrition && state.nutrition.profile && state.nutrition.profile.sex) || (state.aiPlanAnswers && state.aiPlanAnswers.sex);
+  return sex === 'f' ? 'female' : 'male';
+}
+function getBackground(screen, gender) {
+  const safe = BG[gender] ? gender : 'male';
+  return BG[safe][screen] || BG[safe].home;
+}
+function setGender(g) {
+  state.profile.gender = g; save(); render();
+}
+function genderPicker(cur, onPick) {
+  return h('div', { class: 'gender-pick' },
+    [['male', '♂ Männlich'], ['female', '♀ Weiblich']].map(([k, l]) => h('button', { class: `chip ${cur === k ? 'sel' : ''}`, onclick: () => onPick(k) }, l)));
+}
 
 // ---------------- Router ----------------
 const routes = {
@@ -53,6 +79,19 @@ function paint(node, tab) {
   view.replaceChildren(node);
   document.getElementById('brand').hidden = !!view.querySelector('.logo');
   document.body.classList.toggle('home-on', !!view.querySelector('.home-head'));
+  const loggedIn = !(C.enabled && !C.user) && state.setupDone;
+  const screen = loggedIn ? SCREEN_OF_TAB[tab] : null;
+  const bgEl = document.getElementById('homebg');
+  document.body.classList.toggle('bg-on', !!screen);
+  document.body.dataset.screen = screen || '';
+  document.body.classList.toggle('bg-space', !!screen && tab !== 'home' && !(tab === 'training' && state.active) && view.dataset.route.split('/').length <= 2);
+  if (screen && !state.profile.gender && /^(male|female)$/.test(sessionStorage.getItem('azm-gender') || '')) { state.profile.gender = sessionStorage.getItem('azm-gender'); save({ silent: true }); }
+  if (screen) {
+    const src = getBackground(screen, genderOf());
+    if (bgEl.dataset.src !== src) { bgEl.dataset.src = src; bgEl.style.backgroundImage = `url(${src})`; bgEl.style.backgroundPosition = `${BG_POS[src] || '50%'} top`; }
+  }
+  const brandImg = document.querySelector('#brand img');
+  brandImg.src = screen ? 'icons/logo-light.png' : 'icons/logo.png';
   document.getElementById('tabs').hidden = C.enabled && !C.user;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   scroller.scrollTop = y;
@@ -78,6 +117,10 @@ function renderAuth() {
   const pw = h('input', { class: 'text-input', type: 'password', autocomplete: authMode === 'signup' ? 'new-password' : 'current-password', placeholder: 'mind. 6 Zeichen' });
   const name = h('input', { class: 'text-input', type: 'text', autocomplete: 'given-name', placeholder: 'Vorname' });
   const invite = h('input', { class: 'text-input', type: 'text', value: inviteCode || '', placeholder: 'aus deinem Einladungslink' });
+  let gender = sessionStorage.getItem('azm-gender') || '';
+  const gWrap = h('div');
+  const drawG = () => gWrap.replaceChildren(genderPicker(gender, (k) => { gender = k; sessionStorage.setItem('azm-gender', k); drawG(); }));
+  drawG();
   const busy = async (btn, fn) => {
     btn.disabled = true; msg.textContent = '';
     try { await fn(); } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
@@ -95,13 +138,14 @@ function renderAuth() {
   } else {
     const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => {
       if (!name.value.trim()) throw new Error('Bitte gib deinen Namen ein.');
+      if (!gender) throw new Error('Bitte wähle dein Geschlecht.');
       const r = await C.signUp(name.value.trim(), email.value.trim(), pw.value, invite.value.trim());
       sessionStorage.removeItem('invite');
       if (r.confirm) { authMode = 'login'; render(); toast('Fast fertig: Bestätige den Link in deiner E-Mail.'); }
       else render();
     }) }, 'Konto erstellen');
     page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Konto erstellen'),
-      field('Name', name), field('E-Mail', email), field('Passwort', pw), field('Einladungscode', invite), msg, btn),
+      field('Name', name), h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Geschlecht'), gWrap), field('E-Mail', email), field('Passwort', pw), field('Einladungscode', invite), msg, btn),
     h('button', { class: 'btn ghost block', onclick: () => { authMode = 'login'; render(); } }, 'Ich habe schon ein Konto'));
   }
   page.append(installHint());
@@ -120,8 +164,13 @@ function askNewPassword() {
 
 // ---------------- Einrichtung ----------------
 function renderSetup() {
+  const pending = sessionStorage.getItem('azm-gender');
+  if (!state.profile.gender && (pending === 'male' || pending === 'female')) { state.profile.gender = pending; save({ silent: true }); }
   return h('div', { class: 'page' },
     h('h1', { class: 'logo' }, h('img', { src: 'icons/logo-stack.png', alt: 'AZM' })),
+    h('div', { class: 'card stack' }, h('h2', {}, 'Du bist …'),
+      h('p', { class: 'small muted' }, 'Danach richten sich die Bilder in der App.'),
+      genderPicker(state.profile.gender, (k) => { sessionStorage.setItem('azm-gender', k); setGender(k); })),
     h('p', { class: 'muted' }, 'Gewichte und Wiederholungen mit einem Tipp erfassen und immer sehen, was du letztes Mal geschafft hast.'),
     h('div', { class: 'card stack' },
       h('h2', {}, 'Wie willst du starten?'),
@@ -988,7 +1037,10 @@ function renderExercise(id) {
 // ---------------- Mehr / Einstellungen ----------------
 function renderSettings() {
   const st = state.settings;
-  const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Mehr')));
+  const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Profil')));
+  page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Geschlecht'),
+    h('p', { class: 'small muted' }, 'Bestimmt die Hintergrundbilder in der ganzen App.'),
+    genderPicker(state.profile.gender || genderOf(), setGender)));
   page.append(h('div', { class: 'card stack' },
     h('a', { class: 'list-row', href: '#/plan' }, h('span', { class: 'grow' }, '🗓 Trainingsplan bearbeiten'), '›'),
     h('a', { class: 'list-row', href: '#/supps' }, h('span', { class: 'grow' }, '💊 Supplemente bearbeiten'), '›'),

@@ -847,12 +847,7 @@ h1.hello .light { font-weight: 500; }
 
 /* v1.48: Startseite – Foto steht fest, Inhalt scrollt darüber */
 #homebg { display: none; }
-body.home-on #homebg { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(75,46,31,.8) 0, rgba(75,46,31,0) calc(var(--safe-t) + 80px), rgba(75,46,31,0) calc(var(--safe-t) + 190px), #4B2E1F calc(var(--safe-t) + 330px)),
-    linear-gradient(90deg, rgba(75,46,31,.6) 0%, rgba(75,46,31,.1) 50%, rgba(75,46,31,0) 70%),
-    url(../icons/hero.jpg) right top / auto calc(var(--safe-t) + 340px) no-repeat,
-    #4B2E1F; }
+
 body.home-on #scroller { background: transparent; position: relative; z-index: 1; }
 body.home-on #tabs { position: relative; z-index: 2; }
 body.home-on .page { padding-bottom: 0; }
@@ -866,3 +861,29 @@ body.home-on .page { padding-bottom: 0; }
 body.home-on .page { padding-bottom: 28px; }
 .home-rest > .card, .home-rest .tile { background: rgba(247,242,234,.94); box-shadow: 0 10px 26px rgba(20,10,5,.3); }
 .home-rest > :not(.card):not(.tiles) { color: var(--hero-text); }
+
+/* =====================================================================
+   v1.50 Hintergründe je Seite und Geschlecht (bg/male, bg/female)
+   ===================================================================== */
+body.bg-on #homebg { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-color: #4B2E1F; background-repeat: no-repeat; background-size: cover; transition: background-image .3s; }
+body.bg-on #homebg::after { content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(60,36,22,.45) 0, rgba(60,36,22,.12) calc(var(--safe-t) + 110px), rgba(60,36,22,.15) 45%, rgba(60,36,22,.35) 100%); }
+body.bg-on #scroller { background: transparent; position: relative; z-index: 1; }
+body.bg-on #tabs { position: relative; z-index: 2; }
+body.bg-on #brand { background: transparent; }
+body.bg-on .page { color: var(--hero-text); padding-bottom: 28px; }
+body.bg-on .page > h1, body.bg-on .page > .top h1, body.bg-on .page > h2, body.bg-on .page > p, body.bg-on .page > .row { text-shadow: 0 2px 12px rgba(30,15,8,.55); }
+body.bg-on .page > .muted, body.bg-on .page > p.muted, body.bg-on .page > .small { color: rgba(247,242,234,.85); }
+body.bg-on .card, body.bg-on .tile, body.bg-on .entry, body.bg-on .chip { color: var(--text); }
+body.bg-on .card:not(.accent), body.bg-on .tile, body.bg-on .page > .chip, body.bg-on .page .chips .chip { background: rgba(247,242,234,.93); box-shadow: 0 10px 26px rgba(20,10,5,.28); }
+body.bg-on .page > .btn:not(.primary), body.bg-on .page > .row .btn:not(.primary), body.bg-on .page > .top .btn:not(.primary) { color: var(--hero-text); border-color: rgba(247,242,234,.7); }
+body.bg-on .page > .btn.primary, body.bg-on .page > .top .btn.primary { background: var(--c-cream); color: var(--c-dark); }
+/* Platz oben, damit Gesicht/Motiv frei bleibt */
+body.bg-space #view > .page { padding-top: 26vh; }
+/* Startseite: altes Foto ersetzt */
+.home-head { background: none !important; }
+.gender-pick { display: flex; gap: 10px; }
+.gender-pick .chip { flex: 1; justify-content: center; min-height: 48px; font-weight: 600; font-size: 16px; }
+.gender-pick .chip.sel { background: var(--c-dark) !important; color: var(--c-cream) !important; }
+body.bg-space[data-screen="profil"] #view > .page { padding-top: 40vh; }
