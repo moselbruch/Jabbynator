@@ -13,7 +13,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.39';
+const VERSION = '1.40';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -1225,18 +1225,6 @@ function editSupp(s) {
 }
 
 // ---------------- Start ----------------
-// iOS-Home-Bildschirm-App: Der sichtbare Bereich wird manchmal um die Statusleiste zu kurz gemeldet → volle Bildschirmhöhe nehmen.
-function fitHeight() {
-  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  const portrait = matchMedia('(orientation: portrait)').matches;
-  const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-  const v = standalone && /iPhone|iPad|iPod/.test(navigator.userAgent) && full > window.innerHeight ? `${full}px` : '';
-  document.documentElement.style.height = v;
-  document.body.style.height = v;
-}
-fitHeight();
-window.addEventListener('resize', () => setTimeout(fitHeight, 100));
-window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
 // iOS: Nach Tastatur/Drehen bleibt die Seite manchmal verschoben → zurücksetzen.
 const resetShift = () => { if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0); };
 document.addEventListener('focusout', () => setTimeout(resetShift, 50));

@@ -13,10 +13,12 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
-/* App-Rahmen: Nur der Inhalt scrollt, die Tab-Leiste ist kein fixed-Element mehr (iOS verschiebt fixed-Leisten beim Scrollen). */
-html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-/* body fest an den Bildschirm heften: iOS kann ihn so nicht mehr verschieben (z. B. nach der Tastatur) */
-body { display: flex; flex-direction: column; position: fixed; top: 0; left: 0; right: 0; height: 100vh; height: 100lvh; }
+/* App-Rahmen: Nur der Inhalt (#scroller) scrollt, die Tab-Leiste sitzt fest unten.
+   iOS-Home-Bildschirm-Apps starten im Hochformat eine Statusleiste zu kurz; mit 100vh wächst die App auf volle Höhe
+   (siehe github.com/LivingSparks10/ios-pwa-status-bar-gap). Im Browser-Tab 100dvh. */
+html, body { height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+@media (display-mode: standalone), (display-mode: fullscreen) { html, body { height: 100vh; } }
+body { display: flex; flex-direction: column; }
 #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
