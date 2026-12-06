@@ -20,6 +20,7 @@ let messages = [];
 let setupMissing = false;
 let loading = false;
 let pushOn = null;
+export const pushIsOn = () => pushOn === 'on';
 
 const on = () => C.enabled && !!C.user;
 

@@ -13,7 +13,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.35';
+const VERSION = '1.36';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -819,9 +819,8 @@ function renderSettings() {
     h('a', { class: 'list-row', href: '#/supps' }, h('span', { class: 'grow' }, '💊 Supplemente bearbeiten'), '›'),
     h('button', { class: 'list-row', onclick: () => askNumber('Standard-Pause für neue Übungen (Sekunden)', st.defaultRest, (v) => { if (v) { st.defaultRest = Math.round(v); save(); render(); } }, { decimals: false }) },
       h('span', { class: 'grow' }, '⏱ Standard-Pause'), h('span', { class: 'muted' }, `${st.defaultRest} s`)),
-    h('button', { class: 'list-row', onclick: () => askTime('Erinnerung morgens', 'remindMorning') }, h('span', { class: 'grow' }, '🔔 Erinnerung morgens'), h('span', { class: 'muted' }, st.remindMorning)),
-    h('button', { class: 'list-row', onclick: () => askTime('Erinnerung abends', 'remindEvening') }, h('span', { class: 'grow' }, '🔔 Erinnerung abends'), h('span', { class: 'muted' }, st.remindEvening)),
-    h('p', { class: 'small muted' }, 'Push-Erinnerungen werden mit dem Login freigeschaltet. Die Uhrzeiten sind schon gespeichert.')));
+  ));
+  page.append(remindersCard());
   if (C.user) page.append(accountCard());
   if (C.user) page.append(B.settingsRow());
   if (C.profile && C.profile.is_admin) page.append(adminCard());
@@ -877,6 +876,34 @@ function adminCard() {
       } catch (e) { toast(e.message); }
     } }, 'Einladungslink erstellen'),
     h('div', { class: 'group-label' }, 'Nutzer'), list);
+}
+
+function remindersCard() {
+  const st = state.settings;
+  const r = st.reminders || (st.reminders = { on: false, suppMorning: true, suppEvening: true, training: true });
+  st.remindTraining = st.remindTraining || '17:00';
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (st.tz !== tz) { st.tz = tz; save({ silent: true }); }
+  const toggle = (key, label, timeKey) => h('div', { class: 'list-row' },
+    h('button', { class: 'plain grow left', disabled: !r.on, onclick: () => { r[key] = r[key] === false; save(); render(); } },
+      h('span', { class: 'cb' }, r[key] !== false ? '☑' : '☐'), ' ', label),
+    timeKey ? h('button', { class: 'btn small', disabled: !r.on, onclick: () => askTime(label, timeKey) }, st[timeKey]) : null);
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row between' }, h('h2', {}, '🔔 Erinnerungen'),
+      h('button', { class: `btn small ${r.on ? 'primary' : ''}`, onclick: async () => {
+        if (!r.on) {
+          if (!C.user) return toast('Dafür musst du angemeldet sein.');
+          if (!B.pushIsOn() || Notification.permission !== 'granted') await B.enablePush();
+          if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        }
+        r.on = !r.on; save(); render(); toast(r.on ? 'Erinnerungen an 🔔' : 'Erinnerungen aus');
+      } }, r.on ? 'An' : 'Aus')),
+    toggle('suppMorning', 'Supplemente morgens', 'remindMorning'),
+    toggle('suppEvening', 'Supplemente abends', 'remindEvening'),
+    toggle('training', 'Trainingstag', 'remindTraining'),
+    h('p', { class: 'small muted' }, r.on
+      ? 'Du bekommst nur eine Erinnerung, wenn noch etwas offen ist, also nicht abgehakt bzw. nicht trainiert. Die Zeit kann bis zu 15 Minuten abweichen.'
+      : 'Schalte sie ein, dann erinnert dich die App per Mitteilung, auch auf der Apple Watch. Auf dem iPhone muss die App auf dem Home-Bildschirm sein.'));
 }
 
 function askTime(title, key) {
