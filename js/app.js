@@ -13,7 +13,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.37';
+const VERSION = '1.38';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -191,12 +191,36 @@ function renderHome() {
       todayExtras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
         h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))));
   }
+  page.append(onboardingCard() || '');
   page.append(I.homeReview() || '');
   page.append(B.homeCard() || '');
   page.append(suppToday());
   page.append(bodyweightCard());
   page.append(installHint());
   return page;
+}
+
+// ---------- Erste Schritte ----------
+function onboardingCard() {
+  if (state.onboardingHidden) return null;
+  const r = (state.settings.reminders || {});
+  const steps = [
+    ['Trainingsplan wählen', true, () => go('#/plan')],
+    ['Kalorien- und Eiweißbedarf ermitteln', !!F.N().targets, () => F.runQuestionnaire()],
+    ['Supplemente prüfen oder eintragen', !!state.onboardingSupps || state.supps.some((x) => x.macros || x.nutrients), () => { state.onboardingSupps = true; save({ silent: true }); go('#/supps'); }],
+    ['App auf den Home-Bildschirm legen', isStandalone(), () => openSheet('Auf den Home-Bildschirm', h('p', {}, /android/i.test(navigator.userAgent) ? 'In Chrome oben rechts auf ⋮ und dann „App installieren“.' : 'In Safari unten auf Teilen (Quadrat mit Pfeil) und dann „Zum Home-Bildschirm“. Danach die App von dort öffnen.'))],
+    ['Erinnerungen einschalten', !!r.on, () => go('#/settings')],
+    ['Körpergewicht eintragen', state.bodyweight.length > 0, () => askBodyweight(null)],
+    ['Erstes Training abschließen', state.sessions.length > 0, () => go('#/training')],
+  ];
+  const open = steps.filter((x) => !x[1]).length;
+  if (!open) return null;
+  return h('div', { class: 'card stack onboarding' },
+    h('div', { class: 'row between' }, h('h2', {}, '👋 Erste Schritte'), h('span', { class: 'pill' }, `${steps.length - open}/${steps.length}`)),
+    h('p', { class: 'small muted' }, 'So holst du das Meiste aus Jabbynator heraus. Antippen, um es zu erledigen.'),
+    steps.map(([label, done, act]) => h('button', { class: `check-row ${done ? 'done' : ''}`, disabled: done, onclick: act },
+      h('span', { class: 'box' }, done ? '✓' : ''), h('span', { class: 'grow' }, label), done ? null : h('span', { class: 'muted' }, '›'))),
+    h('button', { class: 'btn ghost block', onclick: () => { state.onboardingHidden = true; save(); render(); } }, 'Ausblenden'));
 }
 
 function chooseDay() {
@@ -399,6 +423,10 @@ function entryCard(e, i) {
       const target = set.warm ? '' : e.targets[n - 1] ?? '';
       card.append(setRow(e, exo, set, si, label, target));
     });
+    const firstW = (e.sets.find((x) => !x.warm) || {}).w || 0;
+    if (exo.type === 'weight' && firstW >= 20 && !e.sets.some((x) => x.warm) && !e.sets.some((x) => x.done)) {
+      card.append(h('button', { class: 'btn block warmup', onclick: () => suggestWarmup(e, exo, firstW) }, `🔥 Aufwärmsätze vorschlagen (für ${fmtKg(firstW)} kg)`));
+    }
     card.append(h('div', { class: 'row gap' },
       h('button', { class: 'btn ghost small', onclick: () => addSet(e, true) }, '+ Aufwärmsatz'),
       h('button', { class: 'btn ghost small', onclick: () => addSet(e, false) }, '+ Satz'),
@@ -464,6 +492,17 @@ function carryForward(e, set) {
   const i = sets.indexOf(set);
   const next = sets[i + 1];
   if (next && !next.done && next.w == null) next.w = set.w;
+}
+
+function suggestWarmup(e, exo, w) {
+  const step = exo.step || 2.5;
+  const r = (x) => Math.max(step, Math.round(x / step) * step);
+  const plan = w >= 60 ? [[0.4, 10], [0.6, 6], [0.8, 3]] : w >= 30 ? [[0.5, 10], [0.75, 5]] : [[0.5, 12]];
+  const sets = [];
+  for (const [p, reps] of plan) { const kg = r(w * p); if (kg < w && !sets.some((x) => x.w === kg)) sets.push({ w: kg, r: reps, warm: true, done: false }); }
+  e.sets.unshift(...sets);
+  save(); render();
+  toast(`${sets.length} Aufwärmsätze eingefügt`);
 }
 
 function addSet(e, warm) {
@@ -572,24 +611,50 @@ function finish() {
   });
 }
 
+function sessionVolume(s) {
+  return s.entries.reduce((a, e) => a + workingSets(e).reduce((b, x) => b + (x.w || 0) * x.r, 0), 0);
+}
+
 function showSummary(s) {
   go('#/');
   if (!s || !s.entries.length) return toast('Nichts gespeichert.');
   const mins = Math.round((s.end - s.start) / 60000);
   const sets = s.entries.reduce((n, e) => n + workingSets(e).length, 0);
+  const vol = sessionVolume(s);
+  const prev = state.sessions.slice(0, -1).filter((x) => x.dayId && x.dayId === s.dayId).pop();
+  const prevVol = prev ? sessionVolume(prev) : 0;
   const prs = [];
+  const better = [];
   for (const e of s.entries) {
     const exo = ex(e.exId);
-    if (exo.type !== 'weight') continue;
+    if (!exo || exo.type !== 'weight') continue;
+    const ws = workingSets(e);
+    if (!ws.length) continue;
     const before = state.sessions.slice(0, -1).flatMap((x) => x.entries.filter((y) => y.exId === e.exId)).flatMap(workingSets);
-    if (!before.length) continue;
-    const prevMax = Math.max(...before.map((x) => x.w || 0));
-    const nowMax = Math.max(...workingSets(e).map((x) => x.w || 0));
-    if (nowMax > prevMax) prs.push(`${exo.name}: ${fmtKg(nowMax)} kg`);
+    const nowMax = Math.max(...ws.map((x) => x.w || 0));
+    if (before.length && nowMax > Math.max(...before.map((x) => x.w || 0))) prs.push(`${exo.name}: ${fmtKg(nowMax)} kg`);
+    const last = state.sessions.slice(0, -1).reverse().flatMap((x) => x.entries.filter((y) => y.exId === e.exId && workingSets(y).length))[0];
+    if (last) {
+      const v1 = ws.reduce((a, x) => a + (x.w || 0) * x.r, 0);
+      const v0 = workingSets(last).reduce((a, x) => a + (x.w || 0) * x.r, 0);
+      if (v0 && v1 > v0) better.push(`${exo.name} +${Math.round((v1 / v0 - 1) * 100)} %`);
+    }
   }
-  openSheet('Gespeichert ✓', h('div', { class: 'stack' },
-    h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze'), stat(`${s.entries.length}`, 'Übungen')),
+  const fmtVol = (v) => (v >= 1000 ? `${(Math.round(v / 100) / 10).toLocaleString('de-DE')} t` : `${Math.round(v)} kg`);
+  const diff = prevVol ? Math.round((vol / prevVol - 1) * 100) : null;
+  const text = [`💪 ${s.dayName} erledigt!`, `⏱ ${mins} Min · ${sets} Sätze · ${fmtVol(vol)} bewegt`,
+    diff != null ? `📈 ${diff >= 0 ? '+' : ''}${diff} % Volumen zum letzten Mal` : null,
+    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— Jabbynator'].filter(Boolean).join('\n');
+  openSheet('Stark, gespeichert ✓', h('div', { class: 'stack' },
+    h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze'), stat(fmtVol(vol), 'bewegt')),
+    diff != null ? h('p', { class: `small ${diff >= 0 ? 'ok' : 'muted'}` }, `${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % Volumen im Vergleich zum letzten ${s.dayName} (${fmtDate(prev.start)})`) : null,
     prs.length ? h('div', {}, h('div', { class: 'group-label' }, '🏆 Neue Bestwerte'), prs.map((p) => h('div', {}, p))) : null,
+    better.length ? h('div', {}, h('div', { class: 'group-label' }, 'Besser als letztes Mal'), better.map((p) => h('div', { class: 'small' }, p))) : null,
+    h('p', { class: 'small muted' }, `🔥 Serie: ${S.streak()}`),
+    h('button', { class: 'btn block', onclick: async () => {
+      if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+      await navigator.clipboard.writeText(text); toast('Kopiert, jetzt z. B. in WhatsApp einfügen');
+    } }, '📤 Mit Buddy teilen'),
     h('button', { class: 'btn primary block', onclick: closeSheet }, 'Fertig')));
 }
 
@@ -884,6 +949,7 @@ function remindersCard() {
   const st = state.settings;
   const r = st.reminders || (st.reminders = { on: false, suppMorning: true, suppEvening: true, training: true });
   st.remindTraining = st.remindTraining || '17:00';
+  st.remindWater = st.remindWater || '15:00';
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (st.tz !== tz) { st.tz = tz; save({ silent: true }); }
   const toggle = (key, label, timeKey) => h('div', { class: 'list-row' },
@@ -903,6 +969,7 @@ function remindersCard() {
     toggle('suppMorning', 'Supplemente morgens', 'remindMorning'),
     toggle('suppEvening', 'Supplemente abends', 'remindEvening'),
     toggle('training', 'Trainingstag', 'remindTraining'),
+    toggle('water', 'Wasser (wenn unter der Hälfte)', 'remindWater'),
     h('p', { class: 'small muted' }, r.on
       ? 'Du bekommst nur eine Erinnerung, wenn noch etwas offen ist, also nicht abgehakt bzw. nicht trainiert. Die Zeit kann bis zu 15 Minuten abweichen.'
       : 'Schalte sie ein, dann erinnert dich die App per Mitteilung, auch auf der Apple Watch. Auf dem iPhone muss die App auf dem Home-Bildschirm sein.'));

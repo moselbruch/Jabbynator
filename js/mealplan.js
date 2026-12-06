@@ -270,6 +270,17 @@ function shoppingList(p) {
   })));
   return [...map.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
+const AISLES = [
+  ['🥦 Obst & Gemüse', /apfel|banane|beere|orange|zitrone|limette|kiwi|mango|ananas|traube|birne|pfirsich|obst|gemüse|salat|tomate|gurke|paprika|zwiebel|knoblauch|karotte|möhre|brokkoli|blumenkohl|zucchini|spinat|kartoffel|süßkartoffel|pilz|champignon|avocado|aubergine|lauch|sellerie|kohl|rucola|ingwer|petersilie|basilikum|kräuter|frühlingszwiebel|erbsen tk|mais/i],
+  ['🥩 Fleisch & Fisch', /hähnchen|huhn|pute|rind|hack|steak|schwein|lamm|fleisch|lachs|thunfisch|fisch|garnel|shrimp|kabeljau|forelle|seelachs|wurst|schinken|bacon|filet/i],
+  ['🧀 Kühlregal', /milch|joghurt|quark|skyr|käse|feta|mozzarella|frischkäse|hüttenkäse|butter|sahne|ei\b|eier|tofu|tempeh|hummus|kefir|buttermilch|schmand/i],
+  ['🍞 Brot & Backwaren', /brot|brötchen|toast|wrap|tortilla|bagel|knäcke/i],
+  ['🍝 Nudeln, Reis & Getreide', /reis|nudel|pasta|spaghetti|haferflocken|hafer|müsli|couscous|bulgur|quinoa|mehl|grieß|cornflakes|linsen|kichererbsen|bohnen|gnocchi/i],
+  ['🥫 Konserven & Vorrat', /dose|passiert|tomatenmark|brühe|soße|sauce|ketchup|senf|öl|essig|honig|zucker|salz|pfeffer|gewürz|nuss|nüsse|mandel|erdnuss|cashew|walnuss|samen|chia|leinsamen|rosine|schokolade|marmelade|sirup|kokos/i],
+  ['🧊 Tiefkühl', /tk|tiefkühl|gefroren/i],
+  ['🥤 Getränke & Shakes', /wasser|saft|proteinpulver|whey|getränk|kaffee|tee/i],
+];
+const aisleOf = (name) => { for (const [a, re] of AISLES) if (re.test(name)) return a; return '🛒 Sonstiges'; };
 const fmtAmount = (g) => (g >= 1000 ? `${(Math.round(g / 100) / 10).toLocaleString('de-DE')} kg` : g > 0 ? `${Math.round(g)} g` : '');
 
 function shoppingCard(p) {
@@ -279,11 +290,12 @@ function shoppingCard(p) {
   const done = list.filter((x) => p.shopping[x.key]);
   const row = (x) => h('button', { class: `list-row plain left shop ${p.shopping[x.key] ? 'done' : ''}`, onclick: () => { p.shopping[x.key] = !p.shopping[x.key]; save(); rerender(); } },
     h('span', { class: 'cb' }, p.shopping[x.key] ? '☑' : '☐'), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
-  const text = () => open.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n');
+  const text = () => [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? `${a}\n` + items.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n') : ''; }).filter(Boolean).join('\n\n');
   return h('div', { class: 'card stack' },
     h('div', { class: 'row between' }, h('h2', {}, 'Für die ganze Woche'), h('span', { class: 'small muted' }, `${open.length} offen`)),
     list.length ? null : h('p', { class: 'muted' }, 'Noch keine Zutaten im Plan.'),
-    open.map(row), done.length ? h('div', { class: 'small muted' }, 'Erledigt') : null, done.map(row),
+    [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? [h('div', { class: 'group-label' }, a), items.map(row)] : null; }),
+    done.length ? h('div', { class: 'group-label' }, '✓ Erledigt') : null, done.map(row),
     list.length ? h('button', { class: 'btn block', onclick: async () => {
       const t = `Einkaufsliste:\n${text()}`;
       if (navigator.share) { try { await navigator.share({ title: 'Einkaufsliste', text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }

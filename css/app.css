@@ -318,3 +318,6 @@ button.plain { background: none; border: 0; color: inherit; font: inherit; paddi
 .mg-fill.good{background:var(--ok)}.mg-fill.low{background:#f59e0b}.mg-fill.high{background:var(--accent)}
 .mg-v{text-align:right;font-variant-numeric:tabular-nums}
 .plateau{border:1px solid rgba(245,158,11,.5)}
+.warmup{border:1px dashed var(--line)}
+.challenge{padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.onboarding .check-row[disabled]{opacity:.6}

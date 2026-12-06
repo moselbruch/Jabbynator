@@ -82,6 +82,13 @@ Deno.serve(async (req) => {
     if (r.training !== false && due(set.remindTraining || "17:00") && today && !trained) {
       msgs.push({ kind: "training", title: `🏋️ Heute ist ${today.name}`, body: "Dein Training wartet. Los geht's!" });
     }
+    if (r.water !== false && due(set.remindWater || "15:00")) {
+      const n = st.nutrition || {};
+      const bw = (st.bodyweight || []).slice(-1)[0];
+      const goal = n.waterGoal || Math.round((((bw && bw.kg) || 80) * 35) / 250) * 250;
+      const ml = (n.water || {})[now.day] || 0;
+      if (ml < goal * 0.5) msgs.push({ kind: "water", title: "💧 Trink was!", body: `Erst ${(ml / 1000).toFixed(1).replace(".", ",")} von ${(goal / 1000).toFixed(1).replace(".", ",")} Litern geschafft.` });
+    }
     for (const m of msgs) {
       // Jede Erinnerung höchstens einmal pro Tag
       const { error: dup } = await admin.from("reminder_log").insert({ user_id: row.user_id, day: now.day, kind: m.kind });

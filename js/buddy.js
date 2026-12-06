@@ -40,7 +40,38 @@ function snapshot() {
     .filter((x) => x.b && x.b.w).sort((a, b) => b.b.date - a.b.date).slice(0, 30).map((x) => ({ n: x.e.name, w: x.b.w, r: x.b.r, d: dayKey(x.b.date) }));
   const monday = new Date(); monday.setDate(monday.getDate() - S.weekdayIndex());
   const thisWeek = w.map((_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); const p = S.planFor(d); return p ? p.name : null; });
-  return { v: 1, streak: S.streak(), week: thisWeek, sessions, bests };
+  return { v: 1, streak: S.streak(), week: thisWeek, sessions, bests, goal: weekGoal() };
+}
+
+// ---------- Wochen-Challenge ----------
+const mondayKey = () => { const m = new Date(); m.setDate(m.getDate() - S.weekdayIndex()); return dayKey(m); };
+export function weekGoal() {
+  if (state.settings.weekGoal) return state.settings.weekGoal;
+  return Math.max(1, S.week().filter(Boolean).length);
+}
+const daysDone = (dates) => { const mk = mondayKey(); return new Set(dates.filter((d) => d >= mk)).size; };
+function challengeRows() {
+  const me = { name: 'Du', done: daysDone(state.sessions.map((x) => dayKey(x.start))), goal: weekGoal(), me: true };
+  const others = (buddies || []).map((b) => ({ name: b.name || 'Buddy', done: daysDone(((b.data || {}).sessions || []).map((x) => x.d)), goal: (b.data && b.data.goal) || 4 }));
+  return [me, ...others].sort((a, b) => b.done / b.goal - a.done / a.goal);
+}
+function challengeBlock() {
+  const rows = challengeRows();
+  const left = 6 - S.weekdayIndex();
+  return h('div', { class: 'stack challenge' },
+    h('div', { class: 'row between' }, h('div', { class: 'small strong' }, '🏁 Wochen-Challenge'),
+      h('button', { class: 'plain small muted', onclick: setGoal }, `Dein Ziel: ${weekGoal()} ✎`)),
+    rows.map((r) => h('div', { class: 'mg-row' },
+      h('span', { class: `mg-l ${r.me ? 'strong' : ''}` }, `${r.done >= r.goal ? '🏆 ' : ''}${r.name}`),
+      h('div', { class: 'mg-bar' }, h('div', { class: `mg-fill ${r.done >= r.goal ? 'good' : 'high'}`, style: `width:${Math.min(100, (r.done / r.goal) * 100)}%` })),
+      h('span', { class: 'mg-v' }, `${r.done}/${r.goal}`))),
+    h('div', { class: 'small muted' }, left ? `Noch ${left} ${left === 1 ? 'Tag' : 'Tage'} diese Woche.` : 'Letzter Tag der Woche!'));
+}
+function setGoal() {
+  openSheet('Wochenziel', (close) => h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, 'Wie viele Trainingstage willst du diese Woche schaffen? Deine Buddys sehen dein Ziel.'),
+    h('div', { class: 'chips' }, [1, 2, 3, 4, 5, 6, 7].map((n) => h('button', { class: `chip ${weekGoal() === n ? 'sel' : ''}`, onclick: () => { state.settings.weekGoal = n; save(); close(); rerender(); } }, String(n)))),
+    h('button', { class: 'btn ghost block', onclick: () => { delete state.settings.weekGoal; save(); close(); rerender(); } }, 'Automatisch nach Plan')));
 }
 
 let shareTimer = null;
@@ -207,6 +238,7 @@ export function homeCard() {
     card.append(h('p', { class: 'small muted' }, 'Lade einen Kumpel ein. Ihr seht dann gegenseitig eure Trainingstage und Fortschritte und könnt euch motivieren.'),
       h('button', { class: 'btn primary block', onclick: invite }, '🤝 Buddy-Link teilen'));
   }
+  if (buddies.length) card.append(challengeBlock());
   buddies.forEach((b) => {
     const st = status(b);
     const streak = (b.data && b.data.streak) || 0;
