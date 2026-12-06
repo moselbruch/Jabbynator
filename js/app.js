@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.42';
+const VERSION = '1.43';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -155,9 +155,9 @@ function renderHome() {
   const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   const hr = new Date().getHours();
   const name = ((C.profile && C.profile.name) || state.profile.name || '').split(' ')[0];
+  const greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Hallo' : 'Guten Abend';
   page.append(h('div', { class: 'hello' }, h('span', { class: 'muted' }, today),
-    h('h1', {}, `${hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Hallo' : 'Guten Abend'}${name ? `, ${name}` : ''}`)));
-  page.append(ringsCard());
+    h('h1', {}, h('span', { class: 'light' }, name ? `${greet},` : greet), name ? h('br') : null, name ? `${name} ${hr < 11 ? '☀️' : hr < 18 ? '💪' : '🌙'}` : null)));
 
   if (state.active) {
     page.append(h('div', { class: 'card accent stack' },
@@ -192,6 +192,7 @@ function renderHome() {
       h('button', { class: 'btn primary block', onclick: () => go('#/plan') }, 'Plan bearbeiten')));
   }
 
+  page.append(ringsCard());
   const todayExtras = S.extrasFor(new Date());
   if (todayExtras.length && !state.active) {
     page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
@@ -226,12 +227,19 @@ function ringsCard() {
   const t = n.targets;
   const water = (n.water || {})[k] || 0;
   const wg = F.waterGoal();
-  const fmtK = (v) => (v >= 1000 ? `${(Math.round(v / 100) / 10).toLocaleString('de-DE')}k` : String(Math.round(v)));
-  return h('div', { class: 'card rings' },
-    ring(done / goal, { label: 'Woche', value: `${done}/${goal}`, onclick: () => go('#/progress') }),
-    ring(t ? sum.kcal / t.kcal : 0, { label: 'Kalorien', value: fmtK(sum.kcal), c1: '#facc15', c2: '#f97316', onclick: () => go('#/food') }),
-    ring(t ? sum.protein / t.protein : 0, { label: 'Eiweiß', value: `${Math.round(sum.protein)}g`, c1: '#60a5fa', c2: '#4f46e5', onclick: () => go('#/food') }),
-    ring(water / wg, { label: 'Wasser', value: `${(Math.round(water / 100) / 10).toLocaleString('de-DE')}l`, c1: '#22d3ee', c2: '#0ea5e9', onclick: () => go('#/food') }));
+  const fmtK = (v) => Math.round(v).toLocaleString('de-DE');
+  const due = state.supps.filter((x) => S.suppDue(x));
+  const suppsDone = due.filter((x) => S.suppDone(x.id)).length;
+  const tile = (emo, value, label, frac, hash) => h('button', { class: 'tile', onclick: () => go(hash) },
+    h('div', { class: 'tile-emo' }, emo), h('b', {}, value), h('span', {}, label),
+    frac != null ? h('i', { class: 'tile-bar' }, h('i', { style: `width:${Math.min(100, Math.round(frac * 100))}%` })) : null);
+  return h('div', { class: 'tiles' },
+    tile('🏋️', `${done}/${goal}`, 'Woche', done / goal, '#/progress'),
+    tile('🔥', String(S.streak()), 'Serie', null, '#/progress'),
+    tile('🥩', `${Math.round(sum.protein)} g`, 'Eiweiß', t ? sum.protein / t.protein : null, '#/food'),
+    tile('🍽️', fmtK(sum.kcal), 'kcal', t ? sum.kcal / t.kcal : null, '#/food'),
+    tile('💧', `${(Math.round(water / 100) / 10).toLocaleString('de-DE')} l`, 'Wasser', water / wg, '#/food'),
+    tile('💊', `${suppsDone}/${due.length}`, 'Supps', due.length ? suppsDone / due.length : null, '#/'));
 }
 
 // ---------- Erste Schritte ----------
