@@ -30,6 +30,7 @@ function empty() {
     sessions: [],
     active: null,
     bodyweight: [],
+    measures: [],
     supps: [],
     suppLog: {},
     settings: { defaultRest: 90, remindMorning: '08:00', remindEvening: '21:00' },
@@ -78,6 +79,9 @@ export function merge(a, b) {
   const bw = new Map();
   for (const x of [...older.bodyweight, ...newer.bodyweight]) bw.set(x.date, x);
   out.bodyweight = [...bw.values()].sort((x, y) => x.date.localeCompare(y.date));
+  const ms = new Map();
+  for (const x of [...(older.measures || []), ...(newer.measures || [])]) ms.set(x.date, x);
+  out.measures = [...ms.values()].sort((x, y) => x.date.localeCompare(y.date));
   out.suppLog = { ...older.suppLog };
   for (const [d, ids] of Object.entries(newer.suppLog || {})) out.suppLog[d] = [...new Set([...(out.suppLog[d] || []), ...ids])];
   if (out.active && sessions.has(out.active.id)) out.active = null;

@@ -1,8 +1,8 @@
 // Offline-Cache für die App-Dateien. Bei jeder Änderung VERSION erhöhen.
-const VERSION = 'jabby-v36';
+const VERSION = 'jabby-v37';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/photos.js', 'js/demos.js', 'js/aiplan.js', 'js/buddy.js', 'js/mealplan.js', 'js/barcode.js', 'js/vendor/supabase.js',
+  'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/photos.js', 'js/demos.js', 'js/aiplan.js', 'js/buddy.js', 'js/mealplan.js', 'js/barcode.js', 'js/insights.js', 'js/vendor/supabase.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png'
 ];
 

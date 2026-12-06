@@ -6,13 +6,14 @@ import * as D from './demos.js';
 import * as AI from './aiplan.js';
 import * as B from './buddy.js';
 import * as M from './mealplan.js';
+import * as I from './insights.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.34';
+const VERSION = '1.35';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -190,6 +191,7 @@ function renderHome() {
       todayExtras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
         h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))));
   }
+  page.append(I.homeReview() || '');
   page.append(B.homeCard() || '');
   page.append(suppToday());
   page.append(bodyweightCard());
@@ -640,10 +642,13 @@ function renderProgress(arg) {
   if (!used.length) card.append(h('p', { class: 'muted' }, 'Nach deinem ersten Training siehst du hier Verlauf, Kurven und Bestwerte.'));
   used.forEach(({ e, last }) => card.append(h('a', { class: 'list-row', href: `#/progress/${e.id}` },
     h('div', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'muted small' }, `${fmtDate(last.date)}: ${histLine(last.entry)}`)),
-    S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
+    S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : I.plateau(e.id) ? h('span', { class: 'pill' }, '⏸') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
   page.append(card);
+  page.append(I.weekReviewCard());
+  page.append(I.musclesCard());
   page.append(P.photosCard());
   page.append(bodyweightProgress());
+  page.append(I.measuresCard());
   return page;
 }
 
@@ -790,6 +795,8 @@ function renderExercise(id) {
   }));
   const label = e.type === 'weight' ? 'Höchstes Gewicht pro Training (kg)' : e.type === 'cardio' ? 'Minuten pro Training' : 'Wiederholungen gesamt pro Training';
   page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, label), lineChart(pts, { unit: e.type === 'weight' ? 'kg' : '' })));
+  const pl = I.plateau(id);
+  if (pl) page.append(I.plateauTips(e, pl));
   if (e.type === 'weight') {
     const b = S.bests(id);
     page.append(h('div', { class: 'card' }, h('h2', {}, 'Bestwerte'), h('div', { class: 'stats' },
@@ -1090,6 +1097,16 @@ function editSupp(s) {
 }
 
 // ---------------- Start ----------------
+// iOS-Home-Bildschirm-App: Der sichtbare Bereich wird manchmal um die Statusleiste zu kurz gemeldet → volle Bildschirmhöhe nehmen.
+function fitHeight() {
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const portrait = matchMedia('(orientation: portrait)').matches;
+  const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  document.body.style.height = standalone && /iPhone|iPad|iPod/.test(navigator.userAgent) && full > window.innerHeight ? `${full}px` : '';
+}
+fitHeight();
+window.addEventListener('resize', () => setTimeout(fitHeight, 100));
+window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
 // iOS: Nach Tastatur/Drehen bleibt die Seite manchmal verschoben → zurücksetzen.
 const resetShift = () => { if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0); };
 document.addEventListener('focusout', () => setTimeout(resetShift, 50));
@@ -1105,7 +1122,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
     .then((reg) => {
       reg.update();
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update(); });
+M.setRerender(render);
+I.setRerender(render);
     })
     .catch(() => {});
 }
