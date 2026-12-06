@@ -651,3 +651,39 @@ h2 { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
 .chart .dot { fill: var(--bg); stroke: var(--accent); }
 .toast { background: #2a1d15; color: #ece6dd; }
 :root { color-scheme: light; }
+
+/* v1.45: exakt wie Entwurf L2c */
+:root { --sd: #afa99e; --sl: #e7e4de; --hero1: #6e4e37; --hero2: #432c1d; --hero-text: #f0ebe4; --hero-btn: #dcd6cc; --radius: 30px;
+  --raise: 10px 10px 24px var(--sd), -10px -10px 24px var(--sl); }
+#brand { justify-content: flex-start; padding: 14px 20px 0; }
+#brand img, #brand img { width: auto; height: 26px; }
+.top { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.top .top-logo { height: 26px; width: auto; }
+.av { appearance: none; border: 0; font: inherit; color: var(--text); width: 46px; height: 46px; border-radius: 16px; background: var(--bg);
+  box-shadow: 6px 6px 14px var(--sd), -6px -6px 14px var(--sl); display: grid; place-items: center; font-weight: 800; font-size: 17px; }
+.av:active { box-shadow: var(--press); }
+h1.hello { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; margin: 22px 0 0; padding: 0; }
+h1.hello .light { font-weight: 300; }
+.hero { border-radius: 30px; padding: 20px; margin-top: 18px; background: linear-gradient(145deg, #6e4e37, #432c1d); color: #f0ebe4;
+  box-shadow: 12px 14px 28px rgba(60,40,25,.35), -8px -8px 20px var(--sl), inset 2px 2px 6px rgba(255,255,255,.35), inset -4px -6px 12px rgba(0,0,0,.25); }
+.hero .k { font-weight: 500; opacity: .9; }
+.hero h2 { font-size: 32px; font-weight: 800; margin: 6px 0; letter-spacing: -.01em; line-height: 1.1; color: inherit; }
+.hero .sub { font-size: 16px; }
+.hero-btn { appearance: none; border: 0; font: inherit; width: 100%; margin-top: 14px; background: #dcd6cc; color: #432c1d; border-radius: 20px; height: 56px;
+  font-weight: 800; font-size: 17px; box-shadow: 0 8px 16px rgba(0,0,0,.25); transition: transform .15s; }
+.hero-btn:active { transform: scale(.98); }
+.hero-links { display: flex; justify-content: center; gap: 22px; margin-top: 12px; }
+.hero-link { appearance: none; border: 0; background: none; font: inherit; color: #f0ebe4; opacity: .75; font-size: 14px; font-weight: 500; padding: 4px; }
+.tiles { gap: 14px; margin-top: 18px; }
+.tile { border-radius: 26px; padding: 16px 10px; gap: 0; box-shadow: 8px 8px 18px var(--sd), -8px -8px 18px var(--sl); }
+.tile-emo { font-size: 28px; }
+.tile b { font-size: 22px; margin-top: 4px; }
+.tile span { font-size: 12px; color: var(--text); opacity: .7; }
+#tabs { margin: 0 18px calc(12px + var(--safe-b)); height: 66px; border-radius: 26px; box-shadow: var(--raise); }
+#tabs a { height: 66px; color: #82776b; }
+#tabs a .ico { width: auto; height: auto; padding: 10px 14px; }
+#tabs a .ico svg { width: 24px; height: 24px; stroke-width: 2; }
+#tabs a.active { color: #432c1d; }
+.page { padding-left: 20px; padding-right: 20px; }
+h1.hello { margin-top: 8px; }
+.hero, .tiles { margin-top: 4px; }

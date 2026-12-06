@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.44';
+const VERSION = '1.45';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -152,44 +152,38 @@ function installHint() {
 function renderHome() {
   const plan = S.todayPlan();
   const page = h('div', { class: 'page' });
-  const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   const hr = new Date().getHours();
   const name = ((C.profile && C.profile.name) || state.profile.name || '').split(' ')[0];
   const greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Hallo' : 'Guten Abend';
-  page.append(h('div', { class: 'hello' }, h('span', { class: 'muted' }, today),
-    h('h1', {}, h('span', { class: 'light' }, name ? `${greet},` : greet), name ? h('br') : null, name ? `${name} ${hr < 11 ? '☀️' : hr < 18 ? '💪' : '🌙'}` : null)));
+  page.append(h('div', { class: 'top' }, h('img', { class: 'logo top-logo', src: 'icons/logo.png', alt: 'Jabbynator' }),
+    h('button', { class: 'av', onclick: () => go('#/settings'), 'aria-label': 'Mehr' }, (name || '•').charAt(0).toUpperCase())));
+  page.append(h('h1', { class: 'hello' }, h('span', { class: 'light' }, name ? `${greet},` : greet), name ? h('br') : null, name ? `${name} ${hr < 11 ? '☀️' : hr < 18 ? '💪' : '🌙'}` : null));
 
+  const hero = (k, title, sub, btnText, onStart, ...more) => h('div', { class: 'hero' },
+    h('div', { class: 'k' }, k), h('h2', {}, title), sub ? h('div', { class: 'sub' }, sub) : null,
+    btnText ? h('button', { class: 'hero-btn', onclick: onStart }, btnText) : null,
+    more.filter(Boolean).length ? h('div', { class: 'hero-links' }, more.filter(Boolean)) : null);
+  const link = (txt, fn) => h('button', { class: 'hero-link', onclick: fn }, txt);
+  const mins = (d) => Math.max(15, Math.round(d.items.reduce((a, it) => a + ((it.targets || it.reps || [1, 1, 1, 1]).length || 4) * 2.5, 0) / 5) * 5);
   if (state.active) {
-    page.append(h('div', { class: 'card accent stack' },
-      h('div', { class: 'muted small' }, 'Training läuft'),
-      h('h2', {}, state.active.dayName),
-      h('button', { class: 'btn primary block big', onclick: () => go('#/training') }, 'Weiter trainieren')));
+    page.append(hero('Training läuft', state.active.dayName, null, 'Weiter trainieren', () => go('#/training')));
   } else if (plan.doneToday) {
-    page.append(h('div', { class: 'card stack' },
-      h('div', { class: 'muted small' }, 'Heute erledigt ✓'),
-      h('h2', {}, plan.doneToday.dayName),
-      plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
-      h('button', { class: 'btn block', onclick: chooseDay }, '➕ Extra-Training oder Cardio')));
+    page.append(hero('Heute · erledigt ✓', plan.doneToday.dayName,
+      plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
+      'Extra-Training oder Cardio', chooseDay));
   } else if (plan.restToday) {
-    page.append(h('div', { class: 'card stack' },
-      h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
-      h('h2', {}, 'Ruhetag 😴'),
-      plan.next && h('p', { class: 'muted' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`),
-      plan.next && h('button', { class: 'btn block', onclick: () => start(plan.next.id) }, `Trotzdem trainieren: ${plan.next.name}`),
-      plan.moved && h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); } }, '↩ Verschieben rückgängig'),
-      h('button', { class: 'btn ghost block', onclick: chooseDay }, '➕ Extra-Training, Cardio oder andere Einheit')));
+    page.append(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
+      plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
+      plan.next ? 'Trotzdem trainieren' : 'Extra-Training oder Cardio', plan.next ? () => start(plan.next.id) : chooseDay,
+      plan.moved && link('↩ Verschieben rückgängig', () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); }),
+      plan.next && link('Extra oder Cardio', chooseDay)));
   } else if (plan.today) {
     const n = plan.today.items.length;
-    page.append(h('div', { class: 'card accent stack' },
-      h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : `${S.WEEKDAYS[S.weekdayIndex()]} laut Plan`),
-      h('h2', {}, plan.today.name),
-      h('p', { class: 'muted small' }, `${n} Übungen`),
-      h('button', { class: 'btn primary block big', onclick: () => start(plan.today.id) }, 'Training starten'),
-      h('button', { class: 'btn block', onclick: () => moveDialog(new Date()) }, '📅 Heute nicht? Verschieben'),
-      h('button', { class: 'btn ghost block', onclick: chooseDay }, '➕ Extra-Training, Cardio oder andere Einheit')));
+    page.append(hero(plan.moved ? 'Heute · verschoben' : `Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, plan.today.name,
+      `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', () => start(plan.today.id),
+      link('Verschieben', () => moveDialog(new Date())), link('Extra oder Cardio', chooseDay)));
   } else {
-    page.append(h('div', { class: 'card stack' }, h('p', {}, 'Dein Plan hat noch keine Trainingstage.'),
-      h('button', { class: 'btn primary block', onclick: () => go('#/plan') }, 'Plan bearbeiten')));
+    page.append(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan bearbeiten', () => go('#/plan')));
   }
 
   page.append(ringsCard());
@@ -231,8 +225,7 @@ function ringsCard() {
   const due = state.supps.filter((x) => S.suppDue(x));
   const suppsDone = due.filter((x) => S.suppDone(x.id)).length;
   const tile = (emo, value, label, frac, hash) => h('button', { class: 'tile', onclick: () => go(hash) },
-    h('div', { class: 'tile-emo' }, emo), h('b', {}, value), h('span', {}, label),
-    frac != null ? h('i', { class: 'tile-bar' }, h('i', { style: `width:${Math.min(100, Math.round(frac * 100))}%` })) : null);
+    h('div', { class: 'tile-emo' }, emo), h('b', {}, value), h('span', {}, label));
   return h('div', { class: 'tiles' },
     tile('🏋️', `${done}/${goal}`, 'Woche', done / goal, '#/progress'),
     tile('🔥', String(S.streak()), 'Serie', null, '#/progress'),
