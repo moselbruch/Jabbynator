@@ -12,7 +12,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.32';
+const VERSION = '1.33';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -1090,6 +1090,12 @@ function editSupp(s) {
 }
 
 // ---------------- Start ----------------
+// iOS: Nach Tastatur/Drehen bleibt die Seite manchmal verschoben → zurücksetzen.
+const resetShift = () => { if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0); };
+document.addEventListener('focusout', () => setTimeout(resetShift, 50));
+window.addEventListener('scroll', resetShift, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(resetShift, 50));
+window.addEventListener('orientationchange', () => setTimeout(resetShift, 300));
 if ('serviceWorker' in navigator) {
   // Neue Version automatisch laden: sobald ein neuer Service Worker übernimmt, Seite neu laden (nicht mitten im Satz-Eintragen).
   const hadController = !!navigator.serviceWorker.controller;

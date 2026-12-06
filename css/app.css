@@ -15,7 +15,8 @@
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 /* App-Rahmen: Nur der Inhalt scrollt, die Tab-Leiste ist kein fixed-Element mehr (iOS verschiebt fixed-Leisten beim Scrollen). */
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-body { display: flex; flex-direction: column; }
+/* body fest an den Bildschirm heften: iOS kann ihn so nicht mehr verschieben (z. B. nach der Tastatur) */
+body { display: flex; flex-direction: column; position: fixed; top: 0; left: 0; right: 0; bottom: 0; height: auto; }
 #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
