@@ -1,14 +1,14 @@
 {
-  "name": "Jabbynator",
-  "short_name": "Jabbynator",
+  "name": "AZM",
+  "short_name": "AZM",
   "lang": "de",
   "id": "./",
   "description": "Trainings-App: Gewichte und Wiederholungen mit einem Tipp erfassen.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0f1115",
-  "theme_color": "#0f1115",
+  "background_color": "#ebe2d8",
+  "theme_color": "#4a3122",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

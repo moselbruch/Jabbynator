@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.45';
+const VERSION = '1.46';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -81,7 +81,7 @@ function renderAuth() {
     btn.disabled = true; msg.textContent = '';
     try { await fn(); } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
   };
-  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, h('img', { src: 'icons/logo.png', alt: 'Jabbynator' })));
+  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, h('img', { src: 'icons/logo-stack.png', alt: 'AZM' })));
   if (authMode === 'login') {
     const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => { await C.signIn(email.value.trim(), pw.value); render(); }) }, 'Anmelden');
     page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Anmelden'), field('E-Mail', email), field('Passwort', pw), msg, btn,
@@ -120,7 +120,7 @@ function askNewPassword() {
 // ---------------- Einrichtung ----------------
 function renderSetup() {
   return h('div', { class: 'page' },
-    h('h1', { class: 'logo' }, h('img', { src: 'icons/logo.png', alt: 'Jabbynator' })),
+    h('h1', { class: 'logo' }, h('img', { src: 'icons/logo-stack.png', alt: 'AZM' })),
     h('p', { class: 'muted' }, 'Gewichte und Wiederholungen mit einem Tipp erfassen und immer sehen, was du letztes Mal geschafft hast.'),
     h('div', { class: 'card stack' },
       h('h2', {}, 'Wie willst du starten?'),
@@ -142,10 +142,10 @@ function installHint() {
   return h('div', { class: 'card hint stack' },
     h('strong', {}, 'Tipp: Als App installieren'),
     installPrompt
-      ? h('button', { class: 'btn primary block', onclick: async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); } }, '📲 Jabbynator installieren')
+      ? h('button', { class: 'btn primary block', onclick: async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); } }, '📲 AZM installieren')
       : h('p', { class: 'small' }, android
-        ? 'Tippe in Chrome oben rechts auf ⋮ und dann auf „App installieren“ bzw. „Zum Startbildschirm hinzufügen“. Danach startet Jabbynator wie eine normale App, auch ohne Empfang.'
-        : 'Tippe in Safari unten auf das Teilen-Symbol (Quadrat mit Pfeil) und dann auf „Zum Home-Bildschirm“. Danach startet Jabbynator wie eine normale App, auch ohne Empfang.'));
+        ? 'Tippe in Chrome oben rechts auf ⋮ und dann auf „App installieren“ bzw. „Zum Startbildschirm hinzufügen“. Danach startet AZM wie eine normale App, auch ohne Empfang.'
+        : 'Tippe in Safari unten auf das Teilen-Symbol (Quadrat mit Pfeil) und dann auf „Zum Home-Bildschirm“. Danach startet AZM wie eine normale App, auch ohne Empfang.'));
 }
 
 // ---------------- Heute ----------------
@@ -155,35 +155,38 @@ function renderHome() {
   const hr = new Date().getHours();
   const name = ((C.profile && C.profile.name) || state.profile.name || '').split(' ')[0];
   const greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Hallo' : 'Guten Abend';
-  page.append(h('div', { class: 'top' }, h('img', { class: 'logo top-logo', src: 'icons/logo.png', alt: 'Jabbynator' }),
-    h('button', { class: 'av', onclick: () => go('#/settings'), 'aria-label': 'Mehr' }, (name || '•').charAt(0).toUpperCase())));
-  page.append(h('h1', { class: 'hello' }, h('span', { class: 'light' }, name ? `${greet},` : greet), name ? h('br') : null, name ? `${name} ${hr < 11 ? '☀️' : hr < 18 ? '💪' : '🌙'}` : null));
-
+  const head = h('div', { class: 'home-head' },
+    h('div', { class: 'top' }, h('img', { class: 'logo top-logo', src: 'icons/logo-light.png', alt: 'AZM' }),
+      h('button', { class: 'bell', onclick: () => go('#/settings'), 'aria-label': 'Erinnerungen' },
+        (() => { const x = h('span'); x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>'; return x; })())),
+    h('h1', { class: 'hello' }, h('span', { class: 'light' }, name ? `${greet},` : greet), name ? h('br') : null, name ? `${name} ${hr < 11 ? '☀️' : hr < 18 ? '💪' : '🌙'}` : null));
+  page.append(head);
   const hero = (k, title, sub, btnText, onStart, ...more) => h('div', { class: 'hero' },
     h('div', { class: 'k' }, k), h('h2', {}, title), sub ? h('div', { class: 'sub' }, sub) : null,
-    btnText ? h('button', { class: 'hero-btn', onclick: onStart }, btnText) : null,
+    btnText ? h('button', { class: 'hero-btn', onclick: onStart }, h('span', { class: 'play' }, '▶'), btnText) : null,
     more.filter(Boolean).length ? h('div', { class: 'hero-links' }, more.filter(Boolean)) : null);
   const link = (txt, fn) => h('button', { class: 'hero-link', onclick: fn }, txt);
   const mins = (d) => Math.max(15, Math.round(d.items.reduce((a, it) => a + ((it.targets || it.reps || [1, 1, 1, 1]).length || 4) * 2.5, 0) / 5) * 5);
+  const put = (el) => head.append(el);
   if (state.active) {
-    page.append(hero('Training läuft', state.active.dayName, null, 'Weiter trainieren', () => go('#/training')));
+    put(hero('Training läuft', state.active.dayName, null, 'Weiter trainieren', () => go('#/training')));
   } else if (plan.doneToday) {
-    page.append(hero('Heute · erledigt ✓', plan.doneToday.dayName,
+    put(hero('Heute · erledigt ✓', plan.doneToday.dayName,
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
       'Extra-Training oder Cardio', chooseDay));
   } else if (plan.restToday) {
-    page.append(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
+    put(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
       plan.next ? 'Trotzdem trainieren' : 'Extra-Training oder Cardio', plan.next ? () => start(plan.next.id) : chooseDay,
       plan.moved && link('↩ Verschieben rückgängig', () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); }),
       plan.next && link('Extra oder Cardio', chooseDay)));
   } else if (plan.today) {
     const n = plan.today.items.length;
-    page.append(hero(plan.moved ? 'Heute · verschoben' : `Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, plan.today.name,
+    put(hero(plan.moved ? 'Heute · verschoben' : `Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, plan.today.name,
       `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', () => start(plan.today.id),
       link('Verschieben', () => moveDialog(new Date())), link('Extra oder Cardio', chooseDay)));
   } else {
-    page.append(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan bearbeiten', () => go('#/plan')));
+    put(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan bearbeiten', () => go('#/plan')));
   }
 
   page.append(ringsCard());
@@ -252,7 +255,7 @@ function onboardingCard() {
   if (!open) return null;
   return h('div', { class: 'card stack onboarding' },
     h('div', { class: 'row between' }, h('h2', {}, '👋 Erste Schritte'), h('span', { class: 'pill' }, `${steps.length - open}/${steps.length}`)),
-    h('p', { class: 'small muted' }, 'So holst du das Meiste aus Jabbynator heraus. Antippen, um es zu erledigen.'),
+    h('p', { class: 'small muted' }, 'So holst du das Meiste aus AZM heraus. Antippen, um es zu erledigen.'),
     steps.map(([label, done, act]) => h('button', { class: `check-row ${done ? 'done' : ''}`, disabled: done, onclick: act },
       h('span', { class: 'box' }, done ? '✓' : ''), h('span', { class: 'grow' }, label), done ? null : h('span', { class: 'muted' }, '›'))),
     h('button', { class: 'btn ghost block', onclick: () => { state.onboardingHidden = true; save(); render(); } }, 'Ausblenden'));
@@ -741,7 +744,7 @@ function showSummary(s) {
   const diff = prevVol ? Math.round((vol / prevVol - 1) * 100) : null;
   const text = [`💪 ${s.dayName} erledigt!`, `⏱ ${mins} Min · ${sets} Sätze · ${fmtVol(vol)} bewegt`,
     diff != null ? `📈 ${diff >= 0 ? '+' : ''}${diff} % Volumen zum letzten Mal` : null,
-    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, fresh.length ? `🎖 ${fresh.map((b) => `${b.emo} ${b.name}`).join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— Jabbynator'].filter(Boolean).join('\n');
+    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, fresh.length ? `🎖 ${fresh.map((b) => `${b.emo} ${b.name}`).join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— AZM'].filter(Boolean).join('\n');
   openSheet('Stark, gespeichert ✓', h('div', { class: 'stack' },
     h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze'), stat(fmtVol(vol), 'bewegt')),
     diff != null ? h('p', { class: `small ${diff >= 0 ? 'ok' : 'muted'}` }, `${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % Volumen im Vergleich zum letzten ${s.dayName} (${fmtDate(prev.start)})`) : null,
@@ -1003,7 +1006,7 @@ function renderSettings() {
     h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Als Tabelle exportieren (Excel/CSV)'),
     h('button', { class: 'btn danger block', onclick: () => confirmSheet('Alles löschen?', 'Plan, Trainings, Supplemente und Körpergewicht werden von diesem Gerät gelöscht.', 'Alles löschen', () => { localStorage.clear(); location.hash = ''; location.reload(); }, true) }, 'Alle Daten löschen')));
   page.append(installHint());
-  page.append(h('p', { class: 'small muted center' }, `Jabbynator ${VERSION}`));
+  page.append(h('p', { class: 'small muted center' }, `AZM ${VERSION}`));
   const vv = window.visualViewport;
   page.append(h('p', { class: 'small muted center' }, `Anzeige: ${innerHeight}/${document.documentElement.clientHeight}/${vv ? Math.round(vv.height) : '-'}/${screen.height} · Body ${Math.round(document.body.getBoundingClientRect().height)} · ${navigator.standalone ? 'App' : 'Browser'} · ${getComputedStyle(document.documentElement).getPropertyValue('--safe-t') || ''}`));
   return page;
@@ -1042,8 +1045,8 @@ function adminCard() {
     h('button', { class: 'btn primary block', onclick: async () => {
       try {
         const link = await C.createInvite();
-        const text = `Hier ist deine Einladung zu Jabbynator: ${link}`;
-        if (navigator.share) { try { await navigator.share({ title: 'Jabbynator', text }); } catch (e) { /* abgebrochen */ } }
+        const text = `Hier ist deine Einladung zu AZM: ${link}`;
+        if (navigator.share) { try { await navigator.share({ title: 'AZM', text }); } catch (e) { /* abgebrochen */ } }
         else { await navigator.clipboard.writeText(link); toast('Link kopiert'); }
         openSheet('Einladungslink', h('div', { class: 'stack' }, h('p', { class: 'small selectable' }, link),
           h('button', { class: 'btn block', onclick: async () => { await navigator.clipboard.writeText(link); toast('Link kopiert'); } }, 'Kopieren')));
@@ -1138,7 +1141,7 @@ function importBackup() {
       const data = JSON.parse(await input.files[0].text());
       if (!data.exercises || !data.days) throw new Error('kein Backup');
       confirmSheet('Backup wiederherstellen?', `Das ersetzt die Daten auf diesem Gerät (${data.sessions?.length || 0} Trainings im Backup).`, 'Wiederherstellen', () => { S.replaceState(data); toast('Backup wiederhergestellt'); go('#/'); });
-    } catch (e) { toast('Datei ist kein Jabbynator-Backup'); }
+    } catch (e) { toast('Datei ist kein AZM-Backup'); }
   });
   input.click();
 }

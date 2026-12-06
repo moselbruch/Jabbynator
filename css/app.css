@@ -687,3 +687,86 @@ h1.hello .light { font-weight: 300; }
 .page { padding-left: 20px; padding-right: 20px; }
 h1.hello { margin-top: 8px; }
 .hero, .tiles { margin-top: 4px; }
+
+/* =====================================================================
+   v1.46 AZM: Arab-inspired Premium Elegance (Board „Design Concept 3“)
+   ===================================================================== */
+@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 200 800; font-display: swap; src: url(../fonts/manrope.woff2) format('woff2'); }
+:root {
+  --bg: #ece3d9; --card: #f3ece4; --text: #3b2618; --muted: #8a7462; --line: rgba(59,38,24,.1);
+  --sd: #d3c6b7; --sl: #fffaf4;
+  --hero1: #7a5540; --hero2: #3e2a1f; --hero-text: #f6ede2; --hero-btn: #efe4d6; --hero-btn-text: #3b2618;
+  --accent: #8a5a3c; --accent-2: #c4a07c; --accent-soft: rgba(138,90,60,.12); --gold: #d8b48c;
+  --raise: 0 10px 26px rgba(74,49,34,.13), -4px -4px 14px rgba(255,250,244,.7);
+  --raise-sm: 0 4px 12px rgba(74,49,34,.12), -2px -2px 8px rgba(255,250,244,.7);
+  --press: inset 3px 3px 8px rgba(74,49,34,.14), inset -3px -3px 8px rgba(255,250,244,.8);
+  --shadow-lg: 0 16px 34px rgba(62,42,31,.35);
+  --radius: 24px;
+  --num: 'Manrope', -apple-system, system-ui, sans-serif;
+}
+html, body { background: #4a3122; }
+#scroller { background: var(--bg); }
+body, button, input, textarea, select { font-family: 'Manrope', -apple-system, system-ui, sans-serif; }
+h1 { font-weight: 800; letter-spacing: -.02em; }
+h2 { font-weight: 800; }
+.card, .tile, .av { background: var(--card); }
+.card { box-shadow: var(--raise); }
+.card.inner, .set, .stat, .streak, .badge, .text-input, .big-input { background: #e6dccf; }
+.card.accent { background: linear-gradient(150deg, var(--hero1), var(--hero2)); }
+.btn { background: var(--card); }
+.btn.primary { background: linear-gradient(150deg, var(--hero1), var(--hero2)); color: var(--hero-text); box-shadow: 0 8px 18px rgba(62,42,31,.3); }
+.btn.ghost, .btn.danger, .btn.icon, .btn.icon.demo-btn { background: transparent; }
+.chip, .stepper, .check, .plate-line, .form-btn, .sval.solo, .cal-d, .badge.got { background: var(--card); }
+.chip.sel, .chip.done, .cal-d.planned { background: #e6dccf; }
+
+/* Kopf auf anderen Seiten */
+#brand { justify-content: flex-start; padding: 14px 20px 0; background: var(--bg); }
+#brand img { width: auto; height: 30px; }
+.logo img { width: min(64vw, 260px); }
+
+/* Startseite: brauner Kopfbereich mit Bogen-Silhouette */
+.home-head { margin: -14px -20px 4px; padding: 16px 20px 22px; color: var(--hero-text); border-radius: 0 0 34px 34px; position: relative; overflow: hidden;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 220'%3E%3Cg fill='%232e1e14' fill-opacity='.38'%3E%3Cpath d='M38 220V96l6-14 6 14v124Z'/%3E%3Cpath d='M80 220V128c0-30 22-50 54-70 32 20 54 40 54 70v92Z'/%3E%3Cpath d='M210 220v-52c0-16 14-28 32-36 18 8 32 20 32 36v52Z'/%3E%3Cpath d='M300 220v-30c0-10 10-18 22-22 12 4 22 12 22 22v30Z'/%3E%3C/g%3E%3Cpath d='M114 220v-58c0-16 9-27 20-34 11 7 20 18 20 34v58Z' fill='%23e9c9a2' fill-opacity='.28'/%3E%3C/svg%3E") left -10px bottom 190px / 78% auto no-repeat,
+    radial-gradient(90% 45% at 30% 58%, rgba(233,196,150,.5), rgba(233,196,150,0) 70%),
+    linear-gradient(180deg, #4a3122 0%, #7a5843 55%, #6b4a35 100%); }
+.home-head .top { display: flex; justify-content: space-between; align-items: center; margin: 0; }
+.home-head .top-logo { height: 34px; width: auto; }
+.bell { appearance: none; border: 0; background: none; color: var(--hero-text); width: 44px; height: 44px; display: grid; place-items: center; padding: 0; }
+.bell svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+h1.hello { color: var(--hero-text); font-size: 30px; font-weight: 800; margin: 26px 0 0; text-shadow: 0 2px 12px rgba(40,25,15,.35); }
+h1.hello .light { font-weight: 400; }
+.home-head .hero { margin-top: 100px; background: rgba(78,52,37,.55); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid rgba(255,240,225,.2); border-radius: 26px; padding: 18px; color: var(--hero-text);
+  box-shadow: 0 18px 36px rgba(40,25,15,.35), inset 0 1px 0 rgba(255,255,255,.15); }
+.hero .k { font-size: 14px; opacity: .85; }
+.hero h2 { font-size: 28px; font-weight: 800; }
+.hero .sub { font-size: 15px; opacity: .9; }
+.hero-btn { background: var(--hero-btn); color: var(--hero-btn-text); height: 54px; border-radius: 18px; font-size: 17px; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 8px 18px rgba(30,18,10,.3); }
+.hero-btn .play { font-size: 14px; }
+.hero-link { color: var(--hero-text); }
+
+/* Kacheln */
+.tile { border-radius: 22px; box-shadow: var(--raise); }
+.tile span { color: var(--muted); opacity: 1; }
+
+/* Tab-Leiste: dunkelbraun mit Beschriftung */
+#tabs { background: linear-gradient(180deg, #4e3426, #3e2a1f); margin: 0; padding: 0 8px var(--safe-b); height: auto; border-radius: 26px 26px 0 0; box-shadow: 0 12px 30px rgba(40,25,15,.35); }
+#tabs a { height: 68px; font-size: 11px; font-weight: 600; gap: 3px; color: rgba(236,220,202,.6); }
+#tabs a .ico { padding: 0; width: auto; height: auto; background: none !important; box-shadow: none !important; }
+#tabs a .ico svg { width: 24px; height: 24px; stroke-width: 1.8; }
+#tabs a.active { color: #f6ede2; }
+#tabs a.active .ico svg { stroke-width: 2.2; }
+#tabs a.active::after { content: ''; display: none; }
+.check.on { background: linear-gradient(145deg, #a07a52, #6b4a33); box-shadow: 0 6px 12px rgba(62,42,31,.35); }
+.set.done { background: rgba(196,160,124,.28); }
+.entry.complete .entry-title { color: var(--accent); }
+#timer { background: color-mix(in srgb, #3e2a1f 94%, transparent); }
+#timer .tbar { background: linear-gradient(90deg, #e3c39c, #c4a07c); }
+.bar .fill { background: linear-gradient(90deg, #6b4a33, #3e2a1f); }
+.bar .fill.protein { background: linear-gradient(90deg, #a77654, #8a5a3c); }
+.bar .fill.carbs { background: linear-gradient(90deg, #d4b28e, #c4a07c); }
+.bar .fill.fat { background: linear-gradient(90deg, #e2cfb8, #cdb497); }
+.fill.water { background: linear-gradient(90deg, #9fb7c2, #6f8f9e); }
+.fill.micro { background: #a77654; }
+.fill.supp { background: #c4a07c; }

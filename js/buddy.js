@@ -133,8 +133,8 @@ async function invite() {
     const { data, error } = await C.client.rpc('my_buddy_code', { renew: false });
     if (error) throw error;
     const url = `${C.siteUrl()}?buddy=${data}`;
-    const text = 'Lass uns mit Jabbynator zusammen trainieren! Tipp auf den Link, dann sind wir Buddys:';
-    if (navigator.share) { try { await navigator.share({ title: 'Jabbynator Buddy', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const text = 'Lass uns mit AZM zusammen trainieren! Tipp auf den Link, dann sind wir Buddys:';
+    if (navigator.share) { try { await navigator.share({ title: 'AZM Buddy', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     await navigator.clipboard.writeText(`${text} ${url}`);
     toast('Link kopiert, schick ihn deinem Kumpel');
   } catch (e) {
@@ -177,9 +177,9 @@ async function pushState() {
 
 export async function enablePush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return openSheet('Benachrichtigungen', h('p', {}, 'Auf dem iPhone gehen Benachrichtigungen nur, wenn Jabbynator auf dem Home-Bildschirm installiert ist: In Safari auf Teilen (Quadrat mit Pfeil) → „Zum Home-Bildschirm“. Dann die App von dort öffnen und hier nochmal tippen.'));
+    return openSheet('Benachrichtigungen', h('p', {}, 'Auf dem iPhone gehen Benachrichtigungen nur, wenn AZM auf dem Home-Bildschirm installiert ist: In Safari auf Teilen (Quadrat mit Pfeil) → „Zum Home-Bildschirm“. Dann die App von dort öffnen und hier nochmal tippen.'));
   }
-  if (Notification.permission === 'denied') return toast('Benachrichtigungen sind blockiert. Erlaube sie in den iPhone-Einstellungen bei Jabbynator.');
+  if (Notification.permission === 'denied') return toast('Benachrichtigungen sind blockiert. Erlaube sie in den iPhone-Einstellungen bei AZM.');
   let step = 'Erlaubnis';
   try {
     // Erst die Erlaubnis abfragen (muss direkt nach dem Tippen passieren), dann den Rest.
