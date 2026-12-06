@@ -832,6 +832,8 @@ function renderSettings() {
     h('button', { class: 'btn danger block', onclick: () => confirmSheet('Alles löschen?', 'Plan, Trainings, Supplemente und Körpergewicht werden von diesem Gerät gelöscht.', 'Alles löschen', () => { localStorage.clear(); location.hash = ''; location.reload(); }, true) }, 'Alle Daten löschen')));
   page.append(installHint());
   page.append(h('p', { class: 'small muted center' }, `Jabbynator ${VERSION}`));
+  const vv = window.visualViewport;
+  page.append(h('p', { class: 'small muted center' }, `Anzeige: ${innerHeight}/${document.documentElement.clientHeight}/${vv ? Math.round(vv.height) : '-'}/${screen.height} · Body ${Math.round(document.body.getBoundingClientRect().height)} · ${navigator.standalone ? 'App' : 'Browser'} · ${getComputedStyle(document.documentElement).getPropertyValue('--safe-t') || ''}`));
   return page;
 }
 
