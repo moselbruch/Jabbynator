@@ -1,3 +1,4 @@
+import * as BC from './barcode.js';
 // Ernährung: Bedarfsrechner, Essen per Foto/Text erfassen, Tagesübersicht.
 import * as S from './store.js';
 import { state, save, dayKey } from './store.js';
@@ -181,8 +182,9 @@ export function renderFood() {
 
   page.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary big grow', onclick: () => takePhoto(k) }, '📷 Foto'),
+    h('button', { class: 'btn big', onclick: () => scanFood(k) }, '▥ Code'),
     h('button', { class: 'btn big', onclick: () => describeText(k) }, '✍️ Text'),
-    h('button', { class: 'btn big', onclick: () => pickRecent(k) }, '↺ Nochmal')));
+    h('button', { class: 'btn big', onclick: () => pickRecent(k) }, '↺')));
 
   for (const [m, label] of Object.entries(MEALS)) {
     const list = entries.filter((e) => e.meal === m);
@@ -235,6 +237,49 @@ function takePhoto(k) {
     } catch (e) { toast('Foto konnte nicht gelesen werden'); }
   });
   input.click();
+}
+
+// ---------- Barcode → Open Food Facts ----------
+const OFF_MICROS = [['fiber', 'fiber_100g', 1], ['sugar', 'sugars_100g', 1], ['salt', 'salt_100g', 1], ['vitD', 'vitamin-d_100g', 1e6], ['b12', 'vitamin-b12_100g', 1e6],
+  ['vitC', 'vitamin-c_100g', 1000], ['magnesium', 'magnesium_100g', 1000], ['zinc', 'zinc_100g', 1000], ['iron', 'iron_100g', 1000], ['calcium', 'calcium_100g', 1000],
+  ['potassium', 'potassium_100g', 1000], ['omega3', 'omega-3-fat_100g', 1]];
+
+function scanFood(k) {
+  BC.scan((code) => lookupBarcode(code, k));
+}
+
+async function lookupBarcode(code, k) {
+  openSheet('Suche Produkt …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small' }, `Barcode ${code}`)));
+  try {
+    const fields = 'product_name,product_name_de,brands,nutriments,serving_quantity,quantity';
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${fields}`);
+    const j = res.ok ? await res.json() : null;
+    const p = j && j.status === 1 ? j.product : null;
+    const nm = p && p.nutriments ? p.nutriments : null;
+    const kcal100 = nm ? Number(nm['energy-kcal_100g'] ?? (nm.energy_100g ? nm.energy_100g / 4.184 : NaN)) : NaN;
+    if (!p || !Number.isFinite(kcal100)) {
+      closeSheet();
+      return openSheet('Produkt nicht gefunden', (close) => h('div', { class: 'stack' },
+        h('p', {}, p ? 'Für dieses Produkt sind keine Nährwerte hinterlegt.' : `Der Barcode ${code} ist in der freien Datenbank (Open Food Facts) nicht bekannt.`),
+        h('button', { class: 'btn primary block', onclick: () => { close(); takePhoto(k); } }, '📷 Stattdessen fotografieren'),
+        h('button', { class: 'btn block', onclick: () => { close(); scanFood(k); } }, 'Nochmal scannen')));
+    }
+    const name = String(p.product_name_de || p.product_name || 'Produkt').trim() + (p.brands ? ` (${String(p.brands).split(',')[0].trim()})` : '');
+    const per = (key) => Number(nm[key]) || 0;
+    const grams = Math.round(Number(p.serving_quantity) > 0 ? Number(p.serving_quantity) : 100);
+    const item = { name, grams, kcal: kcal100 * grams / 100, protein: per('proteins_100g') * grams / 100, carbs: per('carbohydrates_100g') * grams / 100, fat: per('fat_100g') * grams / 100, per100: { kcal: kcal100, protein: per('proteins_100g'), carbs: per('carbohydrates_100g'), fat: per('fat_100g') } };
+    const micros = {};
+    for (const [key, off, mul] of OFF_MICROS) if (nm[off] != null) micros[key] = Number(nm[off]) * mul * grams / 100;
+    const ts = k === dayKey() ? Date.now() : new Date(k + 'T12:00').getTime();
+    const entry = { id: S.uid(), ts, date: k, meal: mealFor(ts), title: name, note: `Werte laut Packung (Open Food Facts), ${grams} g${p.serving_quantity ? ' = 1 Portion' : ''}. Menge antippen zum Ändern.`, items: [item], factor: 1, source: 'barcode', barcode: code };
+    if (Object.keys(micros).length) { entry.micros = micros; entry.microsKcal = item.kcal; }
+    entry.key = entryKey(entry.title, entry.items);
+    closeSheet();
+    reviewEntry(entry, true);
+  } catch (e) {
+    closeSheet();
+    openSheet('Hat nicht geklappt', h('p', {}, 'Die Produktdatenbank ist gerade nicht erreichbar. Bist du online?'));
+  }
 }
 
 function describeText(k) {
