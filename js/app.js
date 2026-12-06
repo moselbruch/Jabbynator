@@ -13,7 +13,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.36';
+const VERSION = '1.37';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -1131,7 +1131,9 @@ function fitHeight() {
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const portrait = matchMedia('(orientation: portrait)').matches;
   const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-  document.body.style.height = standalone && /iPhone|iPad|iPod/.test(navigator.userAgent) && full > window.innerHeight ? `${full}px` : '';
+  const v = standalone && /iPhone|iPad|iPod/.test(navigator.userAgent) && full > window.innerHeight ? `${full}px` : '';
+  document.documentElement.style.height = v;
+  document.body.style.height = v;
 }
 fitHeight();
 window.addEventListener('resize', () => setTimeout(fitHeight, 100));
