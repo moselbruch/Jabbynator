@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.47';
+const VERSION = '1.48';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -52,6 +52,7 @@ function paint(node, tab) {
   if (!same && node.classList) node.classList.add('enter');
   view.replaceChildren(node);
   document.getElementById('brand').hidden = !!view.querySelector('.logo');
+  document.body.classList.toggle('home-on', !!view.querySelector('.home-head'));
   document.getElementById('tabs').hidden = C.enabled && !C.user;
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   scroller.scrollTop = y;
@@ -204,6 +205,9 @@ function renderHome() {
   page.append(suppToday());
   page.append(bodyweightCard());
   page.append(installHint());
+  const rest = h('div', { class: 'home-rest' });
+  while (head.nextSibling) rest.append(head.nextSibling);
+  page.append(rest);
   return page;
 }
 

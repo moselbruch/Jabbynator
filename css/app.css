@@ -844,3 +844,19 @@ h1.hello .light { font-weight: 500; }
 #tabs a { font-weight: 500; color: rgba(247,242,234,.62); }
 #tabs a.active { color: #F7F2EA; font-weight: 700; }
 .ring-fg, .ring circle.fg { stroke: var(--c-dark); }
+
+/* v1.48: Startseite – Foto steht fest, Inhalt scrollt darüber */
+#homebg { display: none; }
+body.home-on #homebg { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(75,46,31,.8) 0, rgba(75,46,31,0) calc(var(--safe-t) + 80px), rgba(75,46,31,0) calc(var(--safe-t) + 190px), #4B2E1F calc(var(--safe-t) + 330px)),
+    linear-gradient(90deg, rgba(75,46,31,.6) 0%, rgba(75,46,31,.1) 50%, rgba(75,46,31,0) 70%),
+    url(../icons/hero.jpg) right top / auto calc(var(--safe-t) + 340px) no-repeat,
+    #4B2E1F; }
+body.home-on #scroller { background: transparent; position: relative; z-index: 1; }
+body.home-on #tabs { position: relative; z-index: 2; }
+body.home-on .page { padding-bottom: 0; }
+.home-head { background: none !important; border-radius: 0; padding-bottom: 24px; }
+.home-rest { margin: 0 -20px; padding: 22px 20px 32px; background: var(--bg); border-radius: 30px 30px 0 0;
+  display: flex; flex-direction: column; gap: 14px; min-height: 70vh; box-shadow: 0 -10px 30px rgba(30,15,8,.25); }
+.home-rest > .tiles { margin-top: 0; }
