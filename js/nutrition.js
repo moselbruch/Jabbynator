@@ -133,17 +133,27 @@ export function renderFood() {
   const n = N();
   const k = viewDay || dayKey();
   const isToday = k === dayKey();
+  const isFuture = k > dayKey();
+  const maxD = new Date(); maxD.setDate(maxD.getDate() + 6); const maxDay = dayKey(maxD);
   const entries = dayEntries(k);
   const sum = entries.reduce((acc, e) => { const t = totals(e.items, e.factor); for (const x in acc) acc[x] += t[x]; return acc; }, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
   const suppList = suppEntries(k);
   for (const { m } of suppList) for (const x in sum) sum[x] += Number(m[x]) || 0;
   const shift = (d) => { const x = new Date(k + 'T12:00'); x.setDate(x.getDate() + d); viewDay = dayKey(x) === dayKey() ? null : dayKey(x); rerender(); };
+  const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
 
   const page = h('div', { class: 'page' },
     h('div', { class: 'top' },
       h('button', { class: 'btn icon', onclick: () => shift(-1) }, '‹'),
-      h('h1', { class: 'grow center' }, isToday ? 'Essen heute' : new Date(k + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })),
-      h('button', { class: 'btn icon', disabled: isToday, onclick: () => shift(1) }, '›')));
+      h('h1', { class: 'grow center' }, isToday ? 'Essen heute' : k === dayKey(tmr) ? 'Essen morgen' : new Date(k + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })),
+      h('button', { class: 'btn icon', disabled: isFuture && k >= maxDay, onclick: () => shift(1) }, '›')));
+
+  if (isFuture) {
+    page.append(M.foodCard(k),
+      h('p', { class: 'small muted center' }, 'Vorschau aus deinem Ernährungsplan. Eintragen kannst du ab dem jeweiligen Tag.'),
+      h('a', { class: 'btn block', href: '#/mealplan' }, '🛒 Einkaufsliste & Woche'));
+    return page;
+  }
 
   if (!n.targets) {
     page.append(h('div', { class: 'card accent stack' }, h('h2', {}, 'Wie viel solltest du essen?'),
@@ -165,7 +175,7 @@ export function renderFood() {
         h('div', { class: 'bar' }, h('div', { class: `fill ${key} ${over ? 'over' : ''}`, style: `width:${pct}%` })));
     })));
 
-  if (isToday) page.append(M.foodCard());
+  page.append(M.foodCard(k));
   page.append(waterCard(k));
   page.append(microCard(k, entries));
 

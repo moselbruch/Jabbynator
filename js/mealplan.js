@@ -23,14 +23,14 @@ const mealTotals = (m) => F.totals(m.items || []);
 const dayTotals = (d) => d.meals.reduce((a, m) => { const t = mealTotals(m); for (const k in a) a[k] += t[k]; return a; }, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
 const macroLine = (t) => `${r0(t.kcal)} kcal · ${r0(t.protein)} g E · ${r0(t.carbs)} g KH · ${r0(t.fat)} g F`;
 
-function eatenToday(m) {
-  return F.N().log.some((e) => !e.deleted && e.date === dayKey() && e.planMealId === m.id);
+function eatenToday(m, k = dayKey()) {
+  return F.N().log.some((e) => !e.deleted && e.date === k && e.planMealId === m.id);
 }
 
-function logMeal(m) {
-  const ts = Date.now();
+function logMeal(m, k = dayKey()) {
+  const ts = k === dayKey() ? Date.now() : new Date(k + 'T12:00').getTime();
   const items = JSON.parse(JSON.stringify(m.items || []));
-  const entry = { id: S.uid(), ts, date: dayKey(), meal: m.meal || F.mealFor(ts), title: m.title, note: 'Aus dem Ernährungsplan', items, factor: 1, source: 'plan', planMealId: m.id };
+  const entry = { id: S.uid(), ts, date: k, meal: m.meal || F.mealFor(ts), title: m.title, note: 'Aus dem Ernährungsplan', items, factor: 1, source: 'plan', planMealId: m.id };
   entry.key = F.entryKey(entry.title, entry.items);
   F.N().log.push(entry);
   save();
@@ -39,7 +39,7 @@ function logMeal(m) {
 }
 
 // ---------- Karte auf „Essen“ ----------
-export function foodCard() {
+export function foodCard(k = dayKey()) {
   const p = plan();
   if (!p) {
     return h('div', { class: 'card stack' }, h('div', { class: 'strong' }, '📋 Ernährungsplan'),
@@ -48,19 +48,25 @@ export function foodCard() {
         h('button', { class: 'btn primary grow', onclick: runWizard }, '✨ Mit KI erstellen'),
         h('button', { class: 'btn grow', onclick: () => { state.mealPlan = emptyPlan(); save(); location.hash = '#/mealplan'; } }, '✍️ Selbst')));
   }
-  const wi = S.weekdayIndex();
+  const date = new Date(k + 'T12:00');
+  const wi = S.weekdayIndex(date);
   const day = p.days[wi];
+  const today = dayKey();
+  const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
+  const future = k > today;
+  const label = k === today ? 'Heute' : k === dayKey(tmr) ? 'Morgen' : S.WEEKDAYS[wi];
   const card = h('div', { class: 'card stack' },
     h('a', { class: 'row between', href: '#/mealplan', style: 'color:inherit;text-decoration:none' },
-      h('span', { class: 'strong' }, '📋 Heute im Plan'), h('span', { class: 'small muted' }, 'Woche & Einkaufsliste ›')));
-  if (!day.meals.length) card.append(h('p', { class: 'small muted' }, 'Für heute steht nichts im Plan.'));
+      h('span', { class: 'strong' }, `📋 ${label} im Plan`), h('span', { class: 'small muted' }, 'Woche & Einkaufsliste ›')));
+  if (!day.meals.length) card.append(h('p', { class: 'small muted' }, `Für ${label === 'Heute' || label === 'Morgen' ? label.toLowerCase() : label} steht nichts im Plan.`));
+  else if (future) card.append(h('div', { class: 'small muted' }, `Geplant: ${macroLine(dayTotals(day))}`));
   sortMeals(day.meals).forEach((m) => {
-    const done = eatenToday(m);
+    const done = eatenToday(m, k);
     card.append(h('div', { class: 'row', style: 'gap:8px' },
       h('button', { class: 'plain grow left', onclick: () => showMeal(m, wi) },
         h('div', {}, h('span', { class: 'small muted' }, `${F.MEALS[m.meal] || ''} · `), m.title),
         h('div', { class: 'small muted' }, macroLine(mealTotals(m)))),
-      done ? h('span', { class: 'ok strong' }, '✓') : h('button', { class: 'btn', onclick: () => logMeal(m) }, '✓ Gegessen')));
+      future ? null : done ? h('span', { class: 'ok strong' }, '✓') : h('button', { class: 'btn', onclick: () => logMeal(m, k) }, '✓ Gegessen')));
   });
   return card;
 }
