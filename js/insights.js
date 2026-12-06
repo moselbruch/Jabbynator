@@ -88,7 +88,7 @@ export function musclesCard() {
 export function plateau(exId) {
   const e = state.exercises[exId];
   if (!e || e.type !== 'weight') return null;
-  const hist = history(exId).slice(0, 4);
+  const hist = S.refHistory(exId).slice(0, 4);
   if (hist.length < 4) return null;
   const score = (en) => { const ws = workingSets(en); const w = Math.max(...ws.map((s) => s.w || 0)); const r = Math.max(...ws.filter((s) => (s.w || 0) === w).map((s) => s.r)); return { w, r, vol: ws.reduce((a, s) => a + (s.w || 0) * s.r, 0) }; };
   const [a, b, c, base] = hist.map((x) => score(x.entry));

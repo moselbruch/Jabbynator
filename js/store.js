@@ -82,6 +82,7 @@ export function merge(a, b) {
   const ms = new Map();
   for (const x of [...(older.measures || []), ...(newer.measures || [])]) ms.set(x.date, x);
   out.measures = [...ms.values()].sort((x, y) => x.date.localeCompare(y.date));
+  out.badges = [...new Set([...(older.badges || []), ...(newer.badges || [])])];
   out.suppLog = { ...older.suppLog };
   for (const [d, ids] of Object.entries(newer.suppLog || {})) out.suppLog[d] = [...new Set([...(out.suppLog[d] || []), ...ids])];
   if (out.active && sessions.has(out.active.id)) out.active = null;
@@ -168,10 +169,17 @@ const minTarget = (t) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Letztes Training als Vorlage: leichte Trainings (Tagesform, leichte Woche) zählen nicht. */
+export function refHistory(exId) {
+  const all = history(exId);
+  const normal = all.filter((x) => !x.session.light);
+  return normal.length ? normal : all;
+}
+
 /** Vorschlag für Satz i: Werte vom letzten Mal, bei geschafften Ziel-Wdh. Gewicht + 1 Schritt. */
 export function prefill(exId, i, targets) {
   const e = ex(exId);
-  const last = history(exId)[0];
+  const last = refHistory(exId)[0];
   const target = minTarget(targets[i] ?? targets[targets.length - 1]);
   if (!last) return { w: e.type === 'weight' ? null : 0, r: target ?? 10, up: false };
   const ws = workingSets(last.entry);
@@ -190,7 +198,7 @@ const round = (n) => Math.round(n * 100) / 100;
 
 /** Wurden beim letzten Mal alle Ziel-Wiederholungen aller Arbeitssätze geschafft? */
 export function progressionDue(exId) {
-  const last = history(exId)[0];
+  const last = refHistory(exId)[0];
   if (!last) return false;
   const targets = last.entry.targets || [];
   const ws = workingSets(last.entry);
@@ -350,7 +358,7 @@ export function isTrainingDay(date = new Date()) {
 
 export function startSession(dayId) {
   const day = state.days.find((d) => d.id === dayId);
-  const entries = (day ? day.items : []).map((it) => newEntry(it.exId, it.targets, it.optional));
+  const entries = (day ? day.items : []).map((it) => Object.assign(newEntry(it.exId, it.targets, it.optional), it.ss ? { ss: true } : {}));
   state.active = { id: uid(), dayId: day ? day.id : null, dayName: day ? day.name : 'Freies Training', start: Date.now(), entries, supps: {} };
   save();
   return state.active;
@@ -407,20 +415,4 @@ export function toggleSupp(id, date = new Date()) {
   if (i >= 0) list.splice(i, 1);
   else list.push(id);
   save();
-}
-
-// ---------- Export ----------
-
-export function toCSV() {
-  const rows = [['Datum', 'Einheit', 'Übung', 'Satz', 'Aufwärmen', 'Gewicht (kg)', 'Wdh.', 'Cardio Min.', 'Gerät', 'Puls']];
-  for (const s of state.sessions) {
-    const d = new Date(s.start).toLocaleDateString('de-DE');
-    for (const e of s.entries) {
-      const name = ex(e.exId)?.name || '?';
-      if (e.cardio && e.cardio.done) rows.push([d, s.dayName, name, '', '', '', '', e.cardio.min, e.cardio.device, e.cardio.hr ?? '']);
-      e.sets.filter((x) => x.done).forEach((x, i) => rows.push([d, s.dayName, name, i + 1, x.warm ? 'ja' : '', x.w ?? '', x.r, '', '', '']));
-    }
-  }
-  for (const b of state.bodyweight) rows.push([b.date, 'Körpergewicht', '', '', '', b.kg, '', '', '', '']);
-  return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
 }

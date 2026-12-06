@@ -323,3 +323,26 @@ button.plain { background: none; border: 0; color: inherit; font: inherit; paddi
 .warmup{border:1px dashed var(--line)}
 .challenge{padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .onboarding .check-row[disabled]{opacity:.6}
+
+/* v1.41: Scheiben, Supersatz, Tagesform, Abzeichen */
+.plate-line{display:flex;align-items:center;gap:6px;width:100%;appearance:none;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;font-size:14px;border-radius:12px;padding:10px 12px;text-align:left}
+.bar-viz{position:relative;height:64px;display:flex;align-items:center}
+.bar-rod{position:absolute;left:0;right:0;top:50%;height:8px;margin-top:-4px;border-radius:4px;background:#9ca3af}
+.bar-plates{position:relative;display:flex;align-items:center;gap:3px;margin-left:24px}
+.plate{display:flex;align-items:center;justify-content:center;width:26px;border-radius:5px;color:#fff;font-size:10px;font-weight:700;writing-mode:vertical-rl;transform:rotate(180deg)}
+.plate.p25{height:62px;background:#dc2626}.plate.p20{height:58px;background:#2563eb}.plate.p15{height:52px;background:#eab308;color:#111}
+.plate.p10{height:46px;background:#16a34a}.plate.p5{height:38px;background:#f3f4f6;color:#111;border:1px solid #d1d5db}
+.plate.p2{height:30px;background:#111827}.plate.p1{height:26px;background:#6b7280}.plate.p0{height:22px;background:#9ca3af}
+.entry.ss-top{border-bottom-left-radius:6px;border-bottom-right-radius:6px;margin-bottom:-6px;box-shadow:inset 4px 0 0 var(--accent)}
+.entry.ss-bottom{border-top-left-radius:6px;border-top-right-radius:6px;box-shadow:inset 4px 0 0 var(--accent)}
+.pill.ss{background:var(--accent-soft);color:var(--accent)}
+.form-pick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.form-btn{appearance:none;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;border-radius:14px;padding:12px 2px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.form-btn .emo{font-size:30px;line-height:1}
+.light-banner{background:var(--accent-soft);color:var(--text);border-radius:12px;padding:8px 12px}
+.deload{border:1px solid var(--accent)}
+.badges{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.badge{text-align:center;padding:8px 2px;border-radius:12px;background:var(--btn);opacity:.45;line-height:1.2}
+.badge.got{opacity:1;background:var(--accent-soft)}
+.badge .emo{font-size:26px;margin-bottom:2px}
+.new-badges .emo{font-size:26px}

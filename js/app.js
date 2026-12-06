@@ -7,13 +7,14 @@ import * as AI from './aiplan.js';
 import * as B from './buddy.js';
 import * as M from './mealplan.js';
 import * as I from './insights.js';
+import * as CO from './coach.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
   toast, signal, unlockAudio, keepAwake, lineChart,
 } from './ui.js';
 
-const VERSION = '1.40';
+const VERSION = '1.41';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -192,6 +193,8 @@ function renderHome() {
         h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))));
   }
   page.append(onboardingCard() || '');
+  if (!state.active) page.append(CO.deloadCard() || '');
+  page.append(CO.homeMonth() || '');
   page.append(I.homeReview() || '');
   page.append(B.homeCard() || '');
   page.append(suppToday());
@@ -270,6 +273,7 @@ function start(dayId) {
   S.startSession(dayId);
   openIdx = 0;
   go('#/training');
+  CO.afterStart(state.active);
 }
 
 function suppToday() {
@@ -367,6 +371,7 @@ function renderTraining() {
       h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'muted small' }, `seit ${mins} Min.`)),
       h('button', { class: 'btn primary', onclick: finish }, 'Beenden')));
 
+  if (s.light) page.append(h('div', { class: 'light-banner small' }, s.light === 'deload' ? '🧘 Leichte Woche: Gewichte auf etwa 60 %' : '🌙 Heute etwas leichter (Tagesform). Zählt nicht als Vorlage fürs nächste Mal.'));
   const sp = state.supps.filter((x) => ['pre', 'intra'].includes(x.time) && S.suppDue(x));
   if (sp.length) page.append(h('div', { class: 'chips' }, sp.map((x) => suppChip(x))));
 
@@ -391,18 +396,28 @@ function entryDone(e) {
   return e.sets.filter((x) => !x.warm).every((x) => x.done);
 }
 
+/** Supersatz: e.ss verbindet eine Übung mit der nächsten. Gibt den Index des Partners zurück oder -1. */
+function partnerOf(i) {
+  const en = state.active?.entries || [];
+  if (en[i]?.ss && en[i + 1]) return i + 1;
+  if (i > 0 && en[i - 1]?.ss) return i - 1;
+  return -1;
+}
+
 function entryCard(e, i) {
   const exo = ex(e.exId);
-  const open = i === openIdx;
+  const open = i === openIdx || (openIdx >= 0 && partnerOf(openIdx) === i);
   const done = entryDone(e);
   const hist = history(e.exId).slice(0, 3);
-  const card = h('div', { class: `card entry ${done ? 'complete' : ''} ${e.skipped ? 'skipped' : ''}` });
+  const p = partnerOf(i);
+  const ssCls = p < 0 ? '' : p > i ? 'ss-top' : 'ss-bottom';
+  const card = h('div', { class: `card entry ${done ? 'complete' : ''} ${e.skipped ? 'skipped' : ''} ${ssCls}` });
   const summary = e.cardio
     ? (e.cardio.done ? `${e.cardio.min} Min. ${e.cardio.device}` : '')
     : `${workingSets(e).length}/${e.sets.filter((x) => !x.warm).length} Sätze`;
   card.append(h('div', { class: 'entry-head', onclick: () => { openIdx = open ? -1 : i; render(); } },
     h('div', { class: 'grow' },
-      h('div', { class: 'entry-title' }, done && !e.skipped ? '✓ ' : '', exo.name, e.optional ? h('span', { class: 'pill' }, 'optional') : null),
+      h('div', { class: 'entry-title' }, done && !e.skipped ? '✓ ' : '', exo.name, e.optional ? h('span', { class: 'pill' }, 'optional') : null, p > i ? h('span', { class: 'pill ss' }, '⛓ Supersatz') : null),
       h('div', { class: 'muted small' }, e.skipped ? 'übersprungen' : summary)),
     D.demoButton(exo, render),
     h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
@@ -423,6 +438,8 @@ function entryCard(e, i) {
       const target = set.warm ? '' : e.targets[n - 1] ?? '';
       card.append(setRow(e, exo, set, si, label, target));
     });
+    const pl = CO.plateLine(exo, e);
+    if (pl) card.append(pl);
     const firstW = (e.sets.find((x) => !x.warm) || {}).w || 0;
     if (exo.type === 'weight' && firstW >= 20 && !e.sets.some((x) => x.warm) && !e.sets.some((x) => x.done)) {
       card.append(h('button', { class: 'btn block warmup', onclick: () => suggestWarmup(e, exo, firstW) }, `🔥 Aufwärmsätze vorschlagen (für ${fmtKg(firstW)} kg)`));
@@ -480,7 +497,14 @@ function toggleSet(e, exo, set) {
       scrollToOpen = true;
     }
     const more = state.active.entries.some((x) => !entryDone(x));
-    if (more) startTimer(exo.rest || state.settings.defaultRest);
+    const idx = state.active.entries.indexOf(e);
+    const pi = partnerOf(idx);
+    const partner = pi >= 0 ? state.active.entries[pi] : null;
+    // Supersatz: nach der ersten Übung ohne Pause direkt zur zweiten, die Pause kommt nach der Runde.
+    if (pi > idx && partner && !entryDone(partner) && !set.warm) {
+      stopTimer();
+      toast(`⛓ Weiter mit ${ex(partner.exId).name}`);
+    } else if (more) startTimer(exo.rest || state.settings.defaultRest);
   }
   save();
   render();
@@ -546,8 +570,12 @@ function entryMenu(e, i) {
   const act = (fn) => () => { closeSheet(); fn(); save(); render(); };
   openSheet(exo.name, h('div', { class: 'stack' },
     h('button', { class: 'btn block left', onclick: act(() => { e.skipped = !e.skipped; if (e.skipped) openIdx = entries.findIndex((x) => !entryDone(x)); else openIdx = i; }) }, e.skipped ? 'Doch machen' : 'Überspringen (Gerät besetzt)'),
-    i > 0 && h('button', { class: 'btn block left', onclick: act(() => { entries.splice(i - 1, 0, entries.splice(i, 1)[0]); openIdx = i - 1; }) }, '↑ Nach oben schieben'),
-    i < entries.length - 1 && h('button', { class: 'btn block left', onclick: act(() => { entries.splice(i + 1, 0, entries.splice(i, 1)[0]); openIdx = i + 1; }) }, '↓ Nach unten schieben'),
+    i > 0 && h('button', { class: 'btn block left', onclick: act(() => { unlinkAround(i); unlinkAround(i - 1); entries.splice(i - 1, 0, entries.splice(i, 1)[0]); openIdx = i - 1; }) }, '↑ Nach oben schieben'),
+    i < entries.length - 1 && h('button', { class: 'btn block left', onclick: act(() => { unlinkAround(i); unlinkAround(i + 1); entries.splice(i + 1, 0, entries.splice(i, 1)[0]); openIdx = i + 1; }) }, '↓ Nach unten schieben'),
+    e.ss ? h('button', { class: 'btn block left', onclick: act(() => { setSuperset(i, false); }) }, '⛓ Supersatz lösen')
+      : i < entries.length - 1 && !(i > 0 && entries[i - 1].ss) && !entries[i + 1].cardio && !e.cardio
+        ? h('button', { class: 'btn block left', onclick: () => { closeSheet(); askSuperset(i); } }, `⛓ Supersatz mit „${ex(entries[i + 1].exId).name}“`) : null,
+    exo.type === 'weight' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); exo.barbell = true; save(); CO.plateSheet(exo, e); } }, '🏋️ Scheiben-Rechner'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); pickExercise((n) => {
       entries[i] = S.newEntry(n.id, n.type === exo.type ? e.targets : n.type === 'reps' ? ['15-20', '15-20', '15-20', '15-20'] : [12, 10, 8, 6]);
       openIdx = i; save(); render();
@@ -558,6 +586,42 @@ function entryMenu(e, i) {
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Gewichtsschritt für + / −', exo.step, (v) => { if (v) { exo.step = v; save(); render(); } }, { unit: 'kg' }); } }, `Gewichtsschritt: ${fmtKg(exo.step)} kg`),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: act(() => { const k = e.sets.map((x) => !x.done).lastIndexOf(true); if (k >= 0) { const [rm] = e.sets.splice(k, 1); if (!rm.warm) e.targets.pop(); } }) }, '− Letzten offenen Satz entfernen'),
     h('button', { class: 'btn danger block left', onclick: act(() => { entries.splice(i, 1); openIdx = Math.min(i, entries.length - 1); }) }, 'Aus diesem Training entfernen')));
+}
+
+function unlinkAround(i) {
+  const en = state.active.entries;
+  if (en[i]) en[i].ss = false;
+  if (en[i - 1]) en[i - 1].ss = false;
+}
+
+function setSuperset(i, on, inPlan = false) {
+  const s = state.active;
+  const en = s.entries;
+  en[i].ss = on;
+  const day = state.days.find((d) => d.id === s.dayId);
+  if (day && (inPlan || !on)) {
+    const a = day.items.findIndex((it) => it.exId === en[i].exId);
+    if (a >= 0) {
+      if (on && day.items[a + 1]?.exId !== en[i + 1].exId) {
+        const b = day.items.findIndex((it) => it.exId === en[i + 1].exId);
+        if (b >= 0) day.items.splice(a + 1, 0, day.items.splice(b, 1)[0]);
+        else day.items.splice(a + 1, 0, { exId: en[i + 1].exId, targets: [...en[i + 1].targets] });
+      }
+      const ai = day.items.findIndex((it) => it.exId === en[i].exId);
+      day.items[ai].ss = on;
+    }
+  }
+}
+
+function askSuperset(i) {
+  const en = state.active.entries;
+  const a = ex(en[i].exId).name, b = ex(en[i + 1].exId).name;
+  const day = state.days.find((d) => d.id === state.active.dayId);
+  const done = (inPlan) => { closeSheet(); setSuperset(i, true, inPlan); openIdx = i; save(); render(); toast('⛓ Supersatz verbunden'); };
+  openSheet('⛓ Supersatz', h('div', { class: 'stack' },
+    h('p', { class: 'small' }, `${a} und ${b} im Wechsel: erst ein Satz ${a}, gleich danach ein Satz ${b}, dann Pause. Spart Zeit und passt gut zu Gegenspielern wie Bizeps und Trizeps.`),
+    h('button', { class: 'btn primary block', onclick: () => done(false) }, 'Nur heute'),
+    day ? h('button', { class: 'btn block', onclick: () => done(true) }, `Immer (im Plan „${day.name}“ merken)`) : null));
 }
 
 function editNote(exo) {
@@ -641,15 +705,17 @@ function showSummary(s) {
     }
   }
   const fmtVol = (v) => (v >= 1000 ? `${(Math.round(v / 100) / 10).toLocaleString('de-DE')} t` : `${Math.round(v)} kg`);
+  const fresh = CO.checkBadges();
   const diff = prevVol ? Math.round((vol / prevVol - 1) * 100) : null;
   const text = [`💪 ${s.dayName} erledigt!`, `⏱ ${mins} Min · ${sets} Sätze · ${fmtVol(vol)} bewegt`,
     diff != null ? `📈 ${diff >= 0 ? '+' : ''}${diff} % Volumen zum letzten Mal` : null,
-    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— Jabbynator'].filter(Boolean).join('\n');
+    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, fresh.length ? `🎖 ${fresh.map((b) => `${b.emo} ${b.name}`).join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— Jabbynator'].filter(Boolean).join('\n');
   openSheet('Stark, gespeichert ✓', h('div', { class: 'stack' },
     h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze'), stat(fmtVol(vol), 'bewegt')),
     diff != null ? h('p', { class: `small ${diff >= 0 ? 'ok' : 'muted'}` }, `${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % Volumen im Vergleich zum letzten ${s.dayName} (${fmtDate(prev.start)})`) : null,
     prs.length ? h('div', {}, h('div', { class: 'group-label' }, '🏆 Neue Bestwerte'), prs.map((p) => h('div', {}, p))) : null,
     better.length ? h('div', {}, h('div', { class: 'group-label' }, 'Besser als letztes Mal'), better.map((p) => h('div', { class: 'small' }, p))) : null,
+    fresh.length ? h('div', { class: 'new-badges' }, h('div', { class: 'group-label' }, '🎖 Neues Abzeichen'), fresh.map((b) => h('div', { class: 'row', style: 'gap:8px' }, h('span', { class: 'emo' }, b.emo), h('strong', {}, b.name)))) : null,
     h('p', { class: 'small muted' }, `🔥 Serie: ${S.streak()}`),
     h('button', { class: 'btn block', onclick: async () => {
       if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -710,10 +776,13 @@ function renderProgress(arg) {
     S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : I.plateau(e.id) ? h('span', { class: 'pill' }, '⏸') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
   page.append(card);
   page.append(I.weekReviewCard());
+  page.append(CO.monthReportCard());
+  page.append(CO.badgesCard());
   page.append(I.musclesCard());
   page.append(P.photosCard());
   page.append(bodyweightProgress());
   page.append(I.measuresCard());
+  page.append(h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'));
   return page;
 }
 
@@ -862,6 +931,7 @@ function renderExercise(id) {
   page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, label), lineChart(pts, { unit: e.type === 'weight' ? 'kg' : '' })));
   const pl = I.plateau(id);
   if (pl) page.append(I.plateauTips(e, pl));
+  if (e.type === 'weight') page.append(CO.strengthCard(e) || '');
   if (e.type === 'weight') {
     const b = S.bests(id);
     page.append(h('div', { class: 'card' }, h('h2', {}, 'Bestwerte'), h('div', { class: 'stats' },
@@ -884,6 +954,9 @@ function renderSettings() {
     h('a', { class: 'list-row', href: '#/supps' }, h('span', { class: 'grow' }, '💊 Supplemente bearbeiten'), '›'),
     h('button', { class: 'list-row', onclick: () => askNumber('Standard-Pause für neue Übungen (Sekunden)', st.defaultRest, (v) => { if (v) { st.defaultRest = Math.round(v); save(); render(); } }, { decimals: false }) },
       h('span', { class: 'grow' }, '⏱ Standard-Pause'), h('span', { class: 'muted' }, `${st.defaultRest} s`)),
+    h('button', { class: 'list-row', onclick: () => { st.formCheck = st.formCheck === false; save(); render(); } },
+      h('span', { class: 'grow' }, h('div', {}, '🙂 Tagesform vor dem Training abfragen'), h('div', { class: 'small muted' }, 'An schlechten Tagen 10 % weniger Gewicht')),
+      h('span', { class: 'cb' }, st.formCheck !== false ? '☑' : '☐')),
   ));
   page.append(remindersCard());
   if (C.user) page.append(accountCard());
@@ -894,7 +967,7 @@ function renderSettings() {
     h('button', { class: 'btn block', onclick: exportBackup }, 'Backup speichern'),
     h('button', { class: 'btn block', onclick: importBackup }, 'Backup wiederherstellen'),
     C.user ? h('button', { class: 'btn block', onclick: serverBackups }, '🗄 Automatische Sicherungen') : null,
-    h('button', { class: 'btn block', onclick: exportCSV }, 'Als Tabelle exportieren (CSV)'),
+    h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Als Tabelle exportieren (Excel/CSV)'),
     h('button', { class: 'btn danger block', onclick: () => confirmSheet('Alles löschen?', 'Plan, Trainings, Supplemente und Körpergewicht werden von diesem Gerät gelöscht.', 'Alles löschen', () => { localStorage.clear(); location.hash = ''; location.reload(); }, true) }, 'Alle Daten löschen')));
   page.append(installHint());
   page.append(h('p', { class: 'small muted center' }, `Jabbynator ${VERSION}`));
@@ -1024,7 +1097,6 @@ async function shareFile(name, text, type) {
 }
 
 const exportBackup = () => shareFile(`jabbynator-backup-${dayKey()}.json`, JSON.stringify(state), 'application/json');
-const exportCSV = () => shareFile(`jabbynator-${dayKey()}.csv`, '﻿' + S.toCSV(), 'text/csv');
 
 function importBackup() {
   const input = h('input', { type: 'file', accept: '.json,application/json' });
@@ -1249,6 +1321,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 F.setRerender(() => render());
 AI.setRerender(render);
 M.setRerender(render);
+CO.setRerender(render);
 B.setRerender(() => { if (document.getElementById('sheet').hidden && (location.hash === '' || location.hash === '#/' || location.hash.startsWith('#/buddy') || location.hash.startsWith('#/settings'))) render(); });
 P.setRerender(() => { if (location.hash.startsWith('#/progress') && document.getElementById('sheet').hidden) render(); });
 C.setOnChange((what) => {
