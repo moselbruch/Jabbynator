@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.46';
+const VERSION = '1.47';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -169,15 +169,15 @@ function renderHome() {
   const mins = (d) => Math.max(15, Math.round(d.items.reduce((a, it) => a + ((it.targets || it.reps || [1, 1, 1, 1]).length || 4) * 2.5, 0) / 5) * 5);
   const put = (el) => head.append(el);
   if (state.active) {
-    put(hero('Training läuft', state.active.dayName, null, 'Weiter trainieren', () => go('#/training')));
+    put(hero('Training läuft', state.active.dayName, null, 'Weiter', () => go('#/training')));
   } else if (plan.doneToday) {
     put(hero('Heute · erledigt ✓', plan.doneToday.dayName,
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
-      'Extra-Training oder Cardio', chooseDay));
+      'Extra', chooseDay));
   } else if (plan.restToday) {
     put(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
-      plan.next ? 'Trotzdem trainieren' : 'Extra-Training oder Cardio', plan.next ? () => start(plan.next.id) : chooseDay,
+      plan.next ? 'Trainieren' : 'Extra', plan.next ? () => start(plan.next.id) : chooseDay,
       plan.moved && link('↩ Verschieben rückgängig', () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); }),
       plan.next && link('Extra oder Cardio', chooseDay)));
   } else if (plan.today) {
@@ -186,7 +186,7 @@ function renderHome() {
       `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', () => start(plan.today.id),
       link('Verschieben', () => moveDialog(new Date())), link('Extra oder Cardio', chooseDay)));
   } else {
-    put(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan bearbeiten', () => go('#/plan')));
+    put(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan', () => go('#/plan')));
   }
 
   page.append(ringsCard());
@@ -992,7 +992,7 @@ function renderSettings() {
       h('span', { class: 'grow' }, '⏱ Standard-Pause'), h('span', { class: 'muted' }, `${st.defaultRest} s`)),
     h('button', { class: 'list-row', onclick: () => { st.formCheck = st.formCheck === false; save(); render(); } },
       h('span', { class: 'grow' }, h('div', {}, '🙂 Tagesform vor dem Training abfragen'), h('div', { class: 'small muted' }, 'An schlechten Tagen 10 % weniger Gewicht')),
-      h('span', { class: 'cb' }, st.formCheck !== false ? '☑' : '☐')),
+      h('span', { class: `cb ${st.formCheck !== false ? 'on' : ''}` })),
   ));
   page.append(remindersCard());
   if (C.user) page.append(accountCard());
@@ -1095,7 +1095,7 @@ function remindersCard() {
   if (st.tz !== tz) { st.tz = tz; save({ silent: true }); }
   const toggle = (key, label, timeKey) => h('div', { class: 'list-row' },
     h('button', { class: 'plain grow left', disabled: !r.on, onclick: () => { r[key] = r[key] === false; save(); render(); } },
-      h('span', { class: 'cb' }, r[key] !== false ? '☑' : '☐'), ' ', label),
+      h('span', { class: `cb ${r[key] !== false ? 'on' : ''}` }), ' ', label),
     timeKey ? h('button', { class: 'btn small', disabled: !r.on, onclick: () => askTime(label, timeKey) }, st[timeKey]) : null);
   return h('div', { class: 'card stack' },
     h('div', { class: 'row between' }, h('h2', {}, '🔔 Erinnerungen'),
