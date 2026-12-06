@@ -860,3 +860,9 @@ body.home-on .page { padding-bottom: 0; }
 .home-rest { margin: 0 -20px; padding: 22px 20px 32px; background: var(--bg); border-radius: 30px 30px 0 0;
   display: flex; flex-direction: column; gap: 14px; min-height: 70vh; box-shadow: 0 -10px 30px rgba(30,15,8,.25); }
 .home-rest > .tiles { margin-top: 0; }
+
+/* v1.49: kein helles Blatt – Hintergrund bleibt sichtbar, nur Karten/Kacheln beige */
+.home-rest { background: transparent; box-shadow: none; border-radius: 0; padding-top: 4px; min-height: 0; }
+body.home-on .page { padding-bottom: 28px; }
+.home-rest > .card, .home-rest .tile { background: rgba(247,242,234,.94); box-shadow: 0 10px 26px rgba(20,10,5,.3); }
+.home-rest > :not(.card):not(.tiles) { color: var(--hero-text); }
