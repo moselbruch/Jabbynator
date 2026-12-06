@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.51';
+const VERSION = '1.52';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -46,6 +46,38 @@ function setGender(g) {
 function genderPicker(cur, onPick) {
   return h('div', { class: 'gender-pick' },
     [['male', '♂ Männlich'], ['female', '♀ Weiblich']].map(([k, l]) => h('button', { class: `chip ${cur === k ? 'sel' : ''}`, onclick: () => onPick(k) }, l)));
+}
+
+function fmtElapsed(start) {
+  const m = Math.max(0, Math.floor((Date.now() - start) / 60000));
+  return m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Std ${String(m % 60).padStart(2, '0')} Min`;
+}
+setInterval(() => document.querySelectorAll('.elapsed[data-start]').forEach((el) => { el.textContent = `⏱ ${fmtElapsed(+el.dataset.start)}`; }), 15000);
+
+// Hintergrund weich überblenden (zwei Ebenen) und Bilder vorladen
+const bgLayers = [];
+let bgFront = 0;
+const bgLoaded = new Map();
+function preloadBg(src) {
+  if (!bgLoaded.has(src)) {
+    const img = new Image(); img.decoding = 'async'; img.src = src;
+    bgLoaded.set(src, (img.decode ? img.decode() : Promise.resolve()).catch(() => {}));
+  }
+  return bgLoaded.get(src);
+}
+function showBg(src) {
+  const host = document.getElementById('homebg');
+  if (!bgLayers.length) for (let i = 0; i < 2; i++) { const d = document.createElement('div'); d.className = 'bgl'; host.append(d); bgLayers.push(d); }
+  if (host.dataset.src === src) return;
+  host.dataset.src = src;
+  const pos = `${BG_POS[src] || '50%'} top`;
+  preloadBg(src).then(() => {
+    if (host.dataset.src !== src) return;
+    const back = bgLayers[1 - bgFront];
+    back.style.backgroundImage = `url(${src})`; back.style.backgroundPosition = pos;
+    requestAnimationFrame(() => { back.classList.add('on'); bgLayers[bgFront].classList.remove('on'); bgFront = 1 - bgFront; });
+  });
+  Object.values(BG[genderOf()]).forEach(preloadBg);
 }
 
 // ---------------- Router ----------------
@@ -88,7 +120,7 @@ function paint(node, tab) {
   if (screen && !state.profile.gender && /^(male|female)$/.test(sessionStorage.getItem('azm-gender') || '')) { state.profile.gender = sessionStorage.getItem('azm-gender'); save({ silent: true }); }
   if (screen) {
     const src = getBackground(screen, genderOf());
-    if (bgEl.dataset.src !== src) { bgEl.dataset.src = src; bgEl.style.backgroundImage = `url(${src})`; bgEl.style.backgroundPosition = `${BG_POS[src] || '50%'} top`; }
+    showBg(src);
   }
   const brandImg = document.querySelector('#brand img');
   brandImg.src = screen ? 'icons/logo-light.png' : 'icons/logo.png';
@@ -456,7 +488,7 @@ function renderTraining() {
   const mins = Math.floor((Date.now() - s.start) / 60000);
   const page = h('div', { class: 'page training' },
     h('div', { class: 'top' },
-      h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'muted small' }, `seit ${mins} Min.`)),
+      h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'elapsed', 'data-start': s.start }, `⏱ ${fmtElapsed(s.start)}`)),
       h('button', { class: 'btn primary', onclick: finish }, 'Beenden')));
 
   if (s.light) page.append(h('div', { class: 'light-banner small' }, s.light === 'deload' ? '🧘 Leichte Woche: Gewichte auf etwa 60 %' : '🌙 Heute etwas leichter (Tagesform). Zählt nicht als Vorlage fürs nächste Mal.'));

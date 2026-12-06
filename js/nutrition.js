@@ -182,9 +182,9 @@ export function renderFood() {
 
   page.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary big grow', onclick: () => takePhoto(k) }, '📷 Foto'),
-    h('button', { class: 'btn big', onclick: () => scanFood(k) }, '▥ Code'),
-    h('button', { class: 'btn big', onclick: () => describeText(k) }, '✍️ Text'),
-    h('button', { class: 'btn big', onclick: () => pickRecent(k) }, '↺')));
+    h('button', { class: 'btn primary big grow', onclick: () => scanFood(k) }, '▥ Code'),
+    h('button', { class: 'btn primary big grow', onclick: () => describeText(k) }, '✍️ Text'),
+    h('button', { class: 'btn primary big grow', onclick: () => pickRecent(k) }, '↺ Nochmal')));
 
   for (const [m, label] of Object.entries(MEALS)) {
     const list = entries.filter((e) => e.meal === m);
