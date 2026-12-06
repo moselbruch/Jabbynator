@@ -4,7 +4,7 @@
   --btn: #eef0f3; --shadow: 0 1px 2px rgba(0,0,0,.06);
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
 }
-@media (prefers-color-scheme: dark) {
+@media not all {
   :root {
     --bg: #0f1115; --card: #191c22; --text: #f1f3f5; --muted: #9aa1ab; --line: #2a2f37;
     --accent: #ff6a33; --accent-soft: #2a1a12; --ok: #22c55e; --ok-soft: #12261a; --danger: #f05252;
@@ -360,7 +360,7 @@ button.plain { background: none; border: 0; color: inherit; font: inherit; paddi
   --ease: cubic-bezier(.2,.9,.25,1.05);
   --num: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
+@media not all {
   :root {
     --bg: #09090b; --card: #151518; --text: #f5f5f7; --muted: #8e8e98; --line: rgba(255,255,255,.07);
     --accent: #ff6a2b; --accent-2: #ff9a4d; --accent-soft: rgba(255,106,43,.13); --btn: #222227;
@@ -538,7 +538,7 @@ body.timer-on #view { padding-bottom: 90px; }
   --radius: 28px;
   --num: 'Outfit', ui-rounded, -apple-system, system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
+@media not all {
   :root {
     --bg: #3a2a20; --card: #3a2a20; --text: #ece6dd; --muted: #b3a393; --line: rgba(236,230,221,.1);
     --sd: #261b15; --sl: #48362b;
@@ -568,7 +568,7 @@ h2 { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
 .card.accent h2 { font-size: 30px; font-weight: 800; }
 .card.accent .btn.primary { background: var(--hero-btn); color: var(--hero-btn-text); box-shadow: 0 8px 16px rgba(0,0,0,.22); border-radius: 20px; }
 .card.accent .btn:not(.primary) { background: rgba(255,255,255,.14); color: var(--hero-text); box-shadow: none; }
-@media (prefers-color-scheme: dark) { .card.accent .btn:not(.primary) { background: rgba(51,36,27,.1); } }
+@media not all { .card.accent .btn:not(.primary) { background: rgba(51,36,27,.1); } }
 .card.accent .btn.ghost { background: transparent; color: var(--hero-text); }
 
 /* Knöpfe */
@@ -650,3 +650,4 @@ h2 { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
 .plateau { border: 0; }
 .chart .dot { fill: var(--bg); stroke: var(--accent); }
 .toast { background: #2a1d15; color: #ece6dd; }
+:root { color-scheme: light; }
