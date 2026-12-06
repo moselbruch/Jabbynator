@@ -11,10 +11,10 @@ import * as CO from './coach.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
-  toast, signal, unlockAudio, keepAwake, lineChart,
+  toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.41';
+const VERSION = '1.42';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -46,8 +46,10 @@ function render() {
 
 function paint(node, tab) {
   const scroller = document.getElementById('scroller');
-  const y = view.dataset.route === location.hash ? scroller.scrollTop : 0;
+  const same = view.dataset.route === location.hash;
+  const y = same ? scroller.scrollTop : 0;
   view.dataset.route = location.hash;
+  if (!same && node.classList) node.classList.add('enter');
   view.replaceChildren(node);
   document.getElementById('brand').hidden = !!view.querySelector('.logo');
   document.getElementById('tabs').hidden = C.enabled && !C.user;
@@ -151,7 +153,11 @@ function renderHome() {
   const plan = S.todayPlan();
   const page = h('div', { class: 'page' });
   const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-  page.append(h('div', { class: 'top' }, h('h1', {}, 'Heute'), h('span', { class: 'muted' }, today)));
+  const hr = new Date().getHours();
+  const name = ((C.profile && C.profile.name) || state.profile.name || '').split(' ')[0];
+  page.append(h('div', { class: 'hello' }, h('span', { class: 'muted' }, today),
+    h('h1', {}, `${hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Hallo' : 'Guten Abend'}${name ? `, ${name}` : ''}`)));
+  page.append(ringsCard());
 
   if (state.active) {
     page.append(h('div', { class: 'card accent stack' },
@@ -201,6 +207,31 @@ function renderHome() {
   page.append(bodyweightCard());
   page.append(installHint());
   return page;
+}
+
+// ---------- Ringe: Woche, Kalorien, Eiweiß, Wasser ----------
+function ringsCard() {
+  const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - S.weekdayIndex(mon));
+  const done = new Set(state.sessions.filter((s) => s.start >= mon.getTime()).map((s) => dayKey(s.start))).size;
+  const goal = B.weekGoal() || 1;
+  const n = F.N();
+  const k = dayKey();
+  const sum = { kcal: 0, protein: 0 };
+  for (const en of n.log || []) {
+    if (en.deleted || en.date !== k) continue;
+    const t = F.totals(en.items, en.factor);
+    sum.kcal += t.kcal; sum.protein += t.protein;
+  }
+  for (const sp of state.supps) if (S.suppDone(sp.id)) { const m = F.suppMacroValues(sp); if (m) { sum.kcal += m.kcal || 0; sum.protein += m.protein || 0; } }
+  const t = n.targets;
+  const water = (n.water || {})[k] || 0;
+  const wg = F.waterGoal();
+  const fmtK = (v) => (v >= 1000 ? `${(Math.round(v / 100) / 10).toLocaleString('de-DE')}k` : String(Math.round(v)));
+  return h('div', { class: 'card rings' },
+    ring(done / goal, { label: 'Woche', value: `${done}/${goal}`, onclick: () => go('#/progress') }),
+    ring(t ? sum.kcal / t.kcal : 0, { label: 'Kalorien', value: fmtK(sum.kcal), c1: '#facc15', c2: '#f97316', onclick: () => go('#/food') }),
+    ring(t ? sum.protein / t.protein : 0, { label: 'Eiweiß', value: `${Math.round(sum.protein)}g`, c1: '#60a5fa', c2: '#4f46e5', onclick: () => go('#/food') }),
+    ring(water / wg, { label: 'Wasser', value: `${(Math.round(water / 100) / 10).toLocaleString('de-DE')}l`, c1: '#22d3ee', c2: '#0ea5e9', onclick: () => go('#/food') }));
 }
 
 // ---------- Erste Schritte ----------
@@ -722,6 +753,7 @@ function showSummary(s) {
       await navigator.clipboard.writeText(text); toast('Kopiert, jetzt z. B. in WhatsApp einfügen');
     } }, '📤 Mit Buddy teilen'),
     h('button', { class: 'btn primary block', onclick: closeSheet }, 'Fertig')));
+  confetti(prs.length || fresh.length ? 110 : 60);
 }
 
 const stat = (v, l) => h('div', { class: 'stat' }, h('strong', {}, v), h('span', { class: 'muted small' }, l));

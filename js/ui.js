@@ -131,6 +131,37 @@ export async function keepAwake(on) {
   } catch (e) { /* nicht unterstützt */ }
 }
 
+// ---------- Fortschrittsring ----------
+const ringPrev = {};
+export function ring(frac, { color = 'url(#ringGrad)', label = '', value = '', onclick = null, c1 = '#ff8a3d', c2 = '#f43f5e' } = {}) {
+  const r = 30, C = 2 * Math.PI * r;
+  const f = Math.max(0, Math.min(1, frac || 0));
+  const id = `r${Math.random().toString(36).slice(2, 7)}`;
+  const wrap = h(onclick ? 'button' : 'div', { class: 'ring-item', onclick });
+  const box = h('div', { class: 'ring' });
+  box.innerHTML = `<svg viewBox="0 0 70 70"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>`
+    + `<circle class="trk" cx="35" cy="35" r="${r}"/><circle class="prg" cx="35" cy="35" r="${r}" stroke="url(#${id})" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - (ringPrev[label] ?? 0))}"/></svg>`;
+  box.append(h('div', { class: 'ring-val' }, value));
+  wrap.append(box, h('div', { class: 'small' }, label));
+  const prg = box.querySelector('.prg');
+  ringPrev[label] = f;
+  requestAnimationFrame(() => requestAnimationFrame(() => { prg.style.strokeDashoffset = String(C * (1 - f)); }));
+  return wrap;
+}
+
+// ---------- Konfetti ----------
+export function confetti(n = 70) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const colors = ['#ff8a3d', '#ff5a1f', '#f43f5e', '#facc15', '#22c55e', '#3b82f6'];
+  const box = h('div', { class: 'confetti' });
+  for (let i = 0; i < n; i++) {
+    const el = h('i', { style: `left:${Math.random() * 100}%;background:${colors[i % colors.length]};--x:${(Math.random() - 0.5) * 160}px;--r:${(Math.random() - 0.5) * 1080}deg;--d:${1.4 + Math.random() * 1.4}s;animation-delay:${Math.random() * 0.35}s` });
+    box.append(el);
+  }
+  document.body.append(box);
+  setTimeout(() => box.remove(), 3500);
+}
+
 // ---------- Mini-Liniendiagramm (SVG) ----------
 export function lineChart(points, { unit = 'kg', height = 160 } = {}) {
   // points: [{x: timestamp, y: number}], älteste zuerst
@@ -167,7 +198,14 @@ export function lineChart(points, { unit = 'kg', height = 160 } = {}) {
   }
   add('text', { x: P.l, y: H - 6, class: 'axis' }, fmtDate(x0));
   add('text', { x: W - P.r, y: H - 6, 'text-anchor': 'end', class: 'axis' }, fmtDate(x1));
-  add('path', { d: points.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' '), class: 'line' });
+  const gid = `g${Math.random().toString(36).slice(2, 7)}`;
+  const defs = document.createElementNS(svgNS, 'defs');
+  defs.innerHTML = `<linearGradient id="${gid}l" x1="0" x2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#f43f5e"/></linearGradient>`
+    + `<linearGradient id="${gid}f" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ff6a2b" stop-opacity=".28"/><stop offset="1" stop-color="#ff6a2b" stop-opacity="0"/></linearGradient>`;
+  svg.append(defs);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ');
+  add('path', { d: `${line} L${X(points[points.length - 1].x).toFixed(1)},${H - P.b} L${X(points[0].x).toFixed(1)},${H - P.b} Z`, class: 'area', style: `fill:url(#${gid}f)` });
+  add('path', { d: line, class: 'line', style: `stroke:url(#${gid}l)` });
   points.forEach((p) => add('circle', { cx: X(p.x), cy: Y(p.y), r: 3.5, class: 'dot' }).append(
     Object.assign(document.createElementNS(svgNS, 'title'), { textContent: `${fmtDate(p.x)}: ${fmtKg(p.y)} ${unit}` })));
   return svg;

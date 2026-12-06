@@ -445,7 +445,7 @@ async function shrinkImage(file, maxSize = 1024) {
 
 // ---------- Wasser ----------
 const fmtL = (ml) => `${(ml / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} l`;
-function waterGoal() {
+export function waterGoal() {
   const n = N();
   if (n.waterGoal) return n.waterGoal;
   const bw = state.bodyweight[state.bodyweight.length - 1];
