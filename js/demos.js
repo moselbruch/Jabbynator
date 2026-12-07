@@ -134,8 +134,6 @@ const RULES = [
   [/rudergerät|rowing/, 'Rowing_Stationary'],
   [/stepper|treppen|stair/, 'Stairmaster'],
   [/seilspring|springseil|rope.?jump/, 'Rope_Jumping'],
-  [/burpee/, 'Burpees'],
-  [/hampelmann|jumping.?jack/, 'Jumping_Jacks'],
   [/kettlebell/, 'One-Arm_Kettlebell_Swings'],
   [/battle.?rope|kampfseil/, 'Battling_Ropes'],
   [/box.?jump|kastensprung/, 'Front_Box_Jump'],
@@ -234,7 +232,7 @@ async function loadDb() {
   if (db) return db;
   const res = await fetch(`${BASE}dist/exercises.json`);
   if (!res.ok) throw new Error('load');
-  db = (await res.json()).map((x) => ({ id: x.id, name: x.name, eq: x.equipment || '', muscle: (x.primaryMuscles || [])[0] || '' }));
+  db = (await res.json()).filter((x) => (x.images || []).length).map((x) => ({ id: x.id, name: x.name, eq: x.equipment || '', muscle: (x.primaryMuscles || [])[0] || '' }));
   return db;
 }
 
