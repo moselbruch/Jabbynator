@@ -12,8 +12,8 @@ const IMG = (id, n) => isAzm(id) ? `anim/${genderFn() === 'female' ? 'female' : 
 const AZM_RULES = [
   [/butterfly reverse|hintere schulter|reverse fly/, '23'],
   [/butterfly|pec.?deck/, '01'],
-  [/brustpresse.*(schräg|obere)|schrägbank/, '03'],
-  [/brustpresse|bankdrücken/, '02'],
+  [/brustpresse.*(schräg|obere)|schrägbank.*(maschine|gerät)/, '03'],
+  [/brustpresse|bankdrücken.*(maschine|gerät)/, '02'],
   [/kabelzug.*brust|cable cross|kabel.?cross/, '04'],
   [/hammer/, '05'],
   [/preacher|scott/, '06'],
@@ -46,8 +46,9 @@ const azmId = (name) => { const n = (name || '').toLowerCase(); const hit = AZM_
 const RULES = [
   [/butterfly reverse|hintere schulter|reverse fly/, 'Reverse_Machine_Flyes'],
   [/butterfly|pec.?deck/, 'Butterfly'],
-  [/brustpresse.*(schräg|obere)|schrägbank/, 'Leverage_Incline_Chest_Press'],
-  [/brustpresse|bankdrücken/, 'Leverage_Chest_Press'],
+  [/brustpresse.*(schräg|obere)/, 'Leverage_Incline_Chest_Press'],
+  [/brustpresse|bankdrücken.*(maschine|gerät)/, 'Leverage_Chest_Press'],
+  [/leg.?curl/, 'Lying_Leg_Curls'],
   [/kabelzug.*brust|cable cross|kabel.?cross/, 'Low_Cable_Crossover'],
   [/hammer/, 'Hammer_Curls'],
   [/preacher|scott/, 'Preacher_Curl'],
@@ -68,6 +69,67 @@ const RULES = [
   [/beinstrecker/, 'Leg_Extensions'],
   [/beinbeuger sitzend/, 'Seated_Leg_Curl'],
   [/beinbeuger/, 'Lying_Leg_Curls'],
+  // Weitere häufige Übungen (z. B. aus KI-Plänen) – Bilder aus der gemeinfreien Datenbank.
+  [/schrägbank.*kurzhantel|kurzhantel.*schrägbank|schrägbankdrücken.*kh/, 'Incline_Dumbbell_Press'],
+  [/schrägbank/, 'Barbell_Incline_Bench_Press_-_Medium_Grip'],
+  [/bankdrücken.*(eng)|enges bankdrücken/, 'Close-Grip_Barbell_Bench_Press'],
+  [/kurzhantel.*(bankdrücken|drücken flach)|bankdrücken.*kurzhantel|kh.?bankdrücken/, 'Dumbbell_Bench_Press'],
+  [/bankdrücken/, 'Barbell_Bench_Press_-_Medium_Grip'],
+  [/fliegende.*schräg|schräg.*fliegende/, 'Incline_Dumbbell_Flyes'],
+  [/fliegende|flys?\b|flyes/, 'Dumbbell_Flyes'],
+  [/dips.*(trizeps|bank)|bankdips/, 'Dips_-_Triceps_Version'],
+  [/dips/, 'Dips_-_Chest_Version'],
+  [/liegestütz|push.?up/, 'Pushups'],
+  [/klimmzug.*(unter|eng)|chin.?up/, 'Chin-Up'],
+  [/klimmz|pull.?up/, 'Pullups'],
+  [/rumänisch|romanian|gestreckt/, 'Romanian_Deadlift'],
+  [/sumo/, 'Sumo_Deadlift'],
+  [/kreuzheben|deadlift/, 'Barbell_Deadlift'],
+  [/t.?bar/, 'T-Bar_Row_with_Handle'],
+  [/vorgebeugt.*rudern.*kurz|kurzhantel.*rudern.*beid/, 'Bent_Over_Two-Dumbbell_Row'],
+  [/langhantelrudern|vorgebeugtes rudern|rudern.*langhantel|langhantel.*rudern/, 'Bent_Over_Barbell_Row'],
+  [/aufrechtes rudern|upright/, 'Upright_Barbell_Row'],
+  [/face.?pull/, 'Face_Pull'],
+  [/überzüge|pullover|straight.?arm|lat.?ziehen.*gestreckt/, 'Straight-Arm_Pulldown'],
+  [/good.?morning/, 'Good_Morning'],
+  [/konzentration/, 'Concentration_Curls'],
+  [/schrägbank.*curl|curl.*schrägbank/, 'Incline_Dumbbell_Curl'],
+  [/sz.*curl|curl.*sz|ez.*curl/, 'EZ-Bar_Curl'],
+  [/langhantel.*curl|curl.*langhantel|langhantel.?curl/, 'Barbell_Curl'],
+  [/bizeps|curl/, 'Dumbbell_Bicep_Curl'],
+  [/french|stirn|skull/, 'EZ-Bar_Skullcrusher'],
+  [/kickback|kick.?back/, 'Tricep_Dumbbell_Kickback'],
+  [/frontkniebeuge|front.?squat/, 'Front_Barbell_Squat'],
+  [/goblet/, 'Goblet_Squat'],
+  [/hackenschmidt|hack.?squat/, 'Hack_Squat'],
+  [/smith|multipresse/, 'Smith_Machine_Squat'],
+  [/bulgar|split.?squat/, 'Dumbbell_Lunges'],
+  [/ausfallschritt.*(lang|stange)/, 'Barbell_Lunge'],
+  [/ausfallschritt|lunge/, 'Dumbbell_Lunges'],
+  [/hip.?thrust|hüftheben|glute.?bridge|beckenheben/, 'Barbell_Hip_Thrust'],
+  [/abduktor|abduktion|abductor/, 'Thigh_Abductor'],
+  [/adduktor|adduktion|adductor/, 'Thigh_Adductor'],
+  [/step.?up|aufsteiger/, 'Dumbbell_Step_Ups'],
+  [/arnold/, 'Arnold_Dumbbell_Press'],
+  [/military|überkopfdrücken|nackendrücken|frontdrücken/, 'Standing_Military_Press'],
+  [/kurzhantel.*schulter|schulter.*kurzhantel/, 'Dumbbell_Shoulder_Press'],
+  [/frontheben|front.?raise/, 'Front_Dumbbell_Raise'],
+  [/reverse.*fliegende|vorgebeugtes seitheben|reverse.?flyes/, 'Reverse_Flyes'],
+  [/nacken.*(heben|zieh)|kurzhantel.?shrug/, 'Dumbbell_Shrug'],
+  [/seitstütz|side.?plank/, 'Side_Bridge'],
+  [/unterarmstütz|plank|planke/, 'Plank'],
+  [/russian|russisch/, 'Russian_Twist'],
+  [/kabel.*crunch|crunch.*kabel/, 'Cable_Crunch'],
+  [/ab.?roll|bauchroller/, 'Ab_Roller'],
+  [/mountain|bergsteiger/, 'Mountain_Climbers'],
+  [/rudergerät|rowing/, 'Rowing_Stationary'],
+  [/stepper|treppen|stair/, 'Stairmaster'],
+  [/seilspring|springseil|rope.?jump/, 'Rope_Jumping'],
+  [/burpee/, 'Burpees'],
+  [/hampelmann|jumping.?jack/, 'Jumping_Jacks'],
+  [/kettlebell/, 'One-Arm_Kettlebell_Swings'],
+  [/battle.?rope|kampfseil/, 'Battling_Ropes'],
+  [/box.?jump|kastensprung/, 'Front_Box_Jump'],
   [/kniebeuge|squat/, 'Barbell_Squat'],
   [/crunch/, 'Crunches'],
   [/beinheben.*häng/, 'Hanging_Leg_Raise'],
@@ -101,7 +163,38 @@ export function demoBox(id, opts = {}) {
 
 const credit = () => h('div', { class: 'muted small' }, 'Bilder: Free Exercise DB (gemeinfrei)');
 
+// Für unbekannte Namen: passendste Übung aus der Datenbank suchen (deutsch → englisch übersetzt).
+async function autoMatch(name) {
+  const all = await loadDb();
+  let q = name.toLowerCase().replace(/\(.*?\)/g, ' ');
+  Object.entries(DE).forEach(([de, en]) => { q = q.replace(de, ` ${en} `); });
+  const words = q.split(/[^a-z-]+/).filter((w) => w.length > 2);
+  if (!words.length) return null;
+  let best = null; let score = 0;
+  all.forEach((x) => {
+    const t = `${x.name} ${x.eq} ${x.muscle}`.toLowerCase();
+    const sc = words.filter((w) => t.includes(w)).length - x.name.length / 400;
+    if (sc > score) { score = sc; best = x; }
+  });
+  return score >= 1 ? best.id : null;
+}
+
 export function showDemo(exo, rerender) {
+  const id = demoId(exo);
+  if (!id && exo.demo === undefined) {
+    openSheet(exo.name, h('p', { class: 'muted' }, 'Suche passende Animation …'));
+    autoMatch(exo.name).then((found) => {
+      closeSheet();
+      if (found) { exo.demo = found; save(); rerender && rerender(); }
+      else exo.demo = undefined;
+      showDemoNow(exo, rerender);
+    }).catch(() => { closeSheet(); showDemoNow(exo, rerender); });
+    return;
+  }
+  showDemoNow(exo, rerender);
+}
+
+function showDemoNow(exo, rerender) {
   const id = demoId(exo);
   openSheet(exo.name, h('div', { class: 'stack' },
     id ? demoBox(id) : h('p', { class: 'muted' }, 'Für diese Übung ist noch keine Animation hinterlegt.'),
@@ -121,7 +214,7 @@ async function loadDb() {
 }
 
 // Deutsche Suchbegriffe auf Englisch übersetzen, damit die Suche in der (englischen) Datenbank klappt.
-const DE = { brust: 'chest', rücken: 'back', schulter: 'shoulder', bizeps: 'curl', trizeps: 'triceps', bein: 'leg', waden: 'calf', bauch: 'ab', kabel: 'cable', kurzhantel: 'dumbbell', langhantel: 'barbell', maschine: 'machine', presse: 'press', rudern: 'row', heben: 'raise', strecken: 'extension', beugen: 'curl', kniebeuge: 'squat', kreuzheben: 'deadlift', ausfallschritt: 'lunge', liegestütz: 'push-up', klimmzug: 'pull-up', dips: 'dip', seitheben: 'lateral raise', fliegende: 'fly' };
+const DE = { schrägbank: 'incline', bankdrücken: 'bench press', schulterdrücken: 'shoulder press', klimmzüge: 'pull-up', kurzhanteln: 'dumbbell', liegend: 'lying', sitzend: 'seated', stehend: 'standing', einarmig: 'one-arm', hantel: 'dumbbell', brust: 'chest', rücken: 'back', schulter: 'shoulder', bizeps: 'curl', trizeps: 'triceps', bein: 'leg', waden: 'calf', bauch: 'ab', kabel: 'cable', kurzhantel: 'dumbbell', langhantel: 'barbell', maschine: 'machine', presse: 'press', rudern: 'row', heben: 'raise', strecken: 'extension', beugen: 'curl', kniebeuge: 'squat', kreuzheben: 'deadlift', ausfallschritt: 'lunge', liegestütz: 'push-up', klimmzug: 'pull-up', dips: 'dip', seitheben: 'lateral raise', fliegende: 'fly' };
 
 export function pickDemo(exo, rerender) {
   openSheet('Animation wählen', (close) => {

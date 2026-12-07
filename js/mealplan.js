@@ -103,7 +103,7 @@ export function render() {
       h('span', { class: 'grow' }, h('div', {}, h('span', { class: 'small muted' }, `${F.MEALS[m.meal] || ''} · `), m.title),
         h('div', { class: 'small muted' }, macroLine(mealTotals(m)), p.sleeve ? ` · ${r0(mealGrams(m))} g` : '',
           p.sleeve && mealGrams(m) > p.sleeve.portion * 1.1 ? h('span', { class: 'warn' }, ' zu viel?') : null)), h('span', { class: 'muted' }, '›'))),
-    !day.meals.length ? h('p', { class: 'muted small' }, 'Noch keine Mahlzeiten an diesem Tag.') : null,
+    !day.meals.length ? h('p', { class: 'muted small' }, 'Noch keine Mahlzeiten an diesem Tag.') : h('p', { class: 'muted small' }, 'Tippe auf ein Gericht, um Mengen, Zutaten oder den Tag zu ändern.'),
     h('button', { class: 'btn block', onclick: () => addMeal(selDay) }, '+ Mahlzeit hinzufügen'),
     day.meals.length ? h('button', { class: 'btn ghost block', onclick: () => copyDay(selDay) }, '⧉ Tag auf andere Tage kopieren') : null));
 
@@ -126,6 +126,11 @@ function showMeal(m, di) {
         it.grams = v; save(); close(); showMeal(m, di); rerender();
       }, { unit: 'g' }) }, h('div', {}, it.name), h('div', { class: 'small muted' }, `${r0(it.grams)} g · ${r0(it.kcal)} kcal · ${r0(it.protein)} g E ✎`)),
       h('button', { class: 'btn icon', onclick: () => { m.items.splice(idx, 1); save(); close(); showMeal(m, di); rerender(); } }, '✕'))),
+    h('div', { class: 'add-row' },
+      h('button', { class: 'btn', onclick: () => { close(); addIngredient(m, di); } }, '+ Zutat'),
+      h('button', { class: 'btn', onclick: () => { close(); replaceMeal(m, di); } }, '⇄ Ersetzen'),
+      h('button', { class: 'btn', onclick: () => { close(); moveMeal(m, di, false); } }, '→ Verschieben'),
+      h('button', { class: 'btn', onclick: () => { close(); moveMeal(m, di, true); } }, '⧉ Kopieren')),
     recipeBlock(m, di, close),
     di === S.weekdayIndex() ? (eatenToday(m) ? h('p', { class: 'ok' }, '✓ Heute gegessen') : h('button', { class: 'btn primary block', onclick: () => { close(); logMeal(m); } }, '✓ Gegessen')) : null,
     h('button', { class: 'btn block', onclick: () => askText('Name des Gerichts', m.title, (v) => { if (v) { m.title = v; save(); rerender(); } }) }, '✎ Umbenennen'),
@@ -176,6 +181,31 @@ async function loadRecipe(m, di, force = false) {
   }
 }
 
+// ---------- Nachträglich ändern ----------
+const changed = (m) => { delete m.recipe; save(); rerender(); };
+
+function addIngredient(m, di) {
+  openSheet(`Zutat zu „${m.title}“`, (close) => h('div', { class: 'stack' },
+    h('button', { class: 'btn primary block left', onclick: () => { close(); textMeal(di, (x) => { m.items = [...(m.items || []), ...(x.items || [])]; changed(m); showMeal(m, di); toast('Hinzugefügt'); }, 'Zutat beschreiben', 'z. B. 30 g Walnüsse oder 1 EL Olivenöl'); } },
+      h('span', { class: 'grow' }, h('div', {}, '✍️ Beschreiben, KI rechnet'), h('div', { class: 'small' }, 'z. B. „30 g Walnüsse“'))),
+    h('button', { class: 'btn block left', onclick: () => { close(); manualMeal((x) => { m.items = [...(m.items || []), ...x.items]; changed(m); showMeal(m, di); toast('Hinzugefügt'); }, 'Zutat eingeben', true); } },
+      h('span', { class: 'grow' }, h('div', {}, '🔢 Werte selbst eingeben'), h('div', { class: 'small muted' }, 'Name, Menge, Kalorien und Makros')))));
+}
+
+function replaceMeal(m, di) {
+  addMeal(di, (x) => { const keep = { id: m.id, meal: m.meal }; for (const k of Object.keys(m)) delete m[k]; Object.assign(m, { prep: '' }, x, keep); save(); rerender(); toast('Gericht ersetzt'); }, 'Gericht ersetzen');
+}
+
+function moveMeal(m, di, copy) {
+  const p = plan();
+  openSheet(copy ? 'Kopieren nach …' : 'Verschieben nach …', (close) => h('div', { class: 'stack' },
+    h('div', { class: 'wd-pick' }, S.WEEKDAYS.map((wd, i) => h('button', { class: 'btn', disabled: i === di, onclick: () => {
+      if (copy) p.days[i].meals.push({ ...JSON.parse(JSON.stringify(m)), id: S.uid() });
+      else { p.days[di].meals = p.days[di].meals.filter((x) => x !== m); p.days[i].meals.push(m); }
+      save(); close(); rerender(); toast(`${copy ? 'Kopiert' : 'Verschoben'} nach ${wd}`);
+    } }, wd.slice(0, 2))))));
+}
+
 function copyDay(di) {
   const p = plan();
   const sel = new Set();
@@ -194,10 +224,10 @@ function copyDay(di) {
   });
 }
 
-function addMeal(di) {
+function addMeal(di, onPick, title = 'Mahlzeit hinzufügen') {
   const p = plan();
-  const push = (m) => { p.days[di].meals.push({ id: S.uid(), prep: '', ...m }); save(); rerender(); };
-  openSheet('Mahlzeit hinzufügen', (close) => h('div', { class: 'stack' },
+  const push = onPick || ((m) => { p.days[di].meals.push({ id: S.uid(), prep: '', ...m }); save(); rerender(); });
+  openSheet(title, (close) => h('div', { class: 'stack' },
     h('button', { class: 'btn primary block left', onclick: () => { close(); textMeal(di, push); } },
       h('span', { class: 'grow' }, h('div', {}, '✍️ Beschreiben, KI rechnet'), h('div', { class: 'small' }, 'z. B. „100 g Haferflocken, 300 ml Milch, 1 Banane“'))),
     h('button', { class: 'btn block left', onclick: () => { close(); fromLog(push); } },
@@ -206,10 +236,10 @@ function addMeal(di) {
       h('span', { class: 'grow' }, h('div', {}, '🔢 Werte selbst eingeben'), h('div', { class: 'small muted' }, 'Name, Kalorien und Makros')))));
 }
 
-function textMeal(di, push) {
+function textMeal(di, push, title = 'Gericht beschreiben', ph = 'z. B. 200 g Hähnchenbrust, 150 g Reis, Brokkoli') {
   if (!C.user) return toast('Dafür musst du angemeldet sein.');
-  openSheet('Gericht beschreiben', (close) => {
-    const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. 200 g Hähnchenbrust, 150 g Reis, Brokkoli' });
+  openSheet(title, (close) => {
+    const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: ph });
     setTimeout(() => ta.focus(), 50);
     return h('div', { class: 'stack' }, ta, h('button', { class: 'btn primary block', onclick: async () => {
       const text = ta.value.trim();
@@ -241,17 +271,18 @@ function fromLog(push) {
       : h('p', { class: 'muted' }, 'Noch nichts eingetragen.')));
 }
 
-function manualMeal(push) {
-  openSheet('Werte eingeben', (close) => {
+function manualMeal(push, title = 'Werte eingeben', withGrams = false) {
+  openSheet(title, (close) => {
     const f = (ph, mode = 'decimal') => h('input', { class: 'text-input', type: 'text', inputmode: mode, placeholder: ph });
-    const name = h('input', { class: 'text-input', type: 'text', placeholder: 'Name, z. B. Proteinshake' });
+    const name = h('input', { class: 'text-input', type: 'text', placeholder: withGrams ? 'Name, z. B. Walnüsse' : 'Name, z. B. Proteinshake' });
+    const grams = withGrams ? f('Menge in g', 'numeric') : null;
     const kcal = f('kcal', 'numeric'), p = f('Eiweiß g'), c = f('Kohlenhydrate g'), fat = f('Fett g');
-    const num = (x) => parseFloat(String(x.value).replace(',', '.')) || 0;
-    return h('div', { class: 'stack' }, name, kcal, p, c, fat,
+    const num = (x) => (x ? parseFloat(String(x.value).replace(',', '.')) || 0 : 0);
+    return h('div', { class: 'stack' }, name, grams, kcal, p, c, fat,
       h('button', { class: 'btn primary block', onclick: () => {
         if (!name.value.trim()) return toast('Bitte einen Namen eingeben');
         close();
-        push({ meal: 'snack', title: name.value.trim(), items: [{ name: name.value.trim(), grams: 0, kcal: num(kcal), protein: num(p), carbs: num(c), fat: num(fat) }] });
+        push({ meal: 'snack', title: name.value.trim(), items: [{ name: name.value.trim(), grams: num(grams), kcal: num(kcal), protein: num(p), carbs: num(c), fat: num(fat) }] });
       } }, 'Hinzufügen'));
   });
 }
