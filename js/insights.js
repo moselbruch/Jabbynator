@@ -167,6 +167,7 @@ export function weekReviewCard({ compact = false } = {}) {
       stat(`${r0(avg('kcal'))}`, `kcal/Tag${t ? ` (Ziel ${t.kcal})` : ''}`),
       stat(`${r0(avg('protein'))} g`, `Eiweiß/Tag${t ? ` (Ziel ${t.protein})` : ''}`),
       stat(`${dayVals.length}`, 'Tage erfasst')) : null,
+    reviewOffset === 0 || compact ? h('p', { class: 'small' }, `🔥 Serie: ${S.streak()} ${S.streak() === 1 ? 'Training' : 'Trainings'} in Folge`) : null,
     bwNow != null ? h('p', { class: 'small' }, `⚖️ Gewicht: ${fmt1(bwNow)} kg${bwRef != null ? ` (${bwNow - bwRef >= 0 ? '+' : ''}${fmt1(bwNow - bwRef)} kg)` : ''}`) : null,
     minutes ? h('p', { class: 'small' }, `🏃 Cardio: ${r0(minutes)} Minuten`) : null,
     prs.length ? h('div', { class: 'stack' }, h('div', { class: 'small strong' }, '🏆 Neue Bestwerte'),

@@ -904,3 +904,14 @@ body.bg-on #homebg { background-image: none !important; }
 .demo.azm { aspect-ratio: 4 / 5; background: #2e1d13; border-radius: 18px; }
 .demo.azm.small { aspect-ratio: auto; height: 220px; }
 .demo.azm img { object-fit: contain; transition: opacity .3s ease; }
+/* v1.54 Rekorde */
+.records { display: flex; flex-direction: column; }
+.record { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; }
+.record:last-child { border-bottom: 0; }
+.rec-name { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rec-val { font-family: var(--num); font-weight: 800; font-size: 18px; color: var(--c-dark); text-align: right; white-space: nowrap; }
+.rec-val span { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pill.new { background: var(--c-dark); color: var(--c-cream); font-size: 11px; padding: 2px 8px; }
+.chip.sel { background: var(--c-dark) !important; color: var(--c-cream) !important; box-shadow: none; }
+body.bg-on .page > div:not(.card):not(.tiles):not(.home-head):not(.home-rest) > .btn:not(.primary) { color: var(--hero-text); border-color: rgba(247,242,234,.75); background: rgba(40,24,15,.35); }
+.card > .row.between > .small.muted { white-space: nowrap; }

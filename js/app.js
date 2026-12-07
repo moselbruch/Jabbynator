@@ -14,7 +14,7 @@ import {
   toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.53';
+const VERSION = '1.54';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -82,6 +82,21 @@ function showBg(src) {
 
 D.setGenderFn(() => genderOf());
 
+// Offline fürs Gym: Hintergründe und Animationen des eigenen Geschlechts einmal im Hintergrund laden
+const ANIM_NRS = Array.from({ length: 29 }, (_, i) => String(i + 1).padStart(2, '0'));
+function precacheMedia() {
+  if (!('serviceWorker' in navigator) || !navigator.onLine) return;
+  const g = genderOf();
+  const key = `azm-precache-${VERSION}-${g}`;
+  if (localStorage.getItem(key)) return;
+  const urls = [...Object.values(BG[g]), ...ANIM_NRS.flatMap((n) => [`anim/${g}/${n}_0.jpg`, `anim/${g}/${n}_1.jpg`])];
+  const run = async () => {
+    for (const u of urls) { try { await fetch(u); } catch (e) { return; } }
+    localStorage.setItem(key, '1');
+  };
+  (window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(() => run());
+}
+
 // ---------------- Router ----------------
 const routes = {
   '': renderHome,
@@ -120,6 +135,7 @@ function paint(node, tab) {
   document.body.dataset.screen = screen || '';
   document.body.classList.toggle('bg-space', !!screen && tab !== 'home' && !(tab === 'training' && state.active) && view.dataset.route.split('/').length <= 2);
   if (screen && !state.profile.gender && /^(male|female)$/.test(sessionStorage.getItem('azm-gender') || '')) { state.profile.gender = sessionStorage.getItem('azm-gender'); save({ silent: true }); }
+  if (screen) precacheMedia();
   if (screen) {
     const src = getBackground(screen, genderOf());
     showBg(src);
@@ -888,6 +904,7 @@ function renderProgress(arg) {
   if (arg) return renderExercise(decodeURIComponent(arg));
   const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Fortschritt')));
   page.append(calendar());
+  page.append(recordsCard());
   const used = Object.values(state.exercises)
     .map((e) => ({ e, last: history(e.id)[0] }))
     .filter((x) => x.last)
@@ -907,6 +924,31 @@ function renderProgress(arg) {
   page.append(I.measuresCard());
   page.append(h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'));
   return page;
+}
+
+// ---------- Persönliche Rekorde (bestes Gewicht je Übung) ----------
+function recordsCard() {
+  const recs = [];
+  for (const e of Object.values(state.exercises)) {
+    if (e.type !== 'weight') continue;
+    let best = null;
+    for (const x of history(e.id)) for (const st of workingSets(x.entry)) {
+      if (!st.w) continue;
+      if (!best || st.w > best.w || (st.w === best.w && st.r > best.r)) best = { w: st.w, r: st.r, date: x.date };
+    }
+    if (best) recs.push({ e, ...best, orm: Math.max(0, ...history(e.id).map((x) => CO.entry1rm(x.entry))) });
+  }
+  if (!recs.length) return '';
+  recs.sort((a, b) => b.date - a.date);
+  const fresh = Date.now() - 14 * 864e5;
+  const fmtKg = (v) => `${(Math.round(v * 10) / 10).toLocaleString('de-DE')} kg`;
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row between' }, h('h2', {}, '🏆 Persönliche Rekorde'), h('span', { class: 'small muted' }, `${recs.length} Übungen`)),
+    h('div', { class: 'records' }, recs.map((x) => h('a', { class: 'record', href: `#/progress/${x.e.id}` },
+      h('div', { class: 'grow' }, h('div', { class: 'rec-name' }, x.e.name, x.date > fresh ? h('span', { class: 'pill new' }, 'neu') : null),
+        h('div', { class: 'small muted' }, `${fmtDate(x.date)} · 1RM ≈ ${fmtKg(x.orm)}`)),
+      h('div', { class: 'rec-val' }, fmtKg(x.w), h('span', {}, `× ${x.r}`))))),
+    h('p', { class: 'small muted' }, 'Antippen zeigt die Kraftkurve der Übung.'));
 }
 
 let calOffset = 0; // Monate zurück/vor
@@ -1181,6 +1223,8 @@ function remindersCard() {
   const r = st.reminders || (st.reminders = { on: false, suppMorning: true, suppEvening: true, training: true });
   st.remindTraining = st.remindTraining || '17:00';
   st.remindWater = st.remindWater || '15:00';
+  st.remindFood = st.remindFood || '20:00';
+  st.remindWeek = st.remindWeek || '19:00';
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (st.tz !== tz) { st.tz = tz; save({ silent: true }); }
   const toggle = (key, label, timeKey) => h('div', { class: 'list-row' },
@@ -1201,6 +1245,8 @@ function remindersCard() {
     toggle('suppEvening', 'Supplemente abends', 'remindEvening'),
     toggle('training', 'Trainingstag', 'remindTraining'),
     toggle('water', 'Wasser (wenn unter der Hälfte)', 'remindWater'),
+    toggle('food', 'Essen eintragen (wenn wenig erfasst)', 'remindFood'),
+    toggle('week', 'Wochenrückblick (sonntags)', 'remindWeek'),
     h('p', { class: 'small muted' }, r.on
       ? 'Du bekommst nur eine Erinnerung, wenn noch etwas offen ist, also nicht abgehakt bzw. nicht trainiert. Die Zeit kann bis zu 15 Minuten abweichen.'
       : 'Schalte sie ein, dann erinnert dich die App per Mitteilung, auch auf der Apple Watch. Auf dem iPhone muss die App auf dem Home-Bildschirm sein.'));

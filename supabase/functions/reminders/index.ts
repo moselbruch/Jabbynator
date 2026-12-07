@@ -1,5 +1,5 @@
 // Supabase Edge Function "reminders": wird alle 15 Minuten per pg_cron aufgerufen (siehe supabase/reminders.sql)
-// und schickt fällige Erinnerungen (Supplemente morgens/abends, Trainingstag) als Push.
+// und schickt fällige Erinnerungen (Supplemente morgens/abends, Trainingstag, Wasser, Essen, Wochenrückblick) als Push.
 // Schutz: Header x-cron-secret muss zum Wert in public.app_secrets (key 'cron_secret') passen.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -88,6 +88,26 @@ Deno.serve(async (req) => {
       const goal = n.waterGoal || Math.round((((bw && bw.kg) || 80) * 35) / 250) * 250;
       const ml = (n.water || {})[now.day] || 0;
       if (ml < goal * 0.5) msgs.push({ kind: "water", title: "💧 Trink was!", body: `Erst ${(ml / 1000).toFixed(1).replace(".", ",")} von ${(goal / 1000).toFixed(1).replace(".", ",")} Litern geschafft.` });
+    }
+    if (r.food !== false && due(set.remindFood || "20:00")) {
+      const n = st.nutrition || {};
+      const count = (n.log || []).filter((e: Any) => !e.deleted && e.date === now.day).length;
+      if (count < 2) msgs.push({ kind: "food", title: "🍽️ Essen eintragen", body: count ? "Heute ist erst 1 Mahlzeit erfasst. Trag den Rest kurz nach, dann stimmen Kalorien und Eiweiß." : "Heute ist noch nichts erfasst. Ein Foto reicht, die App schätzt den Rest." });
+    }
+    if (r.week !== false && now.wd === 6 && due(set.remindWeek || "19:00")) {
+      const from = new Date(Date.parse(now.day + "T12:00:00Z") - 6 * 864e5).toISOString().slice(0, 10);
+      const inWeek = (d: string) => d >= from && d <= now.day;
+      const trainings = new Set((st.sessions || []).map((x: Any) => localParts(tz, new Date(x.start)).day).filter(inWeek)).size;
+      const days: Record<string, number> = {};
+      for (const e of (st.nutrition || {}).log || []) {
+        if (e.deleted || !inWeek(e.date)) continue;
+        const f = e.factor || 1;
+        days[e.date] = (days[e.date] || 0) + (e.items || []).reduce((a: number, it: Any) => a + (it.kcal || 0) * f, 0);
+      }
+      const vals = Object.values(days);
+      const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+      const body = `${trainings} ${trainings === 1 ? "Training" : "Trainings"} diese Woche` + (avg ? `, im Schnitt ${avg.toLocaleString("de-DE")} kcal am Tag` : "") + ". Tipp rein für deinen Wochenrückblick.";
+      msgs.push({ kind: "week", title: "📊 Dein Wochenrückblick", body });
     }
     for (const m of msgs) {
       // Jede Erinnerung höchstens einmal pro Tag

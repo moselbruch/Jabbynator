@@ -258,9 +258,16 @@ function manualMeal(push) {
 
 // ---------- Einkaufsliste ----------
 const normName = (n) => String(n || '').trim().replace(/\s+/g, ' ');
+function shopDayIdx(p) {
+  const n = p.shopDays || 7;
+  if (n >= 7) return [0, 1, 2, 3, 4, 5, 6];
+  const today = (new Date().getDay() + 6) % 7;
+  return Array.from({ length: n }, (_, i) => (today + i) % 7);
+}
 function shoppingList(p) {
   const map = new Map();
-  p.days.forEach((d) => d.meals.forEach((m) => (m.items || []).forEach((it) => {
+  const idx = new Set(shopDayIdx(p));
+  p.days.filter((_, i) => idx.has(i)).forEach((d) => d.meals.forEach((m) => (m.items || []).forEach((it) => {
     const key = normName(it.name).toLowerCase();
     if (!key) return;
     const cur = map.get(key) || { name: normName(it.name), grams: 0, count: 0 };
@@ -289,10 +296,12 @@ function shoppingCard(p) {
   const open = list.filter((x) => !p.shopping[x.key]);
   const done = list.filter((x) => p.shopping[x.key]);
   const row = (x) => h('button', { class: `list-row plain left shop ${p.shopping[x.key] ? 'done' : ''}`, onclick: () => { p.shopping[x.key] = !p.shopping[x.key]; save(); rerender(); } },
-    h('span', { class: 'cb' }, p.shopping[x.key] ? '☑' : '☐'), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
+    h('span', { class: `cb ${p.shopping[x.key] ? 'on' : ''}` }), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
   const text = () => [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? `${a}\n` + items.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n') : ''; }).filter(Boolean).join('\n\n');
   return h('div', { class: 'card stack' },
-    h('div', { class: 'row between' }, h('h2', {}, 'Für die ganze Woche'), h('span', { class: 'small muted' }, `${open.length} offen`)),
+    h('div', { class: 'row between' }, h('h2', {}, (p.shopDays || 7) >= 7 ? 'Für die ganze Woche' : `Für die nächsten ${p.shopDays} Tage`), h('span', { class: 'small muted' }, `${open.length} offen`)),
+    h('div', { class: 'chips' }, [[3, '3 Tage'], [5, '5 Tage'], [7, 'Ganze Woche']].map(([n, l]) => h('button', { class: `chip ${(p.shopDays || 7) === n ? 'sel' : ''}`, onclick: () => { p.shopDays = n; save(); rerender(); } }, l))),
+    (p.shopDays || 7) < 7 ? h('p', { class: 'small muted' }, `Ab heute: ${shopDayIdx(p).map((i) => S.WEEKDAYS[i].slice(0, 2)).join(', ')}`) : null,
     list.length ? null : h('p', { class: 'muted' }, 'Noch keine Zutaten im Plan.'),
     [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? [h('div', { class: 'group-label' }, a), items.map(row)] : null; }),
     done.length ? h('div', { class: 'group-label' }, '✓ Erledigt') : null, done.map(row),
@@ -302,7 +311,7 @@ function shoppingCard(p) {
       await navigator.clipboard.writeText(t); toast('Liste kopiert');
     } }, '📤 Liste teilen') : null,
     done.length ? h('button', { class: 'btn ghost block', onclick: () => { p.shopping = {}; save(); rerender(); } }, '↺ Alle Haken entfernen') : null,
-    h('p', { class: 'small muted' }, 'Mengen sind roh/ungekocht für 7 Tage zusammengerechnet.'));
+    h('p', { class: 'small muted' }, `Mengen sind roh/ungekocht für ${(p.shopDays || 7) >= 7 ? '7 Tage' : `${p.shopDays} Tage`} zusammengerechnet.`));
 }
 
 // ---------- KI-Assistent ----------
