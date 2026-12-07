@@ -900,3 +900,7 @@ body.bg-on #homebg { background-image: none !important; }
 .add-row .btn { width: 100%; min-height: 54px; font-size: 16px; }
 .elapsed { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 5px 12px; border-radius: 14px;
   background: rgba(40,24,15,.6); color: #F7F2EA; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+/* v1.53 eigene AZM-Animationen */
+.demo.azm { aspect-ratio: 4 / 5; background: #2e1d13; border-radius: 18px; }
+.demo.azm.small { aspect-ratio: auto; height: 220px; }
+.demo.azm img { object-fit: contain; transition: opacity .3s ease; }

@@ -4,7 +4,43 @@ import { h, openSheet, closeSheet, toast } from './ui.js';
 import { save } from './store.js';
 
 const BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/';
-const IMG = (id, n) => `${BASE}exercises/${id}/${n}.jpg`;
+// Eigene AZM-Animationen (anim/male|female/NN_0.jpg = Start, NN_1.jpg = Ende), je nach Geschlecht
+let genderFn = () => 'male';
+export function setGenderFn(fn) { genderFn = fn; }
+const isAzm = (id) => typeof id === 'string' && id.startsWith('azm:');
+const IMG = (id, n) => isAzm(id) ? `anim/${genderFn() === 'female' ? 'female' : 'male'}/${id.slice(4)}_${n}.jpg` : `${BASE}exercises/${id}/${n}.jpg`;
+const AZM_RULES = [
+  [/butterfly reverse|hintere schulter|reverse fly/, '23'],
+  [/butterfly|pec.?deck/, '01'],
+  [/brustpresse.*(schräg|obere)|schrägbank/, '03'],
+  [/brustpresse|bankdrücken/, '02'],
+  [/kabelzug.*brust|cable cross|kabel.?cross/, '04'],
+  [/hammer/, '05'],
+  [/preacher|scott/, '06'],
+  [/kurzhantelrudern|einarmiges.*rudern/, '10'],
+  [/rudern am gerät|maschinenrudern/, '07'],
+  [/latzug|lat.?pulldown/, '08'],
+  [/rückenstrecker|hyperext/, '09'],
+  [/trizepsdrücken.*(reverse|untergriff)/, '25'],
+  [/trizepsdrücken.*seil/, '11'],
+  [/einarmiges trizepsstrecken.*sitz/, '26'],
+  [/einarmiges trizepsstrecken/, '12'],
+  [/trizepsstrecken.*(sz|stange)/, '13'],
+  [/waden/, '18'],
+  [/beinpresse/, '14'],
+  [/beinstrecker/, '15'],
+  [/beinbeuger sitzend/, '17'],
+  [/beinbeuger/, '16'],
+  [/crunch/, '19'],
+  [/beinheben/, '20'],
+  [/schulterpresse|schulterdrücken/, '21'],
+  [/seitheben/, '22'],
+  [/shrug/, '24'],
+  [/laufband/, '27'],
+  [/crosstrainer|ellipt/, '28'],
+  [/fahrrad|ergometer|bike/, '29'],
+];
+const azmId = (name) => { const n = (name || '').toLowerCase(); const hit = AZM_RULES.find(([re]) => re.test(n)); return hit ? `azm:${hit[1]}` : null; };
 
 // Zuordnung über den Übungsnamen (Reihenfolge zählt: spezielle Regeln zuerst).
 const RULES = [
@@ -47,6 +83,8 @@ const RULES = [
 export function demoId(exo) {
   if (!exo) return null;
   if (exo.demo !== undefined) return exo.demo || null; // '' = bewusst keine Animation
+  const own = azmId(exo.name);
+  if (own) return own;
   const n = exo.name.toLowerCase();
   const hit = RULES.find(([re]) => re.test(n));
   return hit ? hit[1] : null;
@@ -56,7 +94,7 @@ export function demoId(exo) {
 setInterval(() => document.body.classList.toggle('demo-f1'), 900);
 
 export function demoBox(id, opts = {}) {
-  return h('div', { class: `demo ${opts.small ? 'small' : ''}`, onclick: opts.onclick },
+  return h('div', { class: `demo ${opts.small ? 'small' : ''} ${isAzm(id) ? 'azm' : ''}`, onclick: opts.onclick },
     h('img', { src: IMG(id, 0), alt: 'Startposition', loading: 'lazy' }),
     h('img', { src: IMG(id, 1), alt: 'Endposition', loading: 'lazy' }));
 }
@@ -67,7 +105,8 @@ export function showDemo(exo, rerender) {
   const id = demoId(exo);
   openSheet(exo.name, h('div', { class: 'stack' },
     id ? demoBox(id) : h('p', { class: 'muted' }, 'Für diese Übung ist noch keine Animation hinterlegt.'),
-    id && credit(),
+    id && !isAzm(id) && credit(),
+    exo.demo !== undefined && azmId(exo.name) ? h('button', { class: 'btn block', onclick: () => { delete exo.demo; save(); closeSheet(); rerender(); showDemo(exo, rerender); } }, 'AZM-Animation verwenden') : null,
     h('button', { class: 'btn block', onclick: () => { closeSheet(); pickDemo(exo, rerender); } }, id ? 'Andere Animation wählen' : 'Animation auswählen'),
     id && h('button', { class: 'btn ghost block', onclick: () => { exo.demo = ''; save(); closeSheet(); rerender(); } }, 'Keine Animation anzeigen')));
 }
