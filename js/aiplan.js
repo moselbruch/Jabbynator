@@ -3,6 +3,7 @@ import { h, openSheet, closeSheet, toast, confirmSheet } from './ui.js';
 import { state, save } from './store.js';
 import * as S from './store.js';
 import * as C from './cloud.js';
+import { fillDemos } from './demos.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -195,6 +196,7 @@ function apply(plan) {
   state.week = week;
   state.setupDone = true;
   save();
+  fillDemos(Object.values(state.exercises));
 }
 
 export function restoreBackup() {

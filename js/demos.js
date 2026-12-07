@@ -10,16 +10,16 @@ export function setGenderFn(fn) { genderFn = fn; }
 const isAzm = (id) => typeof id === 'string' && id.startsWith('azm:');
 const IMG = (id, n) => isAzm(id) ? `anim/${genderFn() === 'female' ? 'female' : 'male'}/${id.slice(4)}_${n}.jpg` : `${BASE}exercises/${id}/${n}.jpg`;
 const AZM_RULES = [
-  [/butterfly reverse|hintere schulter|reverse fly/, '23'],
+  [/butterfly reverse|reverse butterfly|hintere schulter|reverse fly/, '23'],
   [/butterfly|pec.?deck/, '01'],
   [/brustpresse.*(schräg|obere)|schrägbank.*(maschine|gerät)/, '03'],
   [/brustpresse|bankdrücken.*(maschine|gerät)/, '02'],
-  [/kabelzug.*brust|cable cross|kabel.?cross/, '04'],
+  [/kabelzug.*brust|cable cross|kabel.?cross|fliegende.*kabel|kabel.*fliegende|cable fly/, '04'],
   [/hammer/, '05'],
   [/preacher|scott/, '06'],
   [/kurzhantelrudern|einarmiges.*rudern/, '10'],
   [/rudern am gerät|maschinenrudern/, '07'],
-  [/latzug|lat.?pulldown/, '08'],
+  [/latzug|latziehen|lat.?pulldown/, '08'],
   [/rückenstrecker|hyperext/, '09'],
   [/trizepsdrücken.*(reverse|untergriff)/, '25'],
   [/trizepsdrücken.*seil/, '11'],
@@ -29,10 +29,10 @@ const AZM_RULES = [
   [/waden/, '18'],
   [/beinpresse/, '14'],
   [/beinstrecker/, '15'],
-  [/beinbeuger sitzend/, '17'],
+  [/beinbeuger sitzend|sitzender beinbeuger/, '17'],
   [/beinbeuger/, '16'],
   [/crunch/, '19'],
-  [/beinheben/, '20'],
+  [/beinheben|leg.?raise/, '20'],
   [/schulterpresse|schulterdrücken/, '21'],
   [/seitheben/, '22'],
   [/shrug/, '24'],
@@ -70,6 +70,15 @@ const RULES = [
   [/beinbeuger sitzend/, 'Seated_Leg_Curl'],
   [/beinbeuger/, 'Lying_Leg_Curls'],
   // Weitere häufige Übungen (z. B. aus KI-Plänen) – Bilder aus der gemeinfreien Datenbank.
+  [/curl.*schrägbank|schrägbank.?curl/, 'Incline_Dumbbell_Curl'],
+  [/kabel.?curl|curl.*kabel/, 'Standing_Biceps_Cable_Curl'],
+  [/unterarm|handgelenk|wrist/, 'Seated_Dumbbell_Palms-Up_Wrist_Curl'],
+  [/^(?!.*trizeps)(.*(kickback|hüftstreck).*(kabel|gesäß|glute)|.*(kabel|gesäß).*kickback|.*glute.?kickback)/, 'One-Legged_Cable_Kickback'],
+  [/sumo.?(kniebeuge|squat)/, 'Plie_Dumbbell_Squat'],
+  [/ab.?wheel|rollout/, 'Barbell_Ab_Rollout_-_On_Knees'],
+  [/superman/, 'Superman'],
+  [/pallof/, 'Pallof_Press'],
+  [/farmer|bauernlauf/, 'Farmers_Walk'],
   [/schrägbank.*kurzhantel|kurzhantel.*schrägbank|schrägbankdrücken.*kh/, 'Incline_Dumbbell_Press'],
   [/schrägbank/, 'Barbell_Incline_Bench_Press_-_Medium_Grip'],
   [/bankdrücken.*(eng)|enges bankdrücken/, 'Close-Grip_Barbell_Bench_Press'],
@@ -145,6 +154,7 @@ const RULES = [
 export function demoId(exo) {
   if (!exo) return null;
   if (exo.demo !== undefined) return exo.demo || null; // '' = bewusst keine Animation
+  if (/fahrrad.?crunch|bicycle crunch/i.test(exo.name)) return 'Air_Bike';
   const own = azmId(exo.name);
   if (own) return own;
   const n = exo.name.toLowerCase();
@@ -166,17 +176,32 @@ const credit = () => h('div', { class: 'muted small' }, 'Bilder: Free Exercise D
 // Für unbekannte Namen: passendste Übung aus der Datenbank suchen (deutsch → englisch übersetzt).
 async function autoMatch(name) {
   const all = await loadDb();
-  let q = name.toLowerCase().replace(/\(.*?\)/g, ' ');
+  let q = name.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/-/g, ' ');
   Object.entries(DE).forEach(([de, en]) => { q = q.replace(de, ` ${en} `); });
-  const words = q.split(/[^a-z-]+/).filter((w) => w.length > 2);
+  const words = [...new Set(q.split(/[^a-z]+/).filter((w) => w.length > 2).map((w) => w.replace(/(es|s)$/, '')))].filter((w) => w.length > 2);
   if (!words.length) return null;
   let best = null; let score = 0;
   all.forEach((x) => {
-    const t = `${x.name} ${x.eq} ${x.muscle}`.toLowerCase();
-    const sc = words.filter((w) => t.includes(w)).length - x.name.length / 400;
-    if (sc > score) { score = sc; best = x; }
+    const t = `${x.name} ${x.eq} ${x.muscle}`.toLowerCase().replace(/-/g, ' ');
+    const hits = words.filter((w) => t.includes(w)).length;
+    const sc = hits - x.name.length / 400;
+    if (hits && sc > score) { score = sc; best = x; }
   });
-  return score >= 1 ? best.id : null;
+  return best && Math.ceil(score) >= Math.max(1, Math.ceil(words.length * 0.6)) ? best.id : null;
+}
+
+// Übungen ohne Namensregel (z. B. aus KI-Plänen) einmalig automatisch zuordnen.
+let filling = false;
+export async function fillDemos(list, onDone) {
+  if (filling) return;
+  const todo = list.filter((e) => e && e.name && e.demo === undefined && !demoId(e));
+  if (!todo.length) return;
+  filling = true;
+  try {
+    for (const e of todo) { const id = await autoMatch(e.name); if (id) e.demo = id; }
+    save();
+    onDone && onDone();
+  } catch (err) { /* Datenbank nicht erreichbar – später erneut */ } finally { filling = false; }
 }
 
 export function showDemo(exo, rerender) {

@@ -14,7 +14,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.58';
+const VERSION = '1.59';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -138,6 +138,7 @@ function paint(node, tab) {
   document.body.classList.toggle('bg-space', !!screen && tab !== 'home' && !(tab === 'training' && state.active) && view.dataset.route.split('/').length <= 2);
   if (screen && !state.profile.gender && /^(male|female)$/.test(sessionStorage.getItem('azm-gender') || '')) { state.profile.gender = sessionStorage.getItem('azm-gender'); save({ silent: true }); }
   if (screen) precacheMedia();
+  if (state.exercises) setTimeout(() => D.fillDemos(Object.values(state.exercises)), 1500);
   if (screen) {
     const src = getBackground(screen, genderOf());
     showBg(src);
