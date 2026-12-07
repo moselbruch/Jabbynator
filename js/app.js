@@ -11,10 +11,10 @@ import * as CO from './coach.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
-  toast, signal, unlockAudio, keepAwake, lineChart, ring, confetti,
+  toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.54';
+const VERSION = '1.56';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -876,6 +876,14 @@ function recentSessions() {
 let timer = null;
 const timerEl = document.getElementById('timer');
 
+const cdEl = h('div', { id: 'countdown', 'aria-hidden': 'true' });
+document.body.append(cdEl);
+function showCountdown(n) {
+  cdEl.textContent = n > 0 ? String(n) : '🔔';
+  cdEl.className = '';
+  void cdEl.offsetWidth;
+  cdEl.className = n > 0 ? 'show' : 'show bell';
+}
 function startTimer(sec) {
   timer = { end: Date.now() + sec * 1000, total: sec, fired: false };
   tickTimer();
@@ -884,7 +892,8 @@ function stopTimer() { timer = null; timerEl.hidden = true; document.body.classL
 function tickTimer() {
   if (!timer) return;
   const left = Math.ceil((timer.end - Date.now()) / 1000);
-  if (left <= 0 && !timer.fired) { timer.fired = true; signal(); }
+  if (left > 0 && left <= 5 && timer.lastCount !== left) { timer.lastCount = left; tick(left === 1); showCountdown(left); }
+  if (left <= 0 && !timer.fired) { timer.fired = true; showCountdown(0); boxingBell(); }
   if (left <= -15) return stopTimer();
   timerEl.hidden = false;
   document.body.classList.add('timer-on');
@@ -893,7 +902,7 @@ function tickTimer() {
   timerEl.replaceChildren(
     h('div', { class: 'tbar', style: `width:${Math.max(0, Math.min(100, (left / timer.total) * 100))}%` }),
     h('span', { class: 'tlabel' }, left <= 0 ? 'Pause vorbei – los!' : `Pause ${m}:${String(s).padStart(2, '0')}`),
-    h('button', { class: 'btn small', onclick: () => { timer.end += 30000; timer.total += 30; timer.fired = false; tickTimer(); } }, '+30 s'),
+    h('button', { class: 'btn small', onclick: () => { timer.end += 30000; timer.total += 30; timer.fired = false; timer.lastCount = null; tickTimer(); } }, '+30 s'),
     h('button', { class: 'btn small', onclick: stopTimer }, 'Weiter'));
 }
 setInterval(tickTimer, 500);
@@ -1475,6 +1484,30 @@ document.addEventListener('focusout', () => setTimeout(resetShift, 50));
 window.addEventListener('scroll', resetShift, { passive: true });
 if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(resetShift, 50));
 window.addEventListener('orientationchange', () => setTimeout(resetShift, 300));
+// Tastatur: Eingabefeld immer sichtbar halten (Sheets über die Tastatur schieben, Seite passend scrollen)
+function kbAdjust() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  const open = kb > 80;
+  document.documentElement.style.setProperty('--kb', `${open ? kb : 0}px`);
+  document.body.classList.toggle('kb-open', open);
+  const el = document.activeElement;
+  if (!open || !el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+  const card = el.closest('.sheet-card');
+  const box = card || document.getElementById('scroller');
+  const r = el.getBoundingClientRect();
+  const top = card ? card.getBoundingClientRect().top + 50 : 70;
+  const bottom = (card ? card.getBoundingClientRect().bottom : vv.height) - 20;
+  if (r.bottom > bottom) box.scrollTop += r.bottom - bottom + 20;
+  else if (r.top < top) box.scrollTop -= top - r.top + 10;
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => { kbAdjust(); setTimeout(kbAdjust, 120); });
+  window.visualViewport.addEventListener('scroll', () => setTimeout(kbAdjust, 60));
+}
+document.addEventListener('focusin', () => { setTimeout(kbAdjust, 80); setTimeout(kbAdjust, 400); });
+document.addEventListener('focusout', () => setTimeout(kbAdjust, 120));
 if ('serviceWorker' in navigator) {
   // Neue Version automatisch laden: sobald ein neuer Service Worker übernimmt, Seite neu laden (nicht mitten im Satz-Eintragen).
   const hadController = !!navigator.serviceWorker.controller;

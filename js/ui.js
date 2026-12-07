@@ -117,6 +117,53 @@ export function signal() {
   } catch (e) { /* ignorieren */ }
 }
 
+// Kurzer Countdown-Ton (5 … 1)
+export function tick(last = false) {
+  try {
+    unlockAudio();
+    const t0 = audioCtx.currentTime;
+    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = last ? 1320 : 990;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+    o.connect(g).connect(audioCtx.destination); o.start(t0); o.stop(t0 + 0.14);
+  } catch (e) { /* ignorieren */ }
+}
+
+// Ringglocke wie beim Boxkampf: drei schnelle metallische Schläge
+export function boxingBell() {
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+  try {
+    unlockAudio();
+    const t0 = audioCtx.currentTime + 0.02;
+    const master = audioCtx.createGain(); master.gain.value = 0.55;
+    const comp = audioCtx.createDynamicsCompressor ? audioCtx.createDynamicsCompressor() : null;
+    if (comp) master.connect(comp).connect(audioCtx.destination); else master.connect(audioCtx.destination);
+    const base = 740;
+    const partials = [[1, 1, 2.2], [2.32, 0.55, 1.6], [4.25, 0.35, 1.1], [5.4, 0.25, 0.8], [6.8, 0.15, 0.5], [0.5, 0.2, 1.8]];
+    [0, 0.32, 0.64].forEach((d, k) => {
+      const ts = t0 + d;
+      const len = k === 2 ? 1 : 0.6; // letzter Schlag klingt länger nach
+      for (const [ratio, amp, dec] of partials) {
+        const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = base * ratio * (1 + (Math.random() - 0.5) * 0.004);
+        g.gain.setValueAtTime(0.0001, ts);
+        g.gain.exponentialRampToValueAtTime(amp, ts + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, ts + dec * len * 1.3);
+        o.connect(g).connect(master); o.start(ts); o.stop(ts + dec * len * 1.3 + 0.05);
+      }
+      // Anschlag (kurzes Rauschen)
+      const n = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 0.03), audioCtx.sampleRate);
+      const ch = n.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length);
+      const src = audioCtx.createBufferSource(); src.buffer = n;
+      const hp = audioCtx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
+      const ng = audioCtx.createGain(); ng.gain.value = 0.35;
+      src.connect(hp).connect(ng).connect(master); src.start(ts);
+    });
+  } catch (e) { /* ignorieren */ }
+}
+
 // ---------- Bildschirm anlassen ----------
 let wakeLock = null;
 export async function keepAwake(on) {

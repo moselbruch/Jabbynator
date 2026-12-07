@@ -915,3 +915,17 @@ body.bg-on #homebg { background-image: none !important; }
 .chip.sel { background: var(--c-dark) !important; color: var(--c-cream) !important; box-shadow: none; }
 body.bg-on .page > div:not(.card):not(.tiles):not(.home-head):not(.home-rest) > .btn:not(.primary) { color: var(--hero-text); border-color: rgba(247,242,234,.75); background: rgba(40,24,15,.35); }
 .card > .row.between > .small.muted { white-space: nowrap; }
+/* v1.55 Tastatur: Eingabe bleibt sichtbar */
+#sheet { bottom: var(--kb, 0px); transition: bottom .2s ease; }
+.sheet-card { max-height: calc((100vh - var(--kb, 0px)) * .9); }
+@media (display-mode: standalone) { .sheet-card { max-height: calc((100vh - var(--kb, 0px) - var(--safe-t)) * .92); } }
+body.kb-open .sheet-card { padding-bottom: 16px; }
+body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
+/* v1.56 Countdown 5…1 + Glocke */
+#countdown { position: fixed; left: 50%; top: 42%; z-index: 70; pointer-events: none; transform: translate(-50%, -50%) scale(.6); opacity: 0;
+  width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; font-family: var(--num); font-size: 88px; font-weight: 800;
+  color: #F7F2EA; background: radial-gradient(circle at 35% 30%, #7a5540, #3e2a1f); box-shadow: 0 20px 50px rgba(20,10,5,.5), inset 0 2px 0 rgba(255,255,255,.15); }
+#countdown.show { animation: cdPop .95s cubic-bezier(.2,.8,.2,1) forwards; }
+#countdown.bell { font-size: 70px; animation: cdBell 1.6s ease forwards; }
+@keyframes cdPop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 18% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); } 70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
+@keyframes cdBell { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6) rotate(0); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.1) rotate(-14deg); } 24% { transform: translate(-50%, -50%) scale(1.1) rotate(12deg); } 36% { transform: translate(-50%, -50%) scale(1.1) rotate(-8deg); } 48% { transform: translate(-50%, -50%) scale(1.05) rotate(4deg); } 80% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
