@@ -380,9 +380,21 @@ export function newEntry(exId, targets, optional = false) {
   return entry;
 }
 
+// Reine Trainingszeit ohne Pausen.
+export function activeMs(s, now = Date.now()) {
+  const end = s.pausedAt || s.end || now;
+  return Math.max(0, end - s.start - (s.pausedMs || 0));
+}
+export function togglePause(s) {
+  if (s.pausedAt) { s.pausedMs = (s.pausedMs || 0) + (Date.now() - s.pausedAt); delete s.pausedAt; }
+  else s.pausedAt = Date.now();
+  save();
+}
+
 export function finishSession() {
   const s = state.active;
   if (!s) return null;
+  if (s.pausedAt) togglePause(s);
   s.end = Date.now();
   s.entries = s.entries.filter((e) => workingSets(e).length || (e.cardio && e.cardio.done) || e.sets.some((x) => x.done));
   if (s.entries.length) state.sessions.push(s);

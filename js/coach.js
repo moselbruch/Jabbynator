@@ -277,7 +277,7 @@ function monthStats(from, to) {
   let sets = 0, vol = 0, minutes = 0, cardio = 0;
   const prs = [];
   for (const s of ss) {
-    if (s.end) minutes += (s.end - s.start) / 60000;
+    if (s.end) minutes += (s.end - s.start - (s.pausedMs || 0)) / 60000;
     for (const en of s.entries) {
       const ws = workingSets(en);
       sets += ws.length;

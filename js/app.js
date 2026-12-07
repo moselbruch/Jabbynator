@@ -14,7 +14,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.57';
+const VERSION = '1.58';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -49,10 +49,12 @@ function genderPicker(cur, onPick) {
 }
 
 function fmtElapsed(start) {
-  const m = Math.max(0, Math.floor((Date.now() - start) / 60000));
+  const a = state.active;
+  const ms = a && a.start === start ? S.activeMs(a) : Date.now() - start;
+  const m = Math.max(0, Math.floor(ms / 60000));
   return m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Std ${String(m % 60).padStart(2, '0')} Min`;
 }
-setInterval(() => document.querySelectorAll('.elapsed[data-start]').forEach((el) => { el.textContent = `⏱ ${fmtElapsed(+el.dataset.start)}`; }), 15000);
+setInterval(() => document.querySelectorAll('.elapsed[data-start]').forEach((el) => { el.textContent = `${state.active && state.active.pausedAt ? "⏸" : "⏱"} ${fmtElapsed(+el.dataset.start)}`; }), 15000);
 
 // Hintergrund weich überblenden (zwei Ebenen) und Bilder vorladen
 const bgLayers = [];
@@ -502,12 +504,21 @@ function renderTraining() {
             h('span', { class: 'grow' }, h('div', {}, d.name), h('div', { class: 'small muted' }, `${d.items.length} Übungen`)), h('span', { class: 'muted' }, '›')))),
       recentSessions());
   }
-  keepAwake(true);
-  const mins = Math.floor((Date.now() - s.start) / 60000);
+  keepAwake(!s.pausedAt);
   const page = h('div', { class: 'page training' },
     h('div', { class: 'top' },
-      h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'elapsed', 'data-start': s.start }, `⏱ ${fmtElapsed(s.start)}`)),
-      h('button', { class: 'btn primary', onclick: finish }, 'Beenden')));
+      h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'elapsed', 'data-start': s.start }, `${s.pausedAt ? '⏸' : '⏱'} ${fmtElapsed(s.start)}`)),
+      h('div', { class: 'row', style: 'gap:8px' },
+        h('button', { class: 'btn', 'aria-label': s.pausedAt ? 'Weiter' : 'Pausieren', onclick: () => { S.togglePause(s); if (s.pausedAt) stopTimer(); render(); } }, s.pausedAt ? '▶' : '⏸'),
+        h('button', { class: 'btn primary', onclick: finish }, 'Beenden'))));
+  if (s.pausedAt) {
+    page.append(h('div', { class: 'card stack center paused-card' },
+      h('div', { class: 'paused-icon' }, '⏸'),
+      h('h2', {}, 'Training pausiert'),
+      h('p', { class: 'small muted' }, `Seit ${new Date(s.pausedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr. Die Trainingszeit läuft erst weiter, wenn du fortsetzt.`),
+      h('button', { class: 'btn primary block', onclick: () => { S.togglePause(s); render(); toast('Weiter geht\'s 💪'); } }, '▶ Training fortsetzen')));
+    return page;
+  }
 
   if (s.light) page.append(h('div', { class: 'light-banner small' }, s.light === 'deload' ? '🧘 Leichte Woche: Gewichte auf etwa 60 %' : '🌙 Heute etwas leichter (Tagesform). Zählt nicht als Vorlage fürs nächste Mal.'));
   const sp = state.supps.filter((x) => ['pre', 'intra'].includes(x.time) && S.suppDue(x));
@@ -820,7 +831,7 @@ function sessionVolume(s) {
 function showSummary(s) {
   go('#/');
   if (!s || !s.entries.length) return toast('Nichts gespeichert.');
-  const mins = Math.round((s.end - s.start) / 60000);
+  const mins = Math.round(S.activeMs(s) / 60000);
   const sets = s.entries.reduce((n, e) => n + workingSets(e).length, 0);
   const vol = sessionVolume(s);
   const prev = state.sessions.slice(0, -1).filter((x) => x.dayId && x.dayId === s.dayId).pop();
@@ -1034,7 +1045,7 @@ function showDay(date) {
   const body = h('div', { class: 'stack' });
   if (sessions.length) {
     sessions.forEach((s) => {
-      const mins = s.end ? Math.round((s.end - s.start) / 60000) : null;
+      const mins = s.end ? Math.round(S.activeMs(s) / 60000) : null;
       body.append(h('div', { class: 'card inner stack' },
         h('div', { class: 'row between' }, h('h3', {}, s.dayName), h('span', { class: 'muted small' },
           `${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${mins ? ` · ${mins} Min.` : ''}`)),

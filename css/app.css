@@ -929,3 +929,8 @@ body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
 #countdown.bell { font-size: 70px; animation: cdBell 1.6s ease forwards; }
 @keyframes cdPop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 18% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); } 70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
 @keyframes cdBell { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6) rotate(0); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.1) rotate(-14deg); } 24% { transform: translate(-50%, -50%) scale(1.1) rotate(12deg); } 36% { transform: translate(-50%, -50%) scale(1.1) rotate(-8deg); } 48% { transform: translate(-50%, -50%) scale(1.05) rotate(4deg); } 80% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
+
+/* v1.58 Training pausieren */
+.paused-card { padding: 28px 20px; text-align: center; }
+.paused-icon { font-size: 44px; line-height: 1; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
