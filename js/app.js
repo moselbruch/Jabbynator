@@ -14,7 +14,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.61';
+const VERSION = '1.62';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -85,13 +85,12 @@ function showBg(src) {
 D.setGenderFn(() => genderOf());
 
 // Offline fürs Gym: Hintergründe und Animationen des eigenen Geschlechts einmal im Hintergrund laden
-const ANIM_NRS = Array.from({ length: 29 }, (_, i) => String(i + 1).padStart(2, '0'));
 function precacheMedia() {
   if (!('serviceWorker' in navigator) || !navigator.onLine) return;
   const g = genderOf();
   const key = `azm-precache-${VERSION}-${g}`;
   if (localStorage.getItem(key)) return;
-  const urls = [...Object.values(BG[g]), ...ANIM_NRS.flatMap((n) => [`anim/${g}/${n}_0.jpg`, `anim/${g}/${n}_1.jpg`])];
+  const urls = [...Object.values(BG[g]), ...[...new Set((state.days || []).flatMap((d) => d.items.map((it) => D.demoId(state.exercises[it.exId]))))].filter((id) => id && id.startsWith('azm:')).flatMap((id) => [`anim/${g}/${id.slice(4)}_0.jpg`, `anim/${g}/${id.slice(4)}_1.jpg`])];
   const run = async () => {
     for (const u of urls) { try { await fetch(u); } catch (e) { return; } }
     localStorage.setItem(key, '1');

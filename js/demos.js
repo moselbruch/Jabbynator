@@ -40,6 +40,9 @@ const AZM_RULES = [
   [/crosstrainer|ellipt/, '28'],
   [/fahrrad|ergometer|bike/, '29'],
 ];
+// Datenbank-Übungen, für die es eigene AZM-Bilder gibt (Nummern 30–95).
+const DB2AZM = { 'Barbell_Bench_Press_-_Medium_Grip': '30', 'Incline_Dumbbell_Press': '31', 'Dumbbell_Bench_Press': '32', 'Dips_-_Chest_Version': '33', 'Pushups': '34', 'Barbell_Squat': '35', 'Front_Barbell_Squat': '36', 'Dumbbell_Lunges': '37', 'Romanian_Deadlift': '38', 'Barbell_Deadlift': '39', 'Barbell_Hip_Thrust': '40', 'Thigh_Abductor': '41', 'Thigh_Adductor': '42', 'Pullups': '43', 'Seated_Cable_Rows': '44', 'Bent_Over_Barbell_Row': '45', 'T-Bar_Row_with_Handle': '46', 'Face_Pull': '47', 'Straight-Arm_Pulldown': '48', 'Standing_Military_Press': '49', 'Arnold_Dumbbell_Press': '50', 'Front_Dumbbell_Raise': '51', 'Upright_Barbell_Row': '52', 'Barbell_Curl': '53', 'EZ-Bar_Curl': '54', 'Dumbbell_Bicep_Curl': '55', 'Concentration_Curls': '56', 'Standing_Biceps_Cable_Curl': '57', 'Incline_Dumbbell_Curl': '58', 'Triceps_Pushdown': '59', 'EZ-Bar_Skullcrusher': '60', 'Seated_Triceps_Press': '61', 'Tricep_Dumbbell_Kickback': '62', 'Close-Grip_Barbell_Bench_Press': '63', 'Dips_-_Triceps_Version': '64', 'Plank': '65', 'Side_Bridge': '66', 'Russian_Twist': '67', 'Mountain_Climbers': '68', 'Barbell_Ab_Rollout_-_On_Knees': '69', 'Rowing_Stationary': '70', 'Rope_Jumping': '71', 'Goblet_Squat': '72', 'Hack_Squat': '73', 'Dumbbell_Step_Ups': '74', 'One-Arm_Kettlebell_Swings': '75', 'Good_Morning': '76', 'Seated_Dumbbell_Palms-Up_Wrist_Curl': '77', 'Superman': '78', 'One-Legged_Cable_Kickback': '79', 'Plie_Dumbbell_Squat': '80', 'Pallof_Press': '81', 'Farmers_Walk': '82', 'Stairmaster': '83', 'Front_Box_Jump': '84', 'Air_Bike': '85', 'Barbell_Incline_Bench_Press_-_Medium_Grip': '86', 'Incline_Dumbbell_Flyes': '87', 'Dumbbell_Flyes': '88', 'Chin-Up': '89', 'Sumo_Deadlift': '90', 'Bent_Over_Two-Dumbbell_Row': '91', 'Smith_Machine_Squat': '92', 'Barbell_Lunge': '93', 'Reverse_Flyes': '94', 'Battling_Ropes': '95' };
+const toAzm = (id) => (id && DB2AZM[id] ? `azm:${DB2AZM[id]}` : id);
 const azmId = (name) => { const n = (name || '').toLowerCase(); const hit = AZM_RULES.find(([re]) => re.test(n)); return hit ? `azm:${hit[1]}` : null; };
 
 // Zuordnung über den Übungsnamen (Reihenfolge zählt: spezielle Regeln zuerst).
@@ -151,13 +154,13 @@ const RULES = [
 
 export function demoId(exo) {
   if (!exo) return null;
-  if (exo.demo !== undefined) return exo.demo || null; // '' = bewusst keine Animation
-  if (/fahrrad.?crunch|bicycle crunch/i.test(exo.name)) return 'Air_Bike';
+  if (exo.demo !== undefined) return toAzm(exo.demo) || null; // '' = bewusst keine Animation
+  if (/fahrrad.?crunch|bicycle crunch/i.test(exo.name)) return toAzm('Air_Bike');
   const own = azmId(exo.name);
   if (own) return own;
   const n = exo.name.toLowerCase();
   const hit = RULES.find(([re]) => re.test(n));
-  return hit ? hit[1] : null;
+  return hit ? toAzm(hit[1]) : null;
 }
 
 // Beide Bilder liegen übereinander, eine globale Uhr blendet zwischen ihnen um.
@@ -165,7 +168,7 @@ setInterval(() => document.body.classList.toggle('demo-f1'), 900);
 
 export function demoBox(id, opts = {}) {
   return h('div', { class: `demo ${opts.small ? 'small' : ''} ${isAzm(id) ? 'azm' : ''}`, onclick: opts.onclick },
-    h('img', { src: IMG(id, 0), alt: 'Startposition', loading: 'lazy' }),
+    h('img', { src: IMG(id, 0), alt: 'Startposition', loading: 'lazy', onload: (ev) => { const im = ev.target; if (isAzm(id) && !opts.small && im.naturalWidth > im.naturalHeight) im.parentNode.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`; } }),
     h('img', { src: IMG(id, 1), alt: 'Endposition', loading: 'lazy' }));
 }
 
