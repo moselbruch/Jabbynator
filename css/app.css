@@ -934,3 +934,10 @@ body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
 .paused-card { padding: 28px 20px; text-align: center; }
 .paused-icon { font-size: 44px; line-height: 1; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
+
+/* v1.63 Übungsauswahl nach Muskelgruppe */
+.pick-groups, .pick-subs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.pick-groups .chip, .pick-subs .chip { flex: none; white-space: nowrap; }
+.pick-subs .chip { font-size: 13px; padding: 6px 12px; }
+.pick-row { gap: 12px; align-items: center; }
+.pick-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 12px; background: #2e1d13; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--c-cream, #f7f2ea); }

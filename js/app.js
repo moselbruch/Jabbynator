@@ -3,6 +3,7 @@ import * as C from './cloud.js';
 import * as F from './nutrition.js';
 import * as P from './photos.js';
 import * as D from './demos.js';
+import * as CAT from './catalog.js';
 import * as AI from './aiplan.js';
 import * as B from './buddy.js';
 import * as M from './mealplan.js';
@@ -14,7 +15,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.62';
+const VERSION = '1.63';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -570,6 +571,7 @@ function entryCard(e, i) {
       h('div', { class: 'entry-title' }, done && !e.skipped ? '✓ ' : '', exo.name, e.optional ? h('span', { class: 'pill' }, 'optional') : null, p > i ? h('span', { class: 'pill ss' }, '⛓ Supersatz') : null),
       h('div', { class: 'muted small' }, e.skipped ? 'übersprungen' : summary)),
     D.demoButton(exo, render),
+    !done && !workingSets(e).length ? h('button', { class: 'btn icon', 'aria-label': 'Übung tauschen', onclick: (ev) => { ev.stopPropagation(); swapEntry(e, i); } }, '⇄') : null,
     h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
   if (!open) return card;
 
@@ -714,6 +716,15 @@ function cardioBlock(e) {
     h('p', { class: 'small muted' }, 'Plan: 20–30 Min. bei ca. 130 Puls. Bei Atemnot, Schwindel oder Schmerzen abbrechen.'));
 }
 
+function swapEntry(e, i) {
+  const exo = ex(e.exId);
+  pickExercise((n) => {
+    const entries = state.active.entries;
+    entries[i] = S.newEntry(n.id, n.type === exo.type ? e.targets : n.type === 'reps' ? ['15-20', '15-20', '15-20', '15-20'] : n.type === 'cardio' ? ['20-30 Min'] : [12, 10, 8, 6]);
+    openIdx = i; save(); render(); toast(`${exo.name} → ${n.name} (nur heute)`);
+  }, `${exo.name} tauschen gegen …`, exo);
+}
+
 function entryMenu(e, i) {
   const entries = state.active.entries;
   const exo = ex(e.exId);
@@ -726,10 +737,7 @@ function entryMenu(e, i) {
       : i < entries.length - 1 && !(i > 0 && entries[i - 1].ss) && !entries[i + 1].cardio && !e.cardio
         ? h('button', { class: 'btn block left', onclick: () => { closeSheet(); askSuperset(i); } }, `⛓ Supersatz mit „${ex(entries[i + 1].exId).name}“`) : null,
     exo.type === 'weight' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); exo.barbell = true; save(); CO.plateSheet(exo, e); } }, '🏋️ Scheiben-Rechner'),
-    h('button', { class: 'btn block left', onclick: () => { closeSheet(); pickExercise((n) => {
-      entries[i] = S.newEntry(n.id, n.type === exo.type ? e.targets : n.type === 'reps' ? ['15-20', '15-20', '15-20', '15-20'] : [12, 10, 8, 6]);
-      openIdx = i; save(); render();
-    }, 'Tauschen gegen …'); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
+    h('button', { class: 'btn block left', onclick: () => { closeSheet(); swapEntry(e, i); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); editNote(exo); } }, '📝 Notiz'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); D.showDemo(exo, render); } }, '🎬 Ausführung / Animation'),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Pausenzeit (Sekunden)', exo.rest, (v) => { if (v) { exo.rest = Math.round(v); save(); } }, { decimals: false }); } }, `⏱ Pause: ${exo.rest} s`),
@@ -778,26 +786,62 @@ function editNote(exo) {
   askText(`Notiz: ${exo.name}`, exo.note, (v) => { exo.note = v; save(); render(); }, { placeholder: 'z. B. Sitz Stufe 4, Polster 2', multiline: true });
 }
 
-function pickExercise(onPick, title = 'Übung wählen') {
+function pickExercise(onPick, title = 'Übung wählen', current = null) {
+  const azmNr = (e) => { const id = e && D.demoId(e); return id && id.startsWith('azm:') ? id.slice(4) : null; };
+  const mine = new Map(); // Katalog-Nr → eigene Übung (behält den Verlauf)
+  Object.values(state.exercises).forEach((e) => { const n = azmNr(e); if (n && !mine.has(n)) mine.set(n, e); });
+  const curCat = current && azmNr(current) ? CAT.byNr(azmNr(current)) : null;
+  let group = curCat ? curCat.group : 'brust';
+  let sub = curCat ? curCat.sub : null;
+  const pickCat = (c, close) => {
+    const e = mine.get(c.nr) || S.addExercise(c.name, c.type, c.step);
+    if (azmNr(e) !== c.nr) { e.demo = `azm:${c.nr}`; save(); }
+    close(); onPick(e);
+  };
+  const thumb = (nr) => h('img', { class: 'pick-thumb', src: `anim/${genderOf()}/${nr}_0.jpg`, loading: 'lazy', alt: '' });
   openSheet(title, (close) => {
     const list = h('div', { class: 'stack list' });
+    const groups = h('div', { class: 'chips pick-groups' });
+    const subs = h('div', { class: 'chips pick-subs' });
     const input = h('input', { class: 'text-input', type: 'search', placeholder: 'Suchen oder neue Übung eingeben' });
+    const catRow = (c) => h('button', { class: 'list-row plain left pick-row', onclick: () => pickCat(c, close) }, thumb(c.nr),
+      h('span', { class: 'grow' }, h('div', {}, mine.get(c.nr) ? mine.get(c.nr).name : c.name), h('div', { class: 'small muted' }, `${c.sub}${current && azmNr(current) === c.nr ? ' · aktuell' : ''}`)));
+    const ownRow = (e) => h('button', { class: 'list-row plain left pick-row', onclick: () => { close(); onPick(e); } },
+      azmNr(e) ? thumb(azmNr(e)) : h('span', { class: 'pick-thumb none' }, '•'),
+      h('span', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'small muted' }, TYPES[e.type])));
     const draw = () => {
       const q = input.value.trim().toLowerCase();
-      const all = Object.values(state.exercises).filter((e) => !q || e.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-      list.replaceChildren(...all.map((e) => h('button', { class: 'btn block left', onclick: () => { close(); onPick(e); } }, e.name, h('span', { class: 'muted small' }, ` · ${TYPES[e.type]}`))));
-      if (q && !all.some((e) => e.name.toLowerCase() === q)) {
-        list.prepend(h('div', { class: 'stack new-ex' },
-          h('div', { class: 'small muted' }, `Neue Übung „${input.value.trim()}“ anlegen als:`),
-          h('div', { class: 'row gap' }, Object.entries(TYPES).map(([k, v]) => h('button', { class: 'btn small', onclick: () => {
-            const e = S.addExercise(input.value, k, 2.5);
-            close(); onPick(e);
-          } }, v)))));
+      groups.hidden = subs.hidden = !!q;
+      if (q) {
+        const cats = CAT.CATALOG.filter((c) => c.name.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q));
+        const own = Object.values(state.exercises).filter((e) => !azmNr(e) && e.name.toLowerCase().includes(q));
+        list.replaceChildren(...cats.map(catRow), ...own.map(ownRow));
+        if (!Object.values(state.exercises).some((e) => e.name.toLowerCase() === q) && !cats.some((c) => c.name.toLowerCase() === q)) {
+          list.append(h('div', { class: 'stack new-ex' },
+            h('div', { class: 'small muted' }, `Neue Übung „${input.value.trim()}“ anlegen als:`),
+            h('div', { class: 'row gap' }, Object.entries(TYPES).map(([k, v]) => h('button', { class: 'btn small', onclick: () => {
+              const e = S.addExercise(input.value, k, 2.5); close(); onPick(e);
+            } }, v)))));
+        }
+        return;
       }
+      groups.replaceChildren(...CAT.GROUPS.map(([k, label, icon]) => h('button', { class: `chip ${group === k ? 'sel' : ''}`, onclick: () => { group = k; sub = null; draw(); } }, label)),
+        h('button', { class: `chip ${group === 'mine' ? 'sel' : ''}`, onclick: () => { group = 'mine'; sub = null; draw(); } }, '⭐ Eigene'));
+      if (group === 'mine') {
+        subs.replaceChildren();
+        const own = Object.values(state.exercises).filter((e) => !azmNr(e)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+        list.replaceChildren(...(own.length ? own.map(ownRow) : [h('p', { class: 'muted small' }, 'Keine eigenen Übungen. Tippe oben einen Namen ein, um eine anzulegen.')]));
+        return;
+      }
+      const g = CAT.GROUPS.find(([k]) => k === group);
+      subs.replaceChildren(...(g[3].length > 1 ? [h('button', { class: `chip ${!sub ? 'sel' : ''}`, onclick: () => { sub = null; draw(); } }, 'Alle'),
+        ...g[3].map((x) => h('button', { class: `chip ${sub === x ? 'sel' : ''}`, onclick: () => { sub = x; draw(); } }, x))] : []));
+      const items = CAT.CATALOG.filter((c) => c.group === group && (!sub || c.sub === sub));
+      list.replaceChildren(...items.map(catRow));
     };
     input.addEventListener('input', draw);
     draw();
-    return h('div', { class: 'stack' }, input, list);
+    return h('div', { class: 'stack' }, input, groups, subs, list);
   });
 }
 
