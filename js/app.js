@@ -14,7 +14,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.60';
+const VERSION = '1.61';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -495,6 +495,7 @@ function renderTraining() {
       extras.length ? h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
         extras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
           h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))) : null,
+      weekAheadCard(),
       h('div', { class: 'card stack' }, h('h2', {}, main ? 'Oder etwas anderes' : 'Training starten'),
         h('button', { class: 'btn block left', onclick: startCardio },
           h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small muted' }, 'Laufband, Rad, Crosstrainer …'))),
@@ -1014,6 +1015,47 @@ function calendar() {
       h('span', {}, `${n} ${n === 1 ? 'Training' : 'Trainings'} in 4 Wochen`)));
 }
 
+/** Die nächsten 7 Tage mit geplanter Einheit; antippen = verschieben/tauschen (nur diese Woche). */
+function weekAheadCard() {
+  const card = h('div', { class: 'card stack' }, h('h2', {}, 'Diese Woche'), h('p', { class: 'small muted' }, 'Tippe auf einen Tag, um das Training zu verschieben oder zu tauschen.'));
+  for (let k = 0; k < 7; k++) {
+    const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + k);
+    const u = S.planFor(d);
+    const done = state.sessions.some((x) => dayKey(x.start) === dayKey(d));
+    const moved = S.isMoved(d);
+    card.append(h('button', { class: `list-row weekday ${k === 0 ? 'today' : ''}`, onclick: () => dayMoveSheet(d) },
+      h('span', { class: 'wd' }, S.WEEKDAYS[S.weekdayIndex(d)].slice(0, 2)),
+      h('span', { class: 'grow left' }, h('div', { class: u ? '' : 'muted' }, u ? u.name : 'Ruhetag'),
+        h('div', { class: 'muted small' }, `${k === 0 ? 'Heute' : k === 1 ? 'Morgen' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })}${moved ? ' · verschoben' : ''}`)),
+      done ? h('span', { class: 'ok strong' }, '✓') : h('span', { class: 'muted' }, '⇄')));
+  }
+  return card;
+}
+
+function dayMoveSheet(date) {
+  const u = S.planFor(date);
+  const done = state.sessions.some((x) => dayKey(x.start) === dayKey(date));
+  if (done) return toast('An diesem Tag hast du schon trainiert ✓');
+  if (u) return moveDialog(date);
+  // Ruhetag: eine der nächsten Einheiten hierher holen
+  const fmt = (d) => new Date(d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'short' });
+  openSheet(`${fmt(date)}: Ruhetag`, (close) => {
+    const rows = [];
+    for (let k = -6; k <= 7; k++) {
+      if (!k) continue;
+      const d = new Date(date); d.setDate(d.getDate() + k);
+      if (dayKey(d) < dayKey()) continue;
+      const there = S.planFor(d);
+      if (!there || state.sessions.some((x) => dayKey(x.start) === dayKey(d))) continue;
+      rows.push(h('button', { class: 'btn block left choice', onclick: () => { S.moveTraining(d, date); close(); render(); toast(`${there.name} ist jetzt am ${fmt(date)}`); } },
+        h('span', { class: 'grow' }, h('div', {}, there.name), h('div', { class: 'small muted' }, `geplant am ${fmt(d)}`))));
+    }
+    return h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Welche Einheit willst du an diesem Tag machen? Der andere Tag wird dafür zum Ruhetag. Dein Wochenplan bleibt gleich.'),
+      rows.length ? rows : h('p', { class: 'muted' }, 'In den nächsten Tagen ist nichts geplant.'),
+      S.isMoved(date) ? h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(date); close(); render(); } }, '↩ Wie im Plan') : null);
+  });
+}
+
 /** Training eines Tages auf einen der nächsten 7 Tage verschieben (nur diese Woche, der Plan bleibt). */
 function moveDialog(from) {
   const src = S.planFor(from);
@@ -1034,8 +1076,9 @@ function moveDialog(from) {
         h('div', { class: 'small muted' }, there ? `Tauschen mit ${there.name}` : 'Ruhetag – hierhin verschieben'))));
     }
     return h('div', { class: 'stack' },
-      h('p', { class: 'small muted' }, 'Wähl einen Tag. Ruhetage sind hervorgehoben. Das gilt nur für diese Termine, dein Wochenplan bleibt gleich.'),
-      rows);
+      h('p', { class: 'small muted' }, 'Wähl einen Tag. Ruhetage sind hervorgehoben. Das gilt nur für diese Termine, dein Wochenplan bleibt gleich. Dauerhaft änderst du die Tage unter Profil › Trainingsplan.'),
+      rows,
+      S.isMoved(from) ? h('button', { class: 'btn ghost block', onclick: () => { S.resetDay(from); close(); render(); } }, '↩ Wie im Plan') : null);
   });
 }
 
@@ -1312,7 +1355,7 @@ function renderPlan(dayId) {
   const page = h('div', { class: 'page' },
     h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Mehr')),
     h('h1', {}, 'Trainingsplan'),
-    h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit oder einen Ruhetag zuzuweisen.'),
+    h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit zuzuweisen oder ihn dauerhaft mit einem anderen Tag zu tauschen.'),
     h('div', { class: 'card stack ai-card' },
       h('div', {}, h('strong', {}, '✨ Plan mit KI erstellen'), h('div', { class: 'small muted' }, '6 kurze Fragen, dann baut die KI dir einen passenden Wochenplan. Du kannst ihn danach frei bearbeiten.')),
       h('button', { class: 'btn primary block', onclick: () => AI.runPlanWizard() }, 'Fragen starten'),
@@ -1346,6 +1389,11 @@ function assignWeekday(i) {
   openSheet(S.WEEKDAYS[i], (close) => h('div', { class: 'stack' },
     state.days.map((d) => h('button', { class: `btn block left choice ${w[i] === d.id ? 'sel' : ''}`, onclick: () => { w[i] = d.id; save(); close(); render(); } }, d.name)),
     h('button', { class: `btn block left choice ${w[i] == null ? 'sel' : ''}`, onclick: () => { w[i] = null; save(); close(); render(); } }, '😴 Ruhetag'),
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Oder dauerhaft mit einem anderen Tag tauschen:'),
+    h('div', { class: 'wd-pick' }, S.WEEKDAYS.map((wd, j) => h('button', { class: 'btn', disabled: j === i, onclick: () => {
+      const t = w[i]; w[i] = w[j]; w[j] = t; save(); close(); render();
+      toast(`${wd.slice(0, 2)} und ${S.WEEKDAYS[i].slice(0, 2)} getauscht`);
+    } }, wd.slice(0, 2)))),
     h('button', { class: 'btn ghost block', onclick: () => { close(); askText('Neue Einheit', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; state.days.push(d); w[i] = d.id; save(); go(`#/plan/${d.id}`); }); } }, '+ Neue Einheit für diesen Tag')));
 }
 
