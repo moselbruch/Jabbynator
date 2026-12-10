@@ -121,10 +121,10 @@ const NEEDS = {
   '51': 'db', '52': 'bb', '53': 'bb', '54': 'bb', '55': 'db', '56': 'db', '57': 'gym', '58': 'db bench', '59': 'gym', '60': 'bb bench',
   '61': 'db', '62': 'db', '63': 'bb bench', '64': 'bench', '65': '', '66': '', '67': '', '68': '', '69': 'gym', '70': 'rower',
   '71': 'rope', '72': 'db', '73': 'gym', '74': 'db', '75': 'kb', '76': 'bb', '77': 'db', '78': '', '79': 'gym', '80': 'db',
-  '81': 'gym', '82': 'db', '83': 'gym', '84': 'gym', '85': '', '86': 'bb bench', '87': 'db bench', '88': 'db bench', '89': 'bar', '90': 'bb',
+  '81': 'band', '82': 'db', '83': 'gym', '84': 'gym', '85': '', '86': 'bb bench', '87': 'db bench', '88': 'db bench', '89': 'bar', '90': 'bb',
   '91': 'db', '92': 'gym', '93': 'bb', '94': 'db', '95': 'gym',
 };
 export const HOME_EQUIP = [['db', 'Kurzhanteln'], ['bench', 'Hantelbank'], ['bb', 'Langhantel / SZ-Stange'], ['bar', 'Klimmzugstange'], ['dip', 'Dip-Barren'], ['kb', 'Kettlebell'],
-  ['rope', 'Springseil'], ['tread', 'Laufband'], ['cross', 'Crosstrainer'], ['bike', 'Heimtrainer / Ergometer'], ['rower', 'Rudergerät']];
+  ['band', 'Widerstandsbänder'], ['rope', 'Springseil'], ['tread', 'Laufband'], ['cross', 'Crosstrainer'], ['bike', 'Heimtrainer / Ergometer'], ['rower', 'Rudergerät']];
 /** Darf die Übung mit dieser Ausstattung gemacht werden? have = null → Fitnessstudio (alles). */
 export const fits = (nr, have) => !have || (NEEDS[nr] || '').split(' ').filter(Boolean).every((t) => have.includes(t));

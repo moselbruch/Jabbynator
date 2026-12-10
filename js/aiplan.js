@@ -120,9 +120,18 @@ function equipText(a) {
   return `STRENG: Training zuhause. Vorhanden NUR: ${names.length ? names.join(', ') : 'nichts (nur Körpergewicht)'}. Keine Übung, die etwas anderes braucht (kein Kabelzug, keine Maschine${have.includes('bar') ? '' : ', keine Klimmzugstange'}${have.includes('bb') ? '' : ', keine Langhantel'}${have.includes('bench') ? '' : ', keine Bank'}). Nur Übungen aus der Liste der bekannten Übungen`;
 }
 
+const disliked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'down');
+const liked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'up');
+function feedbackText() {
+  const no = disliked().map((e) => `${e.name}${e.feedback.why ? ` (${e.feedback.why})` : ''}`);
+  const yes = liked().map((e) => e.name);
+  return [no.length ? `NICHT verwenden: ${no.join('; ')}` : null, yes.length ? `Mag gern: ${yes.join(', ')}` : null].filter(Boolean).join('. ') || null;
+}
+
 function profileText(a) {
   const parts = [
     equipText(a),
+    feedbackText(),
     `Person: ${TXT.sex[a.sex] || 'k. A.'}, ${TXT.age[a.age] || 'Alter k. A.'}`,
     a.sex === 'f' && TXT.phase[a.phase] ? TXT.phase[a.phase] : null,
     TXT.goal[a.goal] ? `Ziel genauer: ${TXT.goal[a.goal]}` : null,
@@ -141,7 +150,8 @@ async function generate(a) {
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
   try {
     const have = haveOf(a);
-    const known = have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set(Object.values(state.exercises).map((e) => e.name))];
+    const no = new Set(disliked().map((e) => e.name.toLowerCase()));
+    const known = (have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set([...liked(), ...Object.values(state.exercises)].map((e) => e.name))]).filter((n) => !no.has(n.toLowerCase()));
     const equipment = a.equipment === 'gym' ? 'gym' : have.includes('db') ? 'dumbbells' : 'bodyweight';
     const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, equipment, goal: a.goal === 'tone' ? 'muscle' : a.goal, extra: profileText(a), known } });
     if (error) {
@@ -165,7 +175,9 @@ const NEEDS_GYM = /maschine|gerät|kabel|latzug|latziehen|multipresse|smith|bein
 const GUESS = [[/brust|bank|fliegend|liegestütz|push/i, 'brust'], [/ruder|zug|klimm|lat|rücken|kreuzheb/i, 'ruecken'], [/schulter|seitheb|frontheb|press|shrug|nacken/i, 'schultern'],
   [/curl|bizeps|trizeps|dip|kickback|french/i, 'arme'], [/knie|squat|bein|ausfall|lunge|hüft|glute|po|wade|step/i, 'beine'], [/bauch|crunch|plank|twist|stütz/i, 'bauch'], [/lauf|rad|cardio|seil|ruderger/i, 'cardio']];
 function fitPlan(plan, have) {
-  if (!have) return plan;
+  const noNames = new Set(disliked().map((e) => e.name.toLowerCase()));
+  const noNrs = new Set(disliked().map((e) => { const id = demoId(e); return id && id.startsWith('azm:') ? id.slice(4) : null; }).filter(Boolean));
+  if (!have && !noNames.size) return plan;
   let changed = 0;
   for (const d of plan.days) {
     const used = new Set();
@@ -175,16 +187,17 @@ function fitPlan(plan, have) {
       const id = demoId({ name: x.name });
       const nr = id && id.startsWith('azm:') ? id.slice(4) : null;
       const c = nr && CAT.byNr(nr);
-      const ok = c ? CAT.fits(nr, have) : !NEEDS_GYM.test(x.name) && !(/klimmz|pull.?up|chin/i.test(x.name) && !have.includes('bar')) && !(/langhantel|sz-|sz /i.test(x.name) && !have.includes('bb'));
+      const bad = noNames.has(x.name.toLowerCase()) || (nr && noNrs.has(nr));
+      const ok = bad ? false : c ? CAT.fits(nr, have) : !have ? true : !NEEDS_GYM.test(x.name) && !(/klimmz|pull.?up|chin/i.test(x.name) && !have.includes('bar')) && !(/langhantel|sz-|sz /i.test(x.name) && !have.includes('bb'));
       if (ok) { if (nr && used.has(nr)) continue; if (nr) used.add(nr); out.push(x); continue; }
       const group = c ? c.group : (GUESS.find(([re]) => re.test(x.name)) || [])[1];
-      const pool = CAT.CATALOG.filter((k) => CAT.fits(k.nr, have) && !used.has(k.nr) && !orig.has(k.nr) && k.group === group);
+      const pool = CAT.CATALOG.filter((k) => CAT.fits(k.nr, have) && !noNrs.has(k.nr) && !noNames.has(k.name.toLowerCase()) && !used.has(k.nr) && !orig.has(k.nr) && k.group === group);
       const rep = (c && pool.find((k) => k.sub === c.sub)) || pool[0];
       changed++;
       if (!rep) continue;
       used.add(rep.nr);
       const targets = rep.type === x.type ? x.targets : rep.type === 'cardio' ? ['20-30 Min'] : rep.type === 'reps' ? ['12-15', '12-15', '12-15'] : x.targets;
-      out.push({ ...x, name: rep.name, type: rep.type, targets, note: `Statt „${x.name}“ (passt zu deiner Ausstattung). ${x.note || ''}`.trim().slice(0, 200) });
+      out.push({ ...x, name: rep.name, type: rep.type, targets, note: `Statt „${x.name}“ (${bad ? 'du hast 👎 gegeben' : 'passt zu deiner Ausstattung'}). ${x.note || ''}`.trim().slice(0, 200) });
     }
     d.exercises = out;
   }
@@ -215,7 +228,7 @@ function normalize(data) {
 function preview(plan, a) {
   openSheet(plan.name, (close) => h('div', { class: 'stack' },
     plan.summary && h('p', { class: 'small' }, plan.summary),
-    plan.adjusted ? h('p', { class: 'small ok' }, `✓ ${plan.adjusted} Übung${plan.adjusted > 1 ? 'en' : ''} an deine Ausstattung angepasst.`) : null,
+    plan.adjusted ? h('p', { class: 'small ok' }, `✓ ${plan.adjusted} Übung${plan.adjusted > 1 ? 'en' : ''} an deine Ausstattung und dein Feedback angepasst.`) : null,
     plan.days.map((d) => h('div', { class: `card inner stack ${d.rest ? 'muted' : ''}` },
       h('div', { class: 'row between' }, h('strong', {}, d.weekday), h('span', { class: 'small muted' }, d.rest ? 'Ruhetag' : d.name)),
       d.exercises.map((x) => h('div', { class: 'day-ex' }, h('div', {}, x.name),

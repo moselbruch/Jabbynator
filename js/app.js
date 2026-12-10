@@ -15,7 +15,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.64';
+const VERSION = '1.65';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -716,6 +716,27 @@ function cardioBlock(e) {
     h('p', { class: 'small muted' }, 'Plan: 20–30 Min. bei ca. 130 Puls. Bei Atemnot, Schwindel oder Schmerzen abbrechen.'));
 }
 
+// Feedback zu einer Übung: fließt in den nächsten KI-Plan ein.
+const FB_WHY = ['Gerät fehlt / nicht verfügbar', 'Schmerzen / unangenehm', 'Mag ich nicht', 'Zu schwer', 'Zu leicht', 'Technik unklar'];
+function feedbackSheet(exo, after) {
+  openSheet(`Wie findest du „${exo.name}“?`, (close) => {
+    const fb = exo.feedback || {};
+    const why = h('div', { class: 'chips' });
+    let reason = fb.v === 'down' ? fb.why || '' : '';
+    const note = h('input', { class: 'text-input', type: 'text', placeholder: 'Eigener Grund (optional)', value: FB_WHY.includes(reason) ? '' : reason });
+    const drawWhy = () => why.replaceChildren(...FB_WHY.map((w) => h('button', { class: `chip ${reason === w ? 'sel' : ''}`, onclick: () => { reason = reason === w ? '' : w; drawWhy(); } }, w)));
+    drawWhy();
+    const done = (v) => { if (v) exo.feedback = { v, why: v === 'down' ? (note.value.trim() || reason) : '', at: Date.now() }; else delete exo.feedback; save(); close(); toast(v ? 'Danke! Fließt in deinen nächsten KI-Plan ein.' : 'Feedback entfernt'); after && after(); };
+    return h('div', { class: 'stack' },
+      h('button', { class: `btn block left choice ${fb.v === 'up' ? 'sel' : ''}`, onclick: () => done('up') }, '👍 Passt, gern wieder'),
+      h('div', { class: 'small muted' }, '👎 Passt nicht, weil …'), why, note,
+      h('button', { class: `btn block ${fb.v === 'down' ? 'primary' : ''}`, onclick: () => done('down') }, '👎 Passt nicht'),
+      fb.v ? h('button', { class: 'btn ghost block', onclick: () => done(null) }, 'Feedback entfernen') : null,
+      h('p', { class: 'small muted' }, 'Die KI nimmt Übungen mit 👎 nicht mehr in neue Pläne und berücksichtigt deinen Grund.'));
+  });
+}
+const fbLabel = (exo) => (exo.feedback ? (exo.feedback.v === 'up' ? '👍 Bewertet: passt' : `👎 Bewertet: passt nicht${exo.feedback.why ? ` (${exo.feedback.why})` : ''}`) : '👍/👎 Übung bewerten (für KI-Pläne)');
+
 function swapEntry(e, i) {
   const exo = ex(e.exId);
   pickExercise((n) => {
@@ -738,6 +759,7 @@ function entryMenu(e, i) {
         ? h('button', { class: 'btn block left', onclick: () => { closeSheet(); askSuperset(i); } }, `⛓ Supersatz mit „${ex(entries[i + 1].exId).name}“`) : null,
     exo.type === 'weight' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); exo.barbell = true; save(); CO.plateSheet(exo, e); } }, '🏋️ Scheiben-Rechner'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); swapEntry(e, i); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
+    h('button', { class: 'btn block left', onclick: () => { closeSheet(); feedbackSheet(exo, render); } }, fbLabel(exo)),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); editNote(exo); } }, '📝 Notiz'),
     h('button', { class: 'btn block left', onclick: () => { closeSheet(); D.showDemo(exo, render); } }, '🎬 Ausführung / Animation'),
     exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Pausenzeit (Sekunden)', exo.rest, (v) => { if (v) { exo.rest = Math.round(v); save(); } }, { decimals: false }); } }, `⏱ Pause: ${exo.rest} s`),
@@ -1192,7 +1214,8 @@ function renderExercise(id) {
   const demo = D.demoId(e);
   page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Ausführung'),
     demo ? D.demoBox(demo, { onclick: () => D.showDemo(e, render) }) : h('p', { class: 'muted' }, 'Noch keine Animation hinterlegt.'),
-    h('button', { class: 'btn ghost', onclick: () => D.showDemo(e, render) }, demo ? 'Animation ändern' : 'Animation auswählen')));
+    h('button', { class: 'btn ghost', onclick: () => D.showDemo(e, render) }, demo ? 'Animation ändern' : 'Animation auswählen'),
+    h('button', { class: 'btn block', onclick: () => feedbackSheet(e, render) }, fbLabel(e))));
   const pts = hist.slice().reverse().map((x) => ({
     x: x.date,
     y: e.type === 'weight' ? Math.max(...workingSets(x.entry).map((s) => s.w || 0))
