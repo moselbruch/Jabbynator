@@ -21,14 +21,6 @@ const MINUTES = [[30, '30 Minuten'], [45, '45 Minuten'], [60, '60 Minuten'], [90
 const EQUIP = [['gym', 'Fitnessstudio', 'Geräte, Kabelzug, Hanteln'], ['dumbbells', 'Zuhause', 'Du wählst gleich aus, was du da hast'], ['bodyweight', 'Nur Körpergewicht', 'Ganz ohne Geräte']];
 const CARDIO = [['none', 'Kein Cardio'], ['after', 'Kurz nach dem Krafttraining', '10 bis 20 Minuten'], ['days', 'Eigene Cardio-Einheiten', 'z. B. Laufband, Rad, Schwimmen']];
 const PAINS = [['knee', 'Knie'], ['back', 'Unterer Rücken'], ['shoulder', 'Schulter'], ['elbow', 'Ellbogen / Handgelenk'], ['hip', 'Hüfte'], ['neck', 'Nacken']];
-const TXT = {
-  sex: { m: 'Mann', f: 'Frau' }, age: { u18: 'unter 18 Jahre', 18: '18–29 Jahre', 30: '30–44 Jahre', 45: '45–59 Jahre', 60: '60+ Jahre' },
-  goal: { tone: 'Straffen & formen (Muskelaufbau, definiert)' },
-  focus: { balanced: 'ausgewogen', chest_arms: 'Brust & Arme', vshape: 'Rücken & Schultern (V-Form)', legs: 'Beine', glutes: 'Po & Beine', core: 'Bauch & Taille', upper: 'Oberkörper & Haltung' },
-  phase: { pregnant: 'SCHWANGER: nur schwangerschaftsgeeignete Übungen, keine Bauchlage/Rückenlage ab 2. Trimester, kein Pressen, moderate Intensität', postpartum: 'Geburt in den letzten 12 Monaten: Beckenboden/Rektusdiastase beachten, sanft steigern' },
-  cardio: { none: 'kein Cardio', after: '10–20 Min Cardio nach dem Krafttraining', days: 'eigene Cardio-Einheiten einplanen' },
-  pain: Object.fromEntries(PAINS),
-};
 
 export function canUse() { return C.enabled && !!C.user; }
 
@@ -103,7 +95,7 @@ export function runPlanWizard() {
   }
   function extra() {
     openSheet('Plan mit KI', (close) => {
-      const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. Lieblingsübungen, keine Kniebeugen, Wettkampf im Mai' }, a.extra || '');
+      const ta = h('textarea', { class: 'text-input', rows: 3, maxlength: LIMITS.wishes, placeholder: 'z. B. Lieblingsübungen, keine Kniebeugen, Wettkampf im Mai' }, a.extra || '');
       return h('div', { class: 'stack' }, header('Sonst noch etwas?', 'Optional: Lieblingsübungen, Übungen, die du nicht magst, besondere Ziele.'), ta,
         h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
     });
@@ -111,37 +103,43 @@ export function runPlanWizard() {
   next();
 }
 
-// Profil als Text für die KI (funktioniert auch mit der bisherigen Server-Funktion)
 const haveOf = (a) => (a.equipment === 'gym' ? null : a.equipment === 'bodyweight' ? [] : (Array.isArray(a.home) ? a.home : ['db', 'bench']));
-function equipText(a) {
-  const have = haveOf(a);
-  if (!have) return null;
-  const names = have.map((t) => (CAT.HOME_EQUIP.find(([k]) => k === t) || [])[1]).filter(Boolean);
-  return `STRENG: Training zuhause. Vorhanden NUR: ${names.length ? names.join(', ') : 'nichts (nur Körpergewicht)'}. Keine Übung, die etwas anderes braucht (kein Kabelzug, keine Maschine${have.includes('bar') ? '' : ', keine Klimmzugstange'}${have.includes('bb') ? '' : ', keine Langhantel'}${have.includes('bench') ? '' : ', keine Bank'}). Nur Übungen aus der Liste der bekannten Übungen`;
-}
 
 const disliked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'down');
 const liked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'up');
-function feedbackText() {
-  const no = disliked().map((e) => `${e.name}${e.feedback.why ? ` (${e.feedback.why})` : ''}`);
-  const yes = liked().map((e) => e.name);
-  return [no.length ? `NICHT verwenden: ${no.join('; ')}` : null, yes.length ? `Mag gern: ${yes.join(', ')}` : null].filter(Boolean).join('. ') || null;
-}
+const newestFirst = (list) => list.slice().sort((x, y) => (y.feedback.at || 0) - (x.feedback.at || 0));
 
-function profileText(a) {
-  const parts = [
-    equipText(a),
-    feedbackText(),
-    `Person: ${TXT.sex[a.sex] || 'k. A.'}, ${TXT.age[a.age] || 'Alter k. A.'}`,
-    a.sex === 'f' && TXT.phase[a.phase] ? TXT.phase[a.phase] : null,
-    TXT.goal[a.goal] ? `Ziel genauer: ${TXT.goal[a.goal]}` : null,
-    `Schwerpunkt: ${TXT.focus[a.focus] || 'ausgewogen'}`,
-    `Cardio: ${TXT.cardio[a.cardio] || 'nach Ermessen'}`,
-    `Beschwerden: ${a.pains.length ? a.pains.map((p) => TXT.pain[p]).join(', ') + ' (schonende Alternativen wählen)' : 'keine'}`,
-    a.age === 'u18' ? 'Minderjährig: Technik vor Gewicht, keine Maximalversuche' : null,
-    a.extra ? `Wünsche: ${a.extra}` : null,
-  ];
-  return parts.filter(Boolean).join('. ').slice(0, 590);
+// Grenzen wie in der Edge Function generate-plan (LIMITS)
+export const LIMITS = { wishes: 600, name: 80, reason: 120, liked: 40, disliked: 40, known: 120 };
+
+/**
+ * Anfrage für die Edge Function generate-plan (Version 2): alle Angaben strukturiert.
+ * Sicherheitsangaben (Geschlecht, Alter, Schwangerschaft, Beschwerden) werden nie gekürzt;
+ * begrenzt werden nur Freitext, Bewertungen und Übungsliste. Den Prompt baut der Server.
+ */
+export function buildRequest(a, known = []) {
+  const location = a.equipment === 'gym' ? 'gym' : a.equipment === 'bodyweight' ? 'bodyweight' : 'home';
+  const no = newestFirst(disliked()).slice(0, LIMITS.disliked);
+  const noNames = new Set(no.map((e) => e.name.toLowerCase()));
+  const yes = newestFirst(liked()).filter((e) => !noNames.has(e.name.toLowerCase())).slice(0, LIMITS.liked);
+  return {
+    kind: 'training',
+    version: 2,
+    profile: {
+      sex: a.sex ?? null,
+      ageGroup: a.age ?? null,
+      pregnancy: a.sex === 'm' ? 'not_applicable' : (a.phase ?? null),
+      pains: Array.isArray(a.pains) ? a.pains.slice() : null,
+    },
+    training: { goal: a.goal ?? null, focus: a.focus ?? null, level: a.level ?? null, days: Array.isArray(a.days) ? a.days.slice() : null, minutes: a.minutes ?? null, cardio: a.cardio ?? null },
+    equipment: { location, home: location === 'home' ? (Array.isArray(a.home) ? a.home.slice() : ['db', 'bench']) : [] },
+    preferences: {
+      liked: yes.map((e) => e.name.slice(0, LIMITS.name)),
+      disliked: no.map((e) => ({ name: e.name.slice(0, LIMITS.name), reason: String(e.feedback.why || '').slice(0, LIMITS.reason) })),
+    },
+    wishes: String(a.extra || '').slice(0, LIMITS.wishes),
+    known: known.map((n) => String(n).slice(0, LIMITS.name)).slice(0, LIMITS.known),
+  };
 }
 
 async function generate(a) {
@@ -152,11 +150,16 @@ async function generate(a) {
     const have = haveOf(a);
     const no = new Set(disliked().map((e) => e.name.toLowerCase()));
     const known = (have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set([...liked(), ...Object.values(state.exercises)].map((e) => e.name))]).filter((n) => !no.has(n.toLowerCase()));
-    const equipment = a.equipment === 'gym' ? 'gym' : have.includes('db') ? 'dumbbells' : 'bodyweight';
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, equipment, goal: a.goal === 'tone' ? 'muscle' : a.goal, extra: profileText(a), known } });
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: buildRequest(a, known) });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
-      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      try {
+        const j = await error.context.json();
+        if (j.error) msg = j.error;
+        if (j.details && j.details.length && j.code !== 'MISSING_SAFETY_INFO') msg += ` (${j.details[0].message})`;
+        // Alte Server-Funktion kennt das neue Format noch nicht
+        if (!j.code && /mindestens einen Trainingstag/.test(j.error || '')) msg = 'Die KI-Funktion „generate-plan“ muss noch aktualisiert werden.';
+      } catch (e) { /* ignorieren */ }
       if (error.context && error.context.status === 404) msg = 'Die KI-Funktion „generate-plan“ ist noch nicht eingerichtet.';
       throw new Error(msg);
     }
@@ -282,3 +285,4 @@ export function restoreBackup() {
 // Für Tests: Vorschau direkt aus einer KI-Antwort öffnen.
 export const previewFromData = (data) => preview(normalize(data), {});
 export const _fit = (data, have) => fitPlan(normalize(data), have);
+export const PAIN_KEYS = PAINS.map(([k]) => k);
