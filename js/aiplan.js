@@ -3,7 +3,8 @@ import { h, openSheet, closeSheet, toast, confirmSheet } from './ui.js';
 import { state, save } from './store.js';
 import * as S from './store.js';
 import * as C from './cloud.js';
-import { fillDemos } from './demos.js';
+import { fillDemos, demoId } from './demos.js';
+import * as CAT from './catalog.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -17,7 +18,7 @@ const FOCUS_F = [['balanced', 'Ausgewogen', 'Ganzer Körper gleichmäßig'], ['g
 const PHASE_F = [['none', 'Nein'], ['pregnant', 'Ich bin schwanger'], ['postpartum', 'Geburt in den letzten 12 Monaten']];
 const LEVELS = [['beginner', 'Anfänger', 'unter 1 Jahr Training'], ['intermediate', 'Fortgeschritten', '1 bis 3 Jahre'], ['advanced', 'Erfahren', 'über 3 Jahre']];
 const MINUTES = [[30, '30 Minuten'], [45, '45 Minuten'], [60, '60 Minuten'], [90, '90 Minuten']];
-const EQUIP = [['gym', 'Fitnessstudio', 'Geräte, Kabelzug, Hanteln'], ['dumbbells', 'Zuhause mit Kurzhanteln', 'Kurzhanteln und Bank'], ['bodyweight', 'Nur Körpergewicht', 'evtl. Klimmzugstange']];
+const EQUIP = [['gym', 'Fitnessstudio', 'Geräte, Kabelzug, Hanteln'], ['dumbbells', 'Zuhause', 'Du wählst gleich aus, was du da hast'], ['bodyweight', 'Nur Körpergewicht', 'Ganz ohne Geräte']];
 const CARDIO = [['none', 'Kein Cardio'], ['after', 'Kurz nach dem Krafttraining', '10 bis 20 Minuten'], ['days', 'Eigene Cardio-Einheiten', 'z. B. Laufband, Rad, Schwimmen']];
 const PAINS = [['knee', 'Knie'], ['back', 'Unterer Rücken'], ['shoulder', 'Schulter'], ['elbow', 'Ellbogen / Handgelenk'], ['hip', 'Hüfte'], ['neck', 'Nacken']];
 const TXT = {
@@ -46,6 +47,7 @@ export function runPlanWizard() {
     { run: weekdays },
     { run: () => choice('Wie lange soll ein Training dauern?', MINUTES, 'minutes') },
     { run: () => choice('Wo trainierst du?', EQUIP, 'equipment') },
+    { when: () => a.equipment === 'dumbbells', run: homeEquip },
     { run: () => choice('Möchtest du Cardio im Plan?', CARDIO, 'cardio') },
     { run: pains },
     { run: extra },
@@ -76,6 +78,17 @@ export function runPlanWizard() {
         h('button', { class: 'btn primary block', onclick: () => { if (!a.days.length) return toast('Bitte mindestens einen Tag wählen'); close(); next(); } }, 'Weiter'));
     });
   }
+  function homeEquip() {
+    if (!Array.isArray(a.home)) a.home = ['db', 'bench'];
+    openSheet('Plan mit KI', (close) => {
+      const wrap = h('div', { class: 'stack' });
+      const draw = () => wrap.replaceChildren(...CAT.HOME_EQUIP.map(([v, label]) => h('button', { class: `btn block left choice ${a.home.includes(v) ? 'sel' : ''}`, onclick: () => { a.home = a.home.includes(v) ? a.home.filter((x) => x !== v) : [...a.home, v]; draw(); } },
+        h('span', { class: 'grow' }, label), a.home.includes(v) ? '✓' : '')));
+      draw();
+      return h('div', { class: 'stack' }, header('Was hast du zuhause?', 'Tippe alles an, was du hast. Die KI nimmt nur Übungen, die damit gehen. Übungen mit dem eigenen Körpergewicht sind immer möglich.'), wrap,
+        h('button', { class: 'btn primary block', onclick: () => { close(); next(); } }, 'Weiter'));
+    });
+  }
   function pains() {
     openSheet('Plan mit KI', (close) => {
       const wrap = h('div', { class: 'stack' });
@@ -99,8 +112,17 @@ export function runPlanWizard() {
 }
 
 // Profil als Text für die KI (funktioniert auch mit der bisherigen Server-Funktion)
+const haveOf = (a) => (a.equipment === 'gym' ? null : a.equipment === 'bodyweight' ? [] : (Array.isArray(a.home) ? a.home : ['db', 'bench']));
+function equipText(a) {
+  const have = haveOf(a);
+  if (!have) return null;
+  const names = have.map((t) => (CAT.HOME_EQUIP.find(([k]) => k === t) || [])[1]).filter(Boolean);
+  return `STRENG: Training zuhause. Vorhanden NUR: ${names.length ? names.join(', ') : 'nichts (nur Körpergewicht)'}. Keine Übung, die etwas anderes braucht (kein Kabelzug, keine Maschine${have.includes('bar') ? '' : ', keine Klimmzugstange'}${have.includes('bb') ? '' : ', keine Langhantel'}${have.includes('bench') ? '' : ', keine Bank'}). Nur Übungen aus der Liste der bekannten Übungen`;
+}
+
 function profileText(a) {
   const parts = [
+    equipText(a),
     `Person: ${TXT.sex[a.sex] || 'k. A.'}, ${TXT.age[a.age] || 'Alter k. A.'}`,
     a.sex === 'f' && TXT.phase[a.phase] ? TXT.phase[a.phase] : null,
     TXT.goal[a.goal] ? `Ziel genauer: ${TXT.goal[a.goal]}` : null,
@@ -118,15 +140,17 @@ async function generate(a) {
   openSheet('KI erstellt deinen Plan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
   try {
-    const known = [...new Set(Object.values(state.exercises).map((e) => e.name))];
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, goal: a.goal === 'tone' ? 'muscle' : a.goal, extra: profileText(a), known } });
+    const have = haveOf(a);
+    const known = have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set(Object.values(state.exercises).map((e) => e.name))];
+    const equipment = a.equipment === 'gym' ? 'gym' : have.includes('db') ? 'dumbbells' : 'bodyweight';
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { ...a, equipment, goal: a.goal === 'tone' ? 'muscle' : a.goal, extra: profileText(a), known } });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
       try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
       if (error.context && error.context.status === 404) msg = 'Die KI-Funktion „generate-plan“ ist noch nicht eingerichtet.';
       throw new Error(msg);
     }
-    const plan = normalize(data);
+    const plan = fitPlan(normalize(data), have);
     if (!plan.days.some((d) => !d.rest && d.exercises.length)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
     closeSheet();
     preview(plan, a);
@@ -134,6 +158,38 @@ async function generate(a) {
     closeSheet();
     toast(e.message || 'Fehler beim Erstellen');
   }
+}
+
+// Übungen, die mit der Ausstattung nicht gehen, gegen passende AZM-Übungen derselben Muskelgruppe tauschen.
+const NEEDS_GYM = /maschine|gerät|kabel|latzug|latziehen|multipresse|smith|beinpresse|beinstrecker|beinbeuger|butterfly|pec.?deck|hackenschmidt|t-bar|face.?pull/i;
+const GUESS = [[/brust|bank|fliegend|liegestütz|push/i, 'brust'], [/ruder|zug|klimm|lat|rücken|kreuzheb/i, 'ruecken'], [/schulter|seitheb|frontheb|press|shrug|nacken/i, 'schultern'],
+  [/curl|bizeps|trizeps|dip|kickback|french/i, 'arme'], [/knie|squat|bein|ausfall|lunge|hüft|glute|po|wade|step/i, 'beine'], [/bauch|crunch|plank|twist|stütz/i, 'bauch'], [/lauf|rad|cardio|seil|ruderger/i, 'cardio']];
+function fitPlan(plan, have) {
+  if (!have) return plan;
+  let changed = 0;
+  for (const d of plan.days) {
+    const used = new Set();
+    const orig = new Set(d.exercises.map((x) => { const id = demoId({ name: x.name }); return id && id.startsWith('azm:') ? id.slice(4) : null; }).filter(Boolean));
+    const out = [];
+    for (const x of d.exercises) {
+      const id = demoId({ name: x.name });
+      const nr = id && id.startsWith('azm:') ? id.slice(4) : null;
+      const c = nr && CAT.byNr(nr);
+      const ok = c ? CAT.fits(nr, have) : !NEEDS_GYM.test(x.name) && !(/klimmz|pull.?up|chin/i.test(x.name) && !have.includes('bar')) && !(/langhantel|sz-|sz /i.test(x.name) && !have.includes('bb'));
+      if (ok) { if (nr && used.has(nr)) continue; if (nr) used.add(nr); out.push(x); continue; }
+      const group = c ? c.group : (GUESS.find(([re]) => re.test(x.name)) || [])[1];
+      const pool = CAT.CATALOG.filter((k) => CAT.fits(k.nr, have) && !used.has(k.nr) && !orig.has(k.nr) && k.group === group);
+      const rep = (c && pool.find((k) => k.sub === c.sub)) || pool[0];
+      changed++;
+      if (!rep) continue;
+      used.add(rep.nr);
+      const targets = rep.type === x.type ? x.targets : rep.type === 'cardio' ? ['20-30 Min'] : rep.type === 'reps' ? ['12-15', '12-15', '12-15'] : x.targets;
+      out.push({ ...x, name: rep.name, type: rep.type, targets, note: `Statt „${x.name}“ (passt zu deiner Ausstattung). ${x.note || ''}`.trim().slice(0, 200) });
+    }
+    d.exercises = out;
+  }
+  plan.adjusted = changed;
+  return plan;
 }
 
 function normalize(data) {
@@ -159,6 +215,7 @@ function normalize(data) {
 function preview(plan, a) {
   openSheet(plan.name, (close) => h('div', { class: 'stack' },
     plan.summary && h('p', { class: 'small' }, plan.summary),
+    plan.adjusted ? h('p', { class: 'small ok' }, `✓ ${plan.adjusted} Übung${plan.adjusted > 1 ? 'en' : ''} an deine Ausstattung angepasst.`) : null,
     plan.days.map((d) => h('div', { class: `card inner stack ${d.rest ? 'muted' : ''}` },
       h('div', { class: 'row between' }, h('strong', {}, d.weekday), h('span', { class: 'small muted' }, d.rest ? 'Ruhetag' : d.name)),
       d.exercises.map((x) => h('div', { class: 'day-ex' }, h('div', {}, x.name),
@@ -211,3 +268,4 @@ export function restoreBackup() {
 
 // Für Tests: Vorschau direkt aus einer KI-Antwort öffnen.
 export const previewFromData = (data) => preview(normalize(data), {});
+export const _fit = (data, have) => fitPlan(normalize(data), have);

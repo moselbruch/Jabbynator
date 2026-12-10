@@ -110,3 +110,21 @@ export const CATALOG = [
 ].map(([nr, name, type, step, group, sub]) => ({ nr, name, type, step, group, sub }));
 
 export const byNr = (nr) => CATALOG.find((c) => c.nr === nr);
+
+// Was jede Übung an Ausstattung braucht (alle Einträge nötig). 'gym' = Gerät/Kabelzug, nur im Studio.
+const NEEDS = {
+  '01': 'gym', '02': 'gym', '03': 'gym', '04': 'gym', '05': 'db', '06': 'gym', '07': 'gym', '08': 'gym', '09': 'gym', '10': 'db bench',
+  '11': 'gym', '12': 'db', '13': 'bb', '14': 'gym', '15': 'gym', '16': 'gym', '17': 'gym', '18': 'gym', '19': '', '20': '',
+  '21': 'gym', '22': 'gym', '23': 'gym', '24': 'gym', '25': 'gym', '26': 'db', '27': 'tread', '28': 'cross', '29': 'bike', '30': 'bb bench',
+  '31': 'db bench', '32': 'db bench', '33': 'dip', '34': '', '35': 'bb', '36': 'bb', '37': 'db', '38': 'bb', '39': 'bb', '40': 'bb bench',
+  '41': 'gym', '42': 'gym', '43': 'bar', '44': 'gym', '45': 'bb', '46': 'gym', '47': 'gym', '48': 'gym', '49': 'bb', '50': 'db',
+  '51': 'db', '52': 'bb', '53': 'bb', '54': 'bb', '55': 'db', '56': 'db', '57': 'gym', '58': 'db bench', '59': 'gym', '60': 'bb bench',
+  '61': 'db', '62': 'db', '63': 'bb bench', '64': 'bench', '65': '', '66': '', '67': '', '68': '', '69': 'gym', '70': 'rower',
+  '71': 'rope', '72': 'db', '73': 'gym', '74': 'db', '75': 'kb', '76': 'bb', '77': 'db', '78': '', '79': 'gym', '80': 'db',
+  '81': 'gym', '82': 'db', '83': 'gym', '84': 'gym', '85': '', '86': 'bb bench', '87': 'db bench', '88': 'db bench', '89': 'bar', '90': 'bb',
+  '91': 'db', '92': 'gym', '93': 'bb', '94': 'db', '95': 'gym',
+};
+export const HOME_EQUIP = [['db', 'Kurzhanteln'], ['bench', 'Hantelbank'], ['bb', 'Langhantel / SZ-Stange'], ['bar', 'Klimmzugstange'], ['dip', 'Dip-Barren'], ['kb', 'Kettlebell'],
+  ['rope', 'Springseil'], ['tread', 'Laufband'], ['cross', 'Crosstrainer'], ['bike', 'Heimtrainer / Ergometer'], ['rower', 'Rudergerät']];
+/** Darf die Übung mit dieser Ausstattung gemacht werden? have = null → Fitnessstudio (alles). */
+export const fits = (nr, have) => !have || (NEEDS[nr] || '').split(' ').filter(Boolean).every((t) => have.includes(t));

@@ -153,7 +153,7 @@ const EFFORT: Record<string, string> = { quick: "schnell, max. 15 Minuten pro Ma
 const LABELS: Record<string, Record<string, string>> = {
   goal: { muscle: "Muskelaufbau", strength: "Maximalkraft", fatloss: "Fett verlieren, Muskeln erhalten", fitness: "Allgemeine Fitness und Gesundheit" },
   level: { beginner: "Anfänger (unter 1 Jahr Training)", intermediate: "Fortgeschritten (1 bis 3 Jahre)", advanced: "Erfahren (über 3 Jahre)" },
-  equipment: { gym: "Voll ausgestattetes Fitnessstudio", dumbbells: "Zuhause mit Kurzhanteln und Bank", bodyweight: "Nur Körpergewicht, evtl. Klimmzugstange" },
+  equipment: { gym: "Voll ausgestattetes Fitnessstudio", dumbbells: "Zuhause mit Kurzhanteln und Bank", bodyweight: "Nur Körpergewicht, keinerlei Geräte (keine Klimmzugstange)" },
 };
 
 Deno.serve(async (req) => {
@@ -223,7 +223,7 @@ Deno.serve(async (req) => {
     `Dauer pro Einheit: ca. ${Math.min(Math.max(Number(b.minutes) || 60, 20), 180)} Minuten`,
     `Ausstattung: ${LABELS.equipment[b.equipment || ""] || LABELS.equipment.gym}`,
     `Besonderheiten: ${(b.extra || "keine").slice(0, 600)}`,
-    `Bekannte Übungen des Nutzers: ${(b.known || []).slice(0, 80).map((n) => String(n).slice(0, 60)).join("; ") || "keine"}`,
+    `Bekannte bzw. erlaubte Übungen: ${(b.known || []).slice(0, 80).map((n) => String(n).slice(0, 60)).join("; ") || "keine"}`,
   ].join("\n");
 
   // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
