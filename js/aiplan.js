@@ -24,15 +24,41 @@ const PAINS = [['knee', 'Knie'], ['back', 'Unterer Rücken'], ['shoulder', 'Schu
 
 export function canUse() { return C.enabled && !!C.user; }
 
+// Feste Gründe der Übungsbewertung (👎). Kategorie = Schlüssel; nur diese Auswahl wird ausgewertet, nie der Freitext.
+// pain und forbidden sind verbindliche Ausschlüsse, alles andere gewöhnliche Präferenzen.
+export const FB_REASONS = [
+  ['equipment', 'Gerät fehlt / nicht verfügbar'], ['pain', 'Schmerzen / unangenehm'], ['forbidden', 'Darf ich nicht machen'],
+  ['dislike', 'Mag ich nicht'], ['too_hard', 'Zu schwer'], ['too_easy', 'Zu leicht'], ['technique', 'Technik unklar'],
+];
+export const EXCLUSION_KEYS = ['pain', 'forbidden'];
+/**
+ * Kategorie einer 👎-Bewertung. Neu (ab v1.67): feedback.reason = Schlüssel aus FB_REASONS.
+ * Alt (bis v1.66): nur feedback.why – zählt nur, wenn es exakt einer festen Auswahl entspricht.
+ * Eigener Text (ältere Daten: hat die Auswahl überschrieben) ist nicht sicher einzuordnen → 'unclassified'.
+ */
+export function feedbackCategory(fb) {
+  if (!fb || fb.v !== 'down') return null;
+  if (typeof fb.reason === 'string' && FB_REASONS.some(([k]) => k === fb.reason)) return fb.reason;
+  const hit = FB_REASONS.find(([, label]) => label === String(fb.why || '').trim());
+  return hit ? hit[0] : 'unclassified';
+}
+const reasonLabel = (k) => (FB_REASONS.find(([x]) => x === k) || [])[1] || '';
+
 export function runPlanWizard() {
   if (!canUse()) return toast('Bitte zuerst anmelden.');
-  const a = Object.assign({ sex: null, age: '30', goal: 'muscle', focus: 'balanced', phase: 'none', level: 'intermediate', days: ['Montag', 'Mittwoch', 'Freitag'], minutes: 60, equipment: 'gym', cardio: 'after', pains: [], extra: '' }, state.aiPlanAnswers || {});
+  // Sicherheitsangaben (Alter, Schwangerschaft/Geburt, Beschwerden) haben keine Vorgabe mehr. Gespeicherte Antworten
+  // werden nur angezeigt; bestätigt ist eine Angabe erst, wenn sie in diesem Durchgang angetippt wurde (a.confirmed).
+  const a = Object.assign({ sex: null, age: null, goal: 'muscle', focus: 'balanced', phase: null, level: 'intermediate', days: ['Montag', 'Mittwoch', 'Freitag'], minutes: 60, equipment: 'gym', cardio: 'after', pains: [], extra: '' }, state.aiPlanAnswers || {});
   if (!Array.isArray(a.pains)) a.pains = [];
+  a.confirmed = {};
+  const CONFIRM_KEY = { sex: 'sex', age: 'ageGroup', phase: 'pregnancy' };
   const isF = () => a.sex === 'f';
   const steps = [
     { run: () => choice('Bist du ein Mann oder eine Frau?', SEX, 'sex', 'Damit Übungsauswahl und Schwerpunkte passen.') },
     { run: () => choice('Wie alt bist du?', AGES, 'age') },
     { when: () => a.sex !== 'm', run: () => choice('Bist du schwanger oder hattest du kürzlich eine Geburt?', PHASE_F, 'phase', 'Dann plant die KI besonders schonend. Sprich das Training bitte mit deiner Ärztin oder Hebamme ab.') },
+    // Widerspruch aus alten Antworten (Mann + Schwangerschaft/Geburt) nicht still überschreiben, sondern nachfragen.
+    { when: () => a.sex === 'm' && (a.phase === 'pregnant' || a.phase === 'postpartum'), run: sexConflict },
     { run: () => choice('Was ist dein Ziel?', isF() ? GOALS_F : GOALS_M, 'goal') },
     { run: () => choice('Worauf soll der Schwerpunkt liegen?', isF() ? FOCUS_F : FOCUS_M, 'focus') },
     { run: () => choice('Wie viel Trainingserfahrung hast du?', LEVELS, 'level') },
@@ -55,7 +81,12 @@ export function runPlanWizard() {
   function choice(title, opts, key, hint) {
     if (!opts.some(([v]) => v === a[key])) a[key] = null;
     openSheet('Plan mit KI', (close) => h('div', { class: 'stack' }, header(title, hint),
-      opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => { a[key] = v; close(); next(); } },
+      opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => {
+        a[key] = v;
+        if (CONFIRM_KEY[key]) a.confirmed[CONFIRM_KEY[key]] = true;
+        if (key === 'equipment') { if (v === 'dumbbells') delete a.confirmed.equipment; else a.confirmed.equipment = true; }
+        close(); next();
+      } },
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
   function weekdays() {
@@ -71,26 +102,47 @@ export function runPlanWizard() {
     });
   }
   function homeEquip() {
-    if (!Array.isArray(a.home)) a.home = ['db', 'bench'];
-    openSheet('Plan mit KI', (close) => {
-      const wrap = h('div', { class: 'stack' });
-      const draw = () => wrap.replaceChildren(...CAT.HOME_EQUIP.map(([v, label]) => h('button', { class: `btn block left choice ${a.home.includes(v) ? 'sel' : ''}`, onclick: () => { a.home = a.home.includes(v) ? a.home.filter((x) => x !== v) : [...a.home, v]; draw(); } },
-        h('span', { class: 'grow' }, label), a.home.includes(v) ? '✓' : '')));
-      draw();
-      return h('div', { class: 'stack' }, header('Was hast du zuhause?', 'Tippe alles an, was du hast. Die KI nimmt nur Übungen, die damit gehen. Übungen mit dem eigenen Körpergewicht sind immer möglich.'), wrap,
-        h('button', { class: 'btn primary block', onclick: () => { close(); next(); } }, 'Weiter'));
-    });
-  }
-  function pains() {
+    // Keine Vorauswahl erfinden: ohne gespeicherte Liste ist nichts ausgewählt. „Nichts davon“ muss angetippt werden.
+    let list = Array.isArray(a.home) ? a.home.filter((v) => CAT.HOME_EQUIP.some(([k]) => k === v)) : [];
+    let noneTapped = false;
     openSheet('Plan mit KI', (close) => {
       const wrap = h('div', { class: 'stack' });
       const draw = () => wrap.replaceChildren(
-        h('button', { class: `btn block left choice ${!a.pains.length ? 'sel' : ''}`, onclick: () => { a.pains = []; draw(); } }, 'Keine Beschwerden'),
-        ...PAINS.map(([v, label]) => h('button', { class: `btn block left choice ${a.pains.includes(v) ? 'sel' : ''}`, onclick: () => { a.pains = a.pains.includes(v) ? a.pains.filter((x) => x !== v) : [...a.pains, v]; draw(); } },
+        ...CAT.HOME_EQUIP.map(([v, label]) => h('button', { class: `btn block left choice ${list.includes(v) ? 'sel' : ''}`, onclick: () => { list = list.includes(v) ? list.filter((x) => x !== v) : [...list, v]; noneTapped = false; draw(); } },
+          h('span', { class: 'grow' }, label), list.includes(v) ? '✓' : '')),
+        h('button', { class: `btn block left choice ${noneTapped ? 'sel' : ''}`, onclick: () => { list = []; noneTapped = true; draw(); } }, 'Nichts davon'));
+      draw();
+      return h('div', { class: 'stack' }, header('Was hast du zuhause?', 'Tippe alles an, was du hast, oder „Nichts davon“. Die KI nimmt nur Übungen, die damit gehen. Übungen mit dem eigenen Körpergewicht sind immer möglich.'), wrap,
+        h('button', { class: 'btn primary block', onclick: () => {
+          if (!list.length && !noneTapped) return toast('Bitte wähle deine Geräte oder „Nichts davon“.');
+          a.home = list.slice(); a.confirmed.equipment = true; close(); next();
+        } }, 'Weiter'));
+    });
+  }
+  function sexConflict() {
+    openSheet('Plan mit KI', (close) => h('div', { class: 'stack' },
+      header('Bitte kurz bestätigen', 'In deinen früheren Antworten ist eine Schwangerschaft oder Geburt gespeichert, jetzt hast du „Mann“ gewählt.'),
+      h('button', { class: 'btn block left choice', onclick: () => { a.phase = 'not_applicable'; a.confirmed.pregnancy = true; close(); next(); } },
+        h('span', { class: 'grow' }, h('div', {}, 'Ich bin ein Mann'), h('div', { class: 'small muted' }, 'Die alte Angabe wird gelöscht.'))),
+      h('button', { class: 'btn block left choice', onclick: () => { a.sex = null; a.confirmed = {}; i = 0; q = 0; close(); next(); } },
+        h('span', { class: 'grow' }, h('div', {}, 'Angaben korrigieren'), h('div', { class: 'small muted' }, 'Zurück zur ersten Frage.')))));
+  }
+  function pains() {
+    // „Keine Beschwerden“ ist nicht mehr vorausgewählt: Weiter erst nach Antippen von „Keine Beschwerden“
+    // oder mit mindestens einer angezeigten Beschwerde.
+    let noneTapped = false;
+    openSheet('Plan mit KI', (close) => {
+      const wrap = h('div', { class: 'stack' });
+      const draw = () => wrap.replaceChildren(
+        h('button', { class: `btn block left choice ${noneTapped ? 'sel' : ''}`, onclick: () => { a.pains = []; noneTapped = true; draw(); } }, 'Keine Beschwerden'),
+        ...PAINS.map(([v, label]) => h('button', { class: `btn block left choice ${a.pains.includes(v) ? 'sel' : ''}`, onclick: () => { a.pains = a.pains.includes(v) ? a.pains.filter((x) => x !== v) : [...a.pains, v]; noneTapped = false; draw(); } },
           h('span', { class: 'grow' }, label), a.pains.includes(v) ? '✓' : '')));
       draw();
       return h('div', { class: 'stack' }, header('Hast du Beschwerden oder alte Verletzungen?', 'Mehrere möglich. Die KI wählt dann schonende Übungen.'), wrap,
-        h('button', { class: 'btn primary block', onclick: () => { close(); next(); } }, 'Weiter'));
+        h('button', { class: 'btn primary block', onclick: () => {
+          if (!a.pains.length && !noneTapped) return toast('Bitte wähle „Keine Beschwerden“ oder deine Beschwerden.');
+          a.confirmed.pains = true; close(); next();
+        } }, 'Weiter'));
     });
   }
   function extra() {
@@ -103,14 +155,18 @@ export function runPlanWizard() {
   next();
 }
 
-const haveOf = (a) => (a.equipment === 'gym' ? null : a.equipment === 'bodyweight' ? [] : (Array.isArray(a.home) ? a.home : ['db', 'bench']));
+// Vorhandene Geräte: null = Studio (alles), [] = keine, Liste = zuhause. undefined = unklar → kein Plan, nichts raten.
+const LOCATION = { gym: 'gym', dumbbells: 'home', bodyweight: 'bodyweight' };
+const haveOf = (a) => (a.equipment === 'gym' ? null : a.equipment === 'bodyweight' ? [] : a.equipment === 'dumbbells' && Array.isArray(a.home) ? a.home : undefined);
 
 const disliked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'down');
+const excludedList = () => disliked().filter((e) => EXCLUSION_KEYS.includes(feedbackCategory(e.feedback)));
+const ordinaryDisliked = () => disliked().filter((e) => !EXCLUSION_KEYS.includes(feedbackCategory(e.feedback)));
 const liked = () => Object.values(state.exercises).filter((e) => e.feedback && e.feedback.v === 'up');
 const newestFirst = (list) => list.slice().sort((x, y) => (y.feedback.at || 0) - (x.feedback.at || 0));
 
 // Grenzen wie in der Edge Function generate-plan (LIMITS)
-export const LIMITS = { wishes: 600, name: 80, reason: 120, liked: 40, disliked: 40, known: 120 };
+export const LIMITS = { wishes: 600, name: 80, reason: 120, liked: 40, disliked: 40, known: 120, exclusions: 200 };
 
 /**
  * Anfrage für die Edge Function generate-plan (Version 2): alle Angaben strukturiert.
@@ -118,24 +174,38 @@ export const LIMITS = { wishes: 600, name: 80, reason: 120, liked: 40, disliked:
  * begrenzt werden nur Freitext, Bewertungen und Übungsliste. Den Prompt baut der Server.
  */
 export function buildRequest(a, known = []) {
-  const location = a.equipment === 'gym' ? 'gym' : a.equipment === 'bodyweight' ? 'bodyweight' : 'home';
-  const no = newestFirst(disliked()).slice(0, LIMITS.disliked);
-  const noNames = new Set(no.map((e) => e.name.toLowerCase()));
+  // Ort: fehlend bleibt null, unbekannte Werte gehen unverändert an den Server (wird dort abgelehnt) – nie „zuhause“ raten.
+  const location = a.equipment == null ? null : (LOCATION[a.equipment] ?? String(a.equipment));
+  // Verbindliche Ausschlüsse vollständig (keine 40er-Grenze); gewöhnliche 👎: nicht einordenbare zuerst, dann neueste.
+  const excl = excludedList();
+  const ordinary = newestFirst(ordinaryDisliked());
+  const no = [...ordinary.filter((e) => feedbackCategory(e.feedback) === 'unclassified'), ...ordinary.filter((e) => feedbackCategory(e.feedback) !== 'unclassified')].slice(0, LIMITS.disliked);
+  const noNames = new Set([...excl, ...disliked()].map((e) => e.name.toLowerCase()));
   const yes = newestFirst(liked()).filter((e) => !noNames.has(e.name.toLowerCase())).slice(0, LIMITS.liked);
+  const c = a.confirmed || {};
+  // Mann + gespeicherte Schwangerschaft/Geburt: Wert unverändert schicken (Server meldet Widerspruch), nicht still ändern.
+  const stalePhase = a.phase === 'pregnant' || a.phase === 'postpartum';
   return {
     kind: 'training',
     version: 2,
     profile: {
       sex: a.sex ?? null,
       ageGroup: a.age ?? null,
-      pregnancy: a.sex === 'm' ? 'not_applicable' : (a.phase ?? null),
+      pregnancy: a.sex === 'm' ? (stalePhase ? a.phase : 'not_applicable') : (a.phase ?? null),
       pains: Array.isArray(a.pains) ? a.pains.slice() : null,
     },
+    // true nur, wenn die Angabe in diesem Fragebogen-Durchgang angetippt wurde (siehe runPlanWizard).
+    confirmed: { sex: c.sex === true, ageGroup: c.ageGroup === true, pregnancy: c.pregnancy === true, pains: c.pains === true, equipment: c.equipment === true },
     training: { goal: a.goal ?? null, focus: a.focus ?? null, level: a.level ?? null, days: Array.isArray(a.days) ? a.days.slice() : null, minutes: a.minutes ?? null, cardio: a.cardio ?? null },
-    equipment: { location, home: location === 'home' ? (Array.isArray(a.home) ? a.home.slice() : ['db', 'bench']) : [] },
+    equipment: { location, home: location === 'home' ? (Array.isArray(a.home) ? a.home.slice() : null) : [] },
+    exclusions: excl.map((e) => ({ name: e.name.slice(0, LIMITS.name), category: feedbackCategory(e.feedback) })),
     preferences: {
       liked: yes.map((e) => e.name.slice(0, LIMITS.name)),
-      disliked: no.map((e) => ({ name: e.name.slice(0, LIMITS.name), reason: String(e.feedback.why || '').slice(0, LIMITS.reason) })),
+      disliked: no.map((e) => {
+        const cat = feedbackCategory(e.feedback);
+        const reason = e.feedback.note || reasonLabel(e.feedback.reason) || e.feedback.why || '';
+        return { name: e.name.slice(0, LIMITS.name), reason: String(reason).slice(0, LIMITS.reason), category: cat };
+      }),
     },
     wishes: String(a.extra || '').slice(0, LIMITS.wishes),
     known: known.map((n) => String(n).slice(0, LIMITS.name)).slice(0, LIMITS.known),
@@ -143,11 +213,13 @@ export function buildRequest(a, known = []) {
 }
 
 async function generate(a) {
-  state.aiPlanAnswers = a; save({ silent: true });
+  const { confirmed, ...keep } = a; // Bestätigungen gelten nur für diesen Durchgang und werden nicht gespeichert
+  state.aiPlanAnswers = keep; save({ silent: true });
+  const have = haveOf(a);
+  if (have === undefined) return toast('Bitte beantworte die Fragen zur Ausstattung noch einmal.');
   openSheet('KI erstellt deinen Plan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
   try {
-    const have = haveOf(a);
     const no = new Set(disliked().map((e) => e.name.toLowerCase()));
     const known = (have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set([...liked(), ...Object.values(state.exercises)].map((e) => e.name))]).filter((n) => !no.has(n.toLowerCase()));
     const { data, error } = await C.client.functions.invoke('generate-plan', { body: buildRequest(a, known) });
@@ -156,7 +228,7 @@ async function generate(a) {
       try {
         const j = await error.context.json();
         if (j.error) msg = j.error;
-        if (j.details && j.details.length && j.code !== 'MISSING_SAFETY_INFO') msg += ` (${j.details[0].message})`;
+        if (j.details && j.details.length && j.code !== 'MISSING_SAFETY_INFO' && j.code !== 'CLIENT_OUTDATED') msg += ` (${j.details[0].message})`;
         // Alte Server-Funktion kennt das neue Format noch nicht
         if (!j.code && /mindestens einen Trainingstag/.test(j.error || '')) msg = 'Die KI-Funktion „generate-plan“ muss noch aktualisiert werden.';
       } catch (e) { /* ignorieren */ }

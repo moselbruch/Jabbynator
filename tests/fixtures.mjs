@@ -2,8 +2,10 @@
 export const adult = () => ({
   kind: 'training', version: 2,
   profile: { sex: 'm', ageGroup: '30', pregnancy: 'not_applicable', pains: [] },
+  confirmed: { sex: true, ageGroup: true, pregnancy: true, pains: true, equipment: true },
   training: { goal: 'muscle', focus: 'balanced', level: 'intermediate', days: ['Montag', 'Mittwoch', 'Freitag'], minutes: 60, cardio: 'after' },
   equipment: { location: 'gym', home: [] },
+  exclusions: [],
   preferences: { liked: [], disliked: [] },
   wishes: '',
   known: ['Bankdrücken (Langhantel)', 'Latzug, breiter Griff'],

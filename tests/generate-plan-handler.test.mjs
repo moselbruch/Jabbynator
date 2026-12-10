@@ -75,21 +75,23 @@ test('Tageslimit: 429 ohne KI-Aufruf', async () => {
   assert.equal(anthropic.calls.length, 0);
 });
 
-test('alte App v1.65: Anfrage funktioniert weiter (1 KI-Aufruf), Beschwerden strukturiert im Prompt', async () => {
+// Geändert in Phase 2.1.1: Alte Anfragen werden nicht mehr übersetzt. Die alte App hat die Heim-Ausstattung
+// (Kurzhanteln + Bank) vorausgewählt und kann keine ausdrückliche Bestätigung nachweisen.
+test('alte App v1.65: 426 CLIENT_OUTDATED mit Bitte um Neuladen, kein KI-Aufruf', async () => {
   const r = await call(legacyV165());
-  assert.equal(r.status, 200);
-  assert.equal(anthropic.calls.length, 1);
-  const content = anthropic.calls[0].messages[0].content;
-  assert.match(content, /<sicherheitsprofil verbindlich="ja">[\s\S]*Knie[\s\S]*<\/sicherheitsprofil>/);
-  assert.match(content, /Vorhanden NUR: Kurzhanteln, Hantelbank, Widerstandsbänder/);
+  assert.equal(r.status, 426);
+  assert.equal(r.json.code, 'CLIENT_OUTDATED');
+  assert.match(r.json.error, /neu .*beantworte die Fragen/);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  assert.equal(anthropic.calls.length, 0);
+  assert.equal(supa.usage, 0);
 });
 
-test('alte App ohne Beschwerden-Feld: 422 mit Hinweis zum Neuladen, kein KI-Aufruf', async () => {
+test('alte App ohne Beschwerden-Feld: ebenfalls CLIENT_OUTDATED, kein KI-Aufruf', async () => {
   const b = legacyV165(); delete b.pains;
   const r = await call(b);
-  assert.equal(r.status, 422);
-  assert.equal(r.json.code, 'MISSING_SAFETY_INFO');
-  assert.match(r.json.error, /neu laden/);
+  assert.equal(r.status, 426);
+  assert.equal(r.json.code, 'CLIENT_OUTDATED');
   assert.equal(anthropic.calls.length, 0);
 });
 

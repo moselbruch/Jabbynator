@@ -190,27 +190,25 @@ test('Steuerzeichen und Unicode-Zeilentrenner werden entfernt', () => {
   assert.equal(mod.dataText('a\u0000b c\r\nd   e'), 'a b c d e');
 });
 
-test('alte App (v1.65): flache Anfrage wird übersetzt, Sicherheitsangaben strukturiert übernommen', () => {
-  const { input, prompt } = promptFor(legacyV165());
-  assert.equal(input.source, 'legacy');
-  assert.deepEqual(input.profile, { sex: 'f', ageGroup: '30', pregnancy: 'none', pains: ['knee'] });
-  assert.deepEqual(input.equipment, { location: 'home', home: ['db', 'bench', 'band'] });
-  assert.match(sectionOf(prompt, 'sicherheitsprofil'), /Knie/);
-  // "bodyweight" der alten App: strengste Annahme, keine Geräte
-  const bw = { ...legacyV165(), equipment: 'bodyweight' };
-  assert.deepEqual(validate(bw).input.equipment, { location: 'bodyweight', home: [] });
+// Geändert in Phase 2.1.1 (vorher: Übersetzung alter Anfragen). Gründe: alte App wählte Kurzhanteln + Bank vor,
+// unbekannte Ausstattung wurde dort zu „zuhause“, ausdrückliche Bestätigungen sind nicht nachweisbar.
+test('alte App (v1.65): wird nicht übersetzt, sondern mit CLIENT_OUTDATED abgelehnt – auch „bodyweight“ und ungültige Werte', () => {
+  for (const b of [legacyV165(), { ...legacyV165(), equipment: 'bodyweight' }, { ...legacyV165(), equipment: 'garage' }, { ...legacyV165(), home: undefined }]) {
+    const v = validate(b);
+    assert.equal(v.ok, false);
+    assert.equal(v.status, 426);
+    assert.equal(v.code, 'CLIENT_OUTDATED');
+    assert.match(v.error, /neu/);
+  }
 });
 
-test('alte App ohne Sicherheitsfelder wird abgelehnt (keine unsichere Standardannahme)', () => {
-  for (const k of ['pains', 'age', 'sex', 'phase']) {
+test('unvollständige alte Anfragen: immer CLIENT_OUTDATED, nie eine Standardannahme', () => {
+  for (const k of ['pains', 'age', 'sex', 'phase', 'equipment', 'home']) {
     const b = legacyV165(); delete b[k];
-    const v = validate(b);
-    assert.equal(v.ok, false, k);
-    assert.equal(v.code, 'MISSING_SAFETY_INFO', k);
-    assert.match(v.error, /neu laden/);
+    assert.equal(validate(b).code, 'CLIENT_OUTDATED', k);
   }
-  // sehr alte Anfrage nur mit Tagen
-  assert.equal(validate({ days: ['Montag'], goal: 'muscle' }).code, 'MISSING_SAFETY_INFO');
+  assert.equal(validate({ days: ['Montag'], goal: 'muscle' }).code, 'CLIENT_OUTDATED');
+  assert.equal(validate({}).code, 'CLIENT_OUTDATED');
 });
 
 test('👎-Übungen werden aus der Übungsliste entfernt', () => {

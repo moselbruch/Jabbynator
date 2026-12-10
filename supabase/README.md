@@ -8,9 +8,9 @@
 6. Erinnerungen: Edge Function `reminders` anlegen (Inhalt von `functions/reminders/index.ts`), in ihren Einstellungen „Verify JWT“ ausschalten. Danach `reminders.sql` im SQL Editor ausführen (legt Zeitplan alle 15 Minuten an).
 7. Sicherheit, KI-Übersicht, automatische Sicherung: `update-security-backup.sql` im SQL Editor ausführen.
 
-## Hinweis ab App-Version 1.66 (KI-Trainingsplan, Phase 2.1)
+## Hinweis ab App-Version 1.67 (KI-Trainingsplan, Phase 2.1 und 2.1.1)
 
-Die App schickt das Profil für den KI-Trainingsplan jetzt strukturiert. Deshalb **zuerst** die Edge Function `generate-plan` mit dem neuen Inhalt von `functions/generate-plan/index.ts` aktualisieren, **danach** die neue App-Version veröffentlichen. Die neue Funktion versteht auch noch Anfragen älterer App-Versionen (bis 1.65); fehlen dort Sicherheitsangaben, lehnt sie ab und bittet ums Neuladen der App.
+Die App schickt das Profil für den KI-Trainingsplan strukturiert, mit Bestätigungen und verbindlichen Übungsausschlüssen (ab App 1.67). Die neue Funktion lehnt Anfragen älterer App-Versionen (bis 1.65) ab und bittet darum, die App neu zu laden und die Fragen noch einmal zu beantworten (deren Angaben sind nicht sicher rekonstruierbar). Deshalb **beides kurz nacheinander** veröffentlichen: zuerst die neue App-Version (Merge), **direkt danach** die Edge Function `generate-plan` mit dem neuen Inhalt von `functions/generate-plan/index.ts` aktualisieren. In der kurzen Zeit dazwischen meldet die neue App „Die KI-Funktion „generate-plan“ muss noch aktualisiert werden“, ohne KI-Aufruf.
 
-Lokale Tests (ohne Netz, ohne echte KI-Aufrufe, Node.js ab 22.18): im Hauptordner `npm test`.
+Lokale Tests (ohne Netz, ohne echte KI-Aufrufe, Node.js ab 22.18): im Hauptordner `npm test`. Fragebogen im Browser (Chromium + Playwright nötig): `npm run test:ui`.
 
