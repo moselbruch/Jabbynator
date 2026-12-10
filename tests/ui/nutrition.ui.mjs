@@ -94,6 +94,7 @@ await scenario('KI-Ernährungsplan: altes Profil ohne Sicherheitsangaben → ers
 await scenario('KI-Ernährungsplan: Bestätigung, berechnete statt eigener Ziele, Anfrage Version 2', (p) => { window.fresh({ profile: p, targets: { kcal: 1500, protein: 120, carbs: null, fat: null, source: 'manual' } }); window.M.runWizard(); }, { ...PROF, safety: NONE }, async ({ page, sheet, tap, tapStart, title, requests }) => {
   assert.match(await title(), /Stimmen deine Angaben noch/);
   await tap('Ja, stimmt');
+  await tapStart('Nein'); // Phase 3.2: Frage nach Lebensmittelallergie
   await tapStart('Ich esse alles'); await tapStart('4 Mahlzeiten'); await tapStart('Normal');
   assert.match(await sheetText(sheet), /nicht deine eigenen Tagesziele/);
   await tapStart('Plan erstellen');

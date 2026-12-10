@@ -228,11 +228,14 @@ export function validateTrainingRequest(body: unknown): Validation {
     pregnancy = enumField(p.pregnancy, PREGNANCY, "profile.pregnancy", "Angabe zu Schwangerschaft/Geburt", issues, true);
     if (pregnancy) unconfirmed("profile.pregnancy", "pregnancy", "Angabe zu Schwangerschaft/Geburt");
   } else if (sex === "m") {
-    // Kein stilles Überschreiben: eine gespeicherte Schwangerschafts-/Geburtsangabe bei „Mann“ ist ein Widerspruch,
-    // den die Person in der App ausdrücklich auflösen muss.
+    // Das Geschlechtsfeld ist kein Nachweis für den Schwangerschaftsstatus (Phase 3.2): Eine in diesem Durchgang
+    // ausdrücklich bestätigte Schwangerschaft/Geburt gilt auch bei „Mann“. Eine nur gespeicherte, unbestätigte Angabe
+    // ist ein Widerspruch, den die Person in der App auflösen muss – sie wird weder verworfen noch still übernommen.
     if (!has(p.pregnancy) || p.pregnancy === "none" || p.pregnancy === "not_applicable") pregnancy = "not_applicable";
-    else if (p.pregnancy === "pregnant" || p.pregnancy === "postpartum") issues.push({ field: "profile.pregnancy", code: "contradiction", message: "Schwangerschaft/Geburt ist bei „Mann“ angegeben. Bitte Angaben neu bestätigen." });
-    else issues.push({ field: "profile.pregnancy", code: "invalid", message: "Angabe zu Schwangerschaft/Geburt: ungültiger Wert." });
+    else if (p.pregnancy === "pregnant" || p.pregnancy === "postpartum") {
+      if (isObj(c.confirmed) && cf.pregnancy === true) pregnancy = p.pregnancy;
+      else issues.push({ field: "profile.pregnancy", code: "contradiction", message: "Schwangerschaft/Geburt ist gespeichert, aber nicht bestätigt. Bitte Angaben neu bestätigen." });
+    } else issues.push({ field: "profile.pregnancy", code: "invalid", message: "Angabe zu Schwangerschaft/Geburt: ungültiger Wert." });
   }
   // null/fehlend = Frage nicht beantwortet; [] = ausdrücklich „Keine Beschwerden“ (nur mit Bestätigung)
   const pains = keyList(p.pains, Object.keys(PAINS), "profile.pains", "Beschwerden", issues, { safety: true, required: true });
@@ -364,7 +367,7 @@ export function assessSafety(input: TrainingInput): Safety {
   const p = input?.profile;
   if (!p || !SEX[p.sex]) issues.push({ field: "profile.sex", code: "missing_safety", message: "Geschlecht fehlt." });
   if (!p || !AGE[p.ageGroup]) issues.push({ field: "profile.ageGroup", code: "missing_safety", message: "Altersgruppe fehlt." });
-  if (!p || !(p.sex === "m" ? p.pregnancy === "not_applicable" : PREGNANCY.includes(p.pregnancy))) issues.push({ field: "profile.pregnancy", code: "missing_safety", message: "Angabe zu Schwangerschaft/Geburt fehlt oder passt nicht." });
+  if (!p || !(p.sex === "m" ? ["not_applicable", "pregnant", "postpartum"].includes(p.pregnancy) : PREGNANCY.includes(p.pregnancy))) issues.push({ field: "profile.pregnancy", code: "missing_safety", message: "Angabe zu Schwangerschaft/Geburt fehlt oder passt nicht." });
   if (!p || !Array.isArray(p.pains) || p.pains.some((x) => !PAINS[x])) issues.push({ field: "profile.pains", code: "missing_safety", message: "Angabe zu Beschwerden fehlt." });
   if (issues.length) return reject(422, issues);
 
@@ -372,8 +375,8 @@ export function assessSafety(input: TrainingInput): Safety {
   const lines = [
     `Geschlecht: ${SEX[p.sex]}`,
     `Alter: ${AGE[p.ageGroup]}`,
-    p.sex === "m" ? "Schwangerschaft/Geburt: nicht zutreffend"
-      : flags.pregnant ? SAFETY_TEXT.pregnant
+    flags.pregnant ? SAFETY_TEXT.pregnant
+      : p.sex === "m" && !flags.postpartum ? "Schwangerschaft/Geburt: nicht zutreffend"
       : flags.postpartum ? SAFETY_TEXT.postpartum
       : "Schwangerschaft/Geburt in den letzten 12 Monaten: nein (Angabe der Nutzerin)",
     flags.minor ? SAFETY_TEXT.minor : null,
@@ -499,6 +502,11 @@ export const SAFETY_LABELS: Record<string, string> = {
   medical: 'Erkrankung oder ärztliche Vorgabe zur Ernährung',
 };
 
+// Lebensmittelallergien werden nicht als gewöhnliche Wünsche behandelt (Phase 3.2): Erwähnt ein Freitext eine Allergie,
+// wird er nicht an die KI geschickt, sondern in der App gezielt nachgefragt. Einfache Wortsuche, keine Allergenprüfung.
+export const ALLERGY_PATTERN = /allerg|anaphyla/i;
+export const mentionsAllergy = (text: unknown): boolean => typeof text === 'string' && ALLERGY_PATTERN.test(text);
+
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 const de = (n: number) => String(n).replace('.', ',');
@@ -578,7 +586,7 @@ export function checkTargets(t: unknown, mode: string): { ok: boolean; issues: N
       continue;
     }
     if (!isNum(v)) issues.push({ field: k, code: 'invalid', message: `${names[k]}: keine gültige Zahl.` });
-    else if (v < 0) issues.push({ field: k, code: 'negative', message: `${names[k]}: darf nicht negativ sein.` });
+    else if (v < 0 || Object.is(v, -0)) issues.push({ field: k, code: 'negative', message: `${names[k]}: darf nicht negativ sein.` });
     else if (v > (k === 'kcal' ? L.kcal.max : L.grams.max)) issues.push({ field: k, code: 'out_of_range', message: `${names[k]}: Wert ist zu groß.` });
   }
   if (!issues.length && !(t.kcal > 0)) issues.push({ field: 'kcal', code: 'invalid', message: 'Kalorien: Wert muss größer als 0 sein.' });
@@ -662,6 +670,8 @@ const MEAL_ERRORS: Record<string, string> = {
   NOT_SUPPORTED: "Für deine Situation erstellt AZM keinen automatischen Ernährungsplan. Bitte lass dich fachlich beraten.",
   GOAL_NOT_ALLOWED: "Für dieses Ziel erstellt AZM keinen automatischen Ernährungsplan. Möglich ist „Gewicht halten“.",
   TARGET_TOO_LOW: "Das berechnete Kalorienziel wäre für eine automatische Planung zu niedrig.",
+  FOOD_ALLERGY: "Bei Lebensmittelallergien erstellt AZM vorerst keinen KI-Ernährungsplan, weil Zutaten noch nicht zuverlässig auf Allergene geprüft werden.",
+  ALLERGY_IN_TEXT: "Allergien bitte nicht als Wunsch eintragen. Bitte beantworte die Frage zu Lebensmittelallergien in der App.",
   MACROS_INCONSISTENT: "Für deine Angaben lässt sich kein stimmiges automatisches Ziel berechnen.",
 };
 export type MealInput = { targets: { kcal: number; protein: number; carbs: number; fat: number }; diet: string; meals: number; effort: string; extra: string };
@@ -678,6 +688,12 @@ export function validateMealRequest(body: unknown): MealValidation {
 
   const a = assessNutrition(body.profile, body.safety);
   if (!a.ok) return fail(a.code === "INVALID_INPUT" ? 400 : 422, a.code, a.reasons, a.alternatives || []);
+
+  // Lebensmittelallergien (Phase 3.2): ausdrücklich beantwortet, sonst kein Plan. Mit Allergie vorerst kein KI-Plan,
+  // weil es keine zuverlässige Zutaten- und Allergenprüfung gibt. Freitext mit Allergie-Erwähnung geht nicht an die KI.
+  if (typeof body.foodAllergy !== "boolean") return fail(422, "MISSING_SAFETY_INFO", [{ field: "foodAllergy", code: "missing_safety", message: "Angabe zu Lebensmittelallergien fehlt." }]);
+  if (body.foodAllergy) return fail(422, "FOOD_ALLERGY", [{ field: "foodAllergy", code: "special_case", message: "Lebensmittelallergie angegeben." }]);
+  if (mentionsAllergy(body.extra)) return fail(422, "ALLERGY_IN_TEXT", [{ field: "extra", code: "allergy_in_text", message: "Der Wunschtext erwähnt eine Allergie." }]);
 
   const issues: NIssue[] = [];
   const diet = enumField(body.diet, Object.keys(DIET), "diet", "Ernährungsform", issues as Issue[]);
@@ -703,7 +719,7 @@ export function buildMealPrompt(m: MealInput): string {
     `Ernährungsform: ${DIET[m.diet]}`,
     `Mahlzeiten pro Tag: ${m.meals} (Frühstück, Mittag, Abend, Rest als Snacks)`,
     `Kochaufwand: ${EFFORT[m.effort]}`,
-    `Abneigungen/Allergien/Wünsche: ${m.extra || "keine"}`,
+    `Abneigungen/Unverträglichkeiten/Wünsche: ${m.extra || "keine"}`,
   ].join("\n");
 }
 
@@ -778,7 +794,7 @@ Regeln:
 - Jeder Tag trifft die Zielwerte möglichst genau (Kalorien ±5 %, Eiweiß mindestens das Ziel).
 - Alltagstaugliche Gerichte mit Zutaten aus deutschen Supermärkten, Zutaten über die Woche wiederverwenden (kurze Einkaufsliste).
 - Abwechslung über die Woche, Mengen in Gramm roh/ungekocht, Nährwerte nach üblichen Tabellen (BLS, USDA).
-- Ernährungsform, Abneigungen und Allergien strikt beachten. Kochaufwand beachten.
+- Ernährungsform, Abneigungen und Unverträglichkeiten beachten. Kochaufwand beachten. Behaupte nie, dass ein Gericht oder der Plan allergenfrei ist.
 - Keine medizinischen Aussagen. Antworte nur mit dem verlangten JSON, alles auf Deutsch.`;
 const DIET: Record<string, string> = {
   all: "isst alles", nopork: "isst alles außer Schweinefleisch (halal-freundlich)", pesc: "pescetarisch",
@@ -858,7 +874,6 @@ async function handle(req: Request): Promise<Response> {
       `Gericht: ${String(b.title || "Mahlzeit").slice(0, 100)}`,
       `Zutaten (für 1 Portion):\n${recipeItems}`,
       b.prep ? `Bisherige Kurzanleitung: ${String(b.prep).slice(0, 300)}` : "",
-      b.sleeve ? "Hinweis: für Schlauchmagen – weich garen, gut kaubar, nichts Frittiertes." : "",
     ].filter(Boolean).join("\n");
   }
 

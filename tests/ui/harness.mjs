@@ -13,10 +13,12 @@ const PAGE = `<!doctype html><meta charset="utf-8"><div id="sheet" hidden></div>
   const C = await import('/js/cloud.js'); await C.init();
   window.AI = await import('/js/aiplan.js'); window.S = await import('/js/store.js');
   window.F = await import('/js/nutrition.js'); window.M = await import('/js/mealplan.js'); window.NR = await import('/js/nutrition-rules.js');
+  window.HC = await import('/js/health-consistency.js');
   // Leerer Ernährungszustand für Tests (st überschreibt einzelne Felder)
   window.fresh = (st) => {
     window.S.state.nutrition = { profile: null, targets: null, log: [], favorites: [] };
     window.S.state.bodyweight = []; window.S.state.aiPlanAnswers = null; window.S.state.mealPlanAnswers = null;
+    window.S.state.mealPlan = null; delete window.S.state.healthHistory; // ab Phase 3.2
     Object.assign(window.S.state.nutrition, st || {});
   };
   window.ready = true;

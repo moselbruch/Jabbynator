@@ -28,7 +28,8 @@ const invalid = [
   ['fehlende Beschwerden-Angabe', (b) => { delete b.profile.pains; }, 422, 'MISSING_SAFETY_INFO'],
   ['fehlende Altersgruppe', (b) => { b.profile.ageGroup = null; }, 422, 'MISSING_SAFETY_INFO'],
   ['Frau ohne Schwangerschafts-Angabe', (b) => { b.profile.sex = 'f'; b.profile.pregnancy = null; }, 422, 'MISSING_SAFETY_INFO'],
-  ['Mann + schwanger', (b) => { b.profile.pregnancy = 'pregnant'; }, 422, 'CONTRADICTION'],
+  // Geändert in Phase 3.2: nur unbestätigt ein Widerspruch (bestätigt wird die Angabe berücksichtigt, siehe health-consistency.test)
+  ['Mann + schwanger (unbestätigt)', (b) => { b.profile.pregnancy = 'pregnant'; b.confirmed.pregnancy = false; }, 422, 'CONTRADICTION'],
   ['doppelter Wochentag', (b) => { b.training.days = ['Montag', 'Montag']; }, 400, 'INVALID_INPUT'],
   ['zu langer Wunsch', (b) => { b.wishes = 'x'.repeat(601); }, 400, 'INVALID_INPUT'],
 ];
@@ -111,6 +112,7 @@ test('Ernährungsplan (Version 2, Ziele vom Server) und Kochanleitung: je 1 KI-A
   // Geändert in Phase 3.1: Ernährungsplan nur noch mit Version 2 (Angaben aus dem Bedarfsrechner, Ziele rechnet der Server).
   let r = await call({ kind: 'meal', version: 2, profile: { sex: 'm', age: 30, height: 180, weight: 80, activity: 'sitting', sessions: 3, goal: 'keep' },
     safety: { pregnant: false, breastfeeding: false, bariatric: false, eatingDisorder: false, medical: false, confirmed: true },
+    foodAllergy: false, // ab Phase 3.2 Pflicht
     diet: 'veg', meals: 4, effort: 'quick', extra: 'keine Pilze', targets: { kcal: 2200, protein: 140, carbs: 250, fat: 70 } });
   assert.equal(r.status, 200);
   assert.match(anthropic.calls[0].messages[0].content, /^Erstelle meinen Ernährungsplan\.\nZielwerte pro Tag: 2320 kcal, 160 g Eiweiß, 258 g Kohlenhydrate, 72 g Fett\n/);

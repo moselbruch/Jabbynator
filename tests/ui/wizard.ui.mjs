@@ -41,7 +41,7 @@ await scenario('Mann + gespeicherte Schwangerschaft: Rückfrage, dann „nicht z
   assert.deepEqual(await selected(), ['30 bis 44'], 'eigene gespeicherte Antwort wird nur angezeigt');
   await tapStart('30 bis 44');
   assert.match(await title(), /bestätigen/, 'Widerspruch wird nachgefragt');
-  await tapStart('Ich bin ein Mann');
+  await tapStart('Nein, trifft nicht zu'); // Phase 3.2: neutrale Antwort statt „Ich bin ein Mann“ (Geschlecht ist kein Nachweis)
   await tapStart('Muskelaufbau'); await tapStart('Ausgewogen'); await tapStart('Anfänger'); await tap('Weiter'); await tapStart('45 Minuten');
   await tapStart('Fitnessstudio'); await tapStart('Kein Cardio');
   assert.deepEqual(await selected(), ['Knie✓'], 'gespeicherte Beschwerde angezeigt');

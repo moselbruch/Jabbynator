@@ -4,6 +4,7 @@ import { state, save, dayKey } from './store.js';
 import * as C from './cloud.js';
 import * as F from './nutrition.js';
 import * as NR from './nutrition-rules.js';
+import * as HC from './health-consistency.js';
 import { h, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
 
 let rerender = () => {};
@@ -85,6 +86,7 @@ export function render() {
   if (selDay == null) selDay = S.weekdayIndex();
   page.append(h('h1', {}, p.name || 'Ernährungsplan'));
   if (p.summary) page.append(h('p', { class: 'small muted' }, p.summary));
+  page.append(h('p', { class: 'small muted allergen-note' }, 'Hinweis: Gerichte und Zutaten sind nicht auf Allergene geprüft.'));
   page.append(h('div', { class: 'seg' },
     h('button', { class: `btn ${tab === 'week' ? 'primary' : ''}`, onclick: () => { tab = 'week'; rerender(); } }, '📅 Woche'),
     h('button', { class: `btn ${tab === 'shop' ? 'primary' : ''}`, onclick: () => { tab = 'shop'; rerender(); } }, '🛒 Einkaufsliste')));
@@ -165,7 +167,7 @@ async function loadRecipe(m, di, force = false) {
   }
   openSheet('KI schreibt die Anleitung …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small' }, 'Dauert meist 10 bis 30 Sekunden.')));
   try {
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'recipe', title: m.title, prep: m.prep, items: (m.items || []).map((x) => ({ name: x.name, grams: x.grams })), sleeve: !!p.sleeve } });
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'recipe', title: m.title, prep: m.prep, items: (m.items || []).map((x) => ({ name: x.name, grams: x.grams })) } });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
       try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
@@ -364,6 +366,7 @@ export function buildMealRequest(a, prof, calc = null) {
     kind: 'meal', version: 2,
     profile: F.profileOf(prof),
     safety: prof && prof.safety ? { ...F.safetyOf(prof.safety), confirmed: a.confirmed === true } : null,
+    foodAllergy: typeof a.foodAllergy === 'boolean' ? a.foodAllergy : null,
     diet: a.diet ?? null, meals: a.meals ?? null, effort: a.effort ?? null, extra: String(a.extra || '').slice(0, 600),
     ...(calc ? { targets: { ...calc } } : {}),
   };
@@ -377,9 +380,21 @@ export function runWizard() {
     return confirmSheet('Erst deinen Bedarf ermitteln', 'Für den KI-Ernährungsplan braucht AZM deinen geprüften Bedarf aus dem Bedarfsrechner. Das sind ein paar kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire());
   }
   const saved = state.mealPlanAnswers || {};
-  const a = { diet: saved.diet ?? 'all', meals: [3, 4, 5].includes(saved.meals) ? saved.meals : 4, effort: saved.effort ?? 'normal', extra: saved.extra || '', confirmed: false };
+  // foodAllergy hat keine Vorgabe: Die Frage muss in jedem Durchgang beantwortet werden.
+  const a = { diet: saved.diet ?? 'all', meals: [3, 4, 5].includes(saved.meals) ? saved.meals : 4, effort: saved.effort ?? 'normal', extra: saved.extra || '', foodAllergy: null, confirmed: false };
   let calc = null;
-  const steps = [confirmProfile, check, () => choice('Wie isst du?', DIETS, 'diet'), () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'), () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'), extra];
+  // Widersprüchliche, frühere oder veraltete Gesundheitsangaben müssen erst im Bedarfsrechner bestätigt werden.
+  const hc = F.healthCheck();
+  const pending = HC.findingsFor(hc, 'meal').filter((x) => x.topic !== 'allergy');
+  if (pending.length) {
+    return openSheet('Bitte Angaben bestätigen', (close) => h('div', { class: 'stack', 'data-code': 'HEALTH_RECONFIRM' },
+      pending.map((x) => h('p', { class: 'finding', 'data-finding': x.code }, x.message)),
+      h('p', { class: 'small muted' }, 'Erst danach kann die KI einen Ernährungsplan erstellen. Es wird nichts automatisch geändert.'),
+      h('button', { class: 'btn primary block', onclick: () => { close(); F.runQuestionnaire(); } }, 'Angaben aktualisieren'),
+      h('button', { class: 'btn ghost block', onclick: close }, 'Später')));
+  }
+  const allergyHint = hc.findings.find((x) => x.code === 'ALLERGY_UNCLEAR');
+  const steps = [confirmProfile, check, allergy, () => choice('Wie isst du?', DIETS, 'diet'), () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'), () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'), extra];
   let i = 0;
   const next = () => (i < steps.length ? steps[i++]() : generate(a, prof, calc));
   const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Schritt ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
@@ -404,6 +419,22 @@ export function runWizard() {
       h('p', { class: 'small muted' }, 'AZM erstellt dafür keinen KI-Ernährungsplan. Eigene Tagesziele kannst du weiter eintragen und dein Essen wie gewohnt erfassen.'),
       h('button', { class: 'btn block', onclick: () => { close(); F.runQuestionnaire(); } }, 'Bedarf neu berechnen')));
   }
+  function allergy() {
+    openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' },
+      header('Hast du eine Lebensmittelallergie?', 'Zum Beispiel gegen Nüsse, Erdnüsse, Ei, Fisch oder Sellerie. Unverträglichkeiten (z. B. Laktose), Abneigungen und Lieblingsessen kannst du später als Wunsch eintragen.'),
+      allergyHint ? h('p', { class: 'small warn', 'data-finding': 'ALLERGY_UNCLEAR' }, `In deinen früheren Wünschen steht: „${String(saved.extra || '').slice(0, 200)}“. Ist das eine Lebensmittelallergie?`) : null,
+      h('button', { class: 'btn block left choice', 'data-v': 'yes', onclick: () => { a.foodAllergy = true; close(); allergyBlocked(); } }, 'Ja, ich habe eine Lebensmittelallergie'),
+      h('button', { class: 'btn block left choice', 'data-v': 'no', onclick: () => { a.foodAllergy = false; close(); next(); } },
+        h('span', { class: 'grow' }, h('div', {}, 'Nein'), h('div', { class: 'small muted' }, 'Höchstens Unverträglichkeiten oder Abneigungen')))));
+  }
+  function allergyBlocked() {
+    // Angabe merken (nicht die Allergie selbst), damit sie nicht verloren geht. Kein KI-Aufruf.
+    state.mealPlanAnswers = { ...(state.mealPlanAnswers || {}), foodAllergy: true, foodAllergyAt: Date.now() }; save({ silent: true });
+    openSheet('Vorerst kein KI-Ernährungsplan', (close) => h('div', { class: 'stack', 'data-code': 'FOOD_ALLERGY' },
+      h('p', {}, 'AZM kann Zutaten noch nicht zuverlässig auf Allergene prüfen. Deshalb erstellt die KI bei Lebensmittelallergien vorerst keinen Ernährungsplan.'),
+      h('p', { class: 'small muted' }, 'Du kannst einen Plan selbst zusammenstellen und dein Essen wie gewohnt erfassen. Prüfe Zutaten bitte immer selbst.'),
+      h('button', { class: 'btn block', onclick: close }, 'Verstanden')));
+  }
   function choice(title, opts, key, hint) {
     openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header(title, hint),
       opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${a[key] === v ? 'sel' : ''}`, onclick: () => { a[key] = v; close(); next(); } },
@@ -413,10 +444,15 @@ export function runWizard() {
     const own = n.targets && n.targets.source !== 'calc' && ['kcal', 'protein', 'carbs', 'fat'].some((k) => n.targets[k] !== calc[k]);
     openSheet('Ernährungsplan mit KI', (close) => {
       const ta = h('textarea', { class: 'text-input', rows: 3, maxlength: 600, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
-      return h('div', { class: 'stack' }, header('Abneigungen, Allergien, Lieblingsessen?', 'Optional.'), ta,
+      return h('div', { class: 'stack' }, header('Abneigungen, Unverträglichkeiten, Lieblingsessen?', 'Optional. Der Plan wird nicht auf Allergene oder Unverträglichkeiten geprüft.'), ta,
         h('p', { class: 'small muted' }, `Ziel pro Tag (geschätzt): ${calc.kcal} kcal · ${calc.protein} g Eiweiß · ${calc.carbs} g KH · ${calc.fat} g Fett`),
         own ? h('p', { class: 'small warn' }, 'Der KI-Plan nutzt die aus deinen Angaben berechneten Werte, nicht deine eigenen Tagesziele.') : null,
-        h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
+        h('button', { class: 'btn primary block big', onclick: () => {
+          const text = ta.value.trim();
+          // Allergien sind keine gewöhnlichen Wünsche und gehen nicht als Freitext an die KI.
+          if (NR.mentionsAllergy(text)) return toast('Allergien bitte nicht hier eintragen. Bei einer Lebensmittelallergie erstellt die KI vorerst keinen Plan. Bitte formuliere den Wunsch ohne das Wort „Allergie“.');
+          a.extra = text; close(); next();
+        } }, '✨ Plan erstellen'));
     });
   }
   next();
@@ -424,7 +460,8 @@ export function runWizard() {
 
 async function generate(a, prof, calc) {
   const { confirmed, ...keep } = a; // Bestätigung gilt nur für diesen Durchgang
-  state.mealPlanAnswers = keep; save({ silent: true });
+  // Frühere Antworten (z. B. die alte Schlauchmagen-Angabe) bleiben erhalten, nur die neuen Antworten werden ergänzt.
+  state.mealPlanAnswers = { ...(state.mealPlanAnswers || {}), ...keep, foodAllergyAt: Date.now() }; save({ silent: true });
   openSheet('KI erstellt deinen Ernährungsplan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 1 bis 2 Minuten. Lass die App dabei offen.')));
   try {

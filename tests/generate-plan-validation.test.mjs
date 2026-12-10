@@ -154,8 +154,11 @@ test('ungültige und doppelte Wochentage, leere Tagesliste', () => {
 });
 
 test('widersprüchliche Angaben', () => {
-  let b = adult(); b.profile.pregnancy = 'pregnant';
+  // Geändert in Phase 3.2: Mann + Schwangerschaft ist nur unbestätigt ein Widerspruch.
+  let b = adult(); b.profile.pregnancy = 'pregnant'; b.confirmed.pregnancy = false;
   let v = validate(b); assert.equal(v.code, 'CONTRADICTION'); assert.equal(v.status, 422);
+  b = adult(); b.profile.pregnancy = 'pregnant';
+  v = validate(b); assert.equal(v.ok, true); assert.equal(v.input.profile.pregnancy, 'pregnant');
   b = adult(); b.equipment = { location: 'gym', home: ['db'] };
   assert.deepEqual(codes(validate(b)), ['equipment.home:contradiction']);
   b = adult(); b.equipment = { location: 'bodyweight', home: ['bar'] };

@@ -123,7 +123,8 @@ test('Frau: Schwangerschafts-Angabe muss bestätigt sein; Mann braucht diese Bes
 // ---------- 3) Widersprüchliche Gesundheitsangaben ----------
 test('widersprüchliche gespeicherte Gesundheitsangaben (Mann + Schwangerschaft/Geburt) werden nicht überschrieben', async () => {
   for (const phase of ['pregnant', 'postpartum']) {
-    const b = AI.buildRequest(wizard({ sex: 'm', goal: 'muscle', phase }));
+    // Geändert in Phase 3.2: gespeichert, aber in diesem Durchgang nicht bestätigt
+    const b = AI.buildRequest(wizard({ sex: 'm', goal: 'muscle', phase, confirmed: { ...ALL, pregnancy: false } }));
     assert.equal(b.profile.pregnancy, phase);
     const r = await noAiCall(b, 422, 'CONTRADICTION');
     assert.ok(r.json.details.some((d) => d.field === 'profile.pregnancy' && d.code === 'contradiction'));
@@ -312,7 +313,8 @@ test('ungültige Anfragen lösen nie einen Anthropic-Aufruf aus (Sammelprüfung)
     legacyV165(), { version: 2 }, { ...adult(), confirmed: undefined }, { ...adult(), exclusions: undefined },
     { ...adult(), equipment: { location: 'home' } }, { ...adult(), equipment: { location: 'garage', home: [] } },
     { ...adult(), training: { ...adult().training, days: many(50, () => 'Montag') } },
-    { ...adult(), profile: { ...adult().profile, pregnancy: 'pregnant' } },
+    // Geändert in Phase 3.2: Mann + Schwangerschaft ist nur unbestätigt ungültig
+    { ...adult(), profile: { ...adult().profile, pregnancy: 'pregnant' }, confirmed: { ...adult().confirmed, pregnancy: false } },
     { ...adult(), wishes: 'x'.repeat(LIMITS.wishes + 1) },
   ];
   for (const b of bodies) {

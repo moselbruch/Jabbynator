@@ -94,12 +94,28 @@ export function merge(a, b) {
       const prev = log.get(e.id);
       if (!prev || (e.updatedAt || e.ts) >= (prev.updatedAt || prev.ts)) log.set(e.id, e);
     }
+    // Profil (mit Sicherheitsangaben) und Tagesziele: ein leerer Stand (null) überschreibt nie einen gespeicherten;
+    // sind beide vorhanden, gilt der zuletzt bestätigte (at). Vorher (bis v1.68) gewann der neuere Gesamtstand.
+    const pick = (x, y) => (!x ? y : !y ? x : ((y.at || 0) >= (x.at || 0) ? y : x));
     out.nutrition = {
       ...on, ...nn,
+      profile: pick(on.profile || null, nn.profile || null),
+      targets: pick(on.targets || null, nn.targets || null),
       log: [...log.values()].sort((x, y) => x.ts - y.ts),
       favorites: [...new Set([...(on.favorites || []), ...(nn.favorites || [])])],
       water: { ...(on.water || {}), ...(nn.water || {}) },
     };
+  }
+  // Fragebogen-Antworten: Felder des älteren Stands bleiben erhalten, wenn der neuere sie nicht hat
+  // (z. B. die alte Schlauchmagen-Angabe in mealPlanAnswers). Der neuere Stand gewinnt je Feld.
+  for (const k of ['aiPlanAnswers', 'mealPlanAnswers']) {
+    if (older[k] || newer[k]) out[k] = { ...(older[k] || {}), ...(newer[k] || {}) };
+  }
+  // Protokoll früherer Gesundheitshinweise: nur vereinigen, nie kürzen.
+  if (older.healthHistory || newer.healthHistory) {
+    const hh = new Map();
+    for (const x of [...(older.healthHistory || []), ...(newer.healthHistory || [])]) if (x && x.topic) hh.set(`${x.topic}|${x.source}`, hh.get(`${x.topic}|${x.source}`) || x);
+    out.healthHistory = [...hh.values()];
   }
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return out;

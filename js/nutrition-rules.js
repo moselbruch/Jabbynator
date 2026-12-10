@@ -64,6 +64,11 @@ export const SAFETY_LABELS = {
   medical: 'Erkrankung oder ärztliche Vorgabe zur Ernährung',
 };
 
+// Lebensmittelallergien werden nicht als gewöhnliche Wünsche behandelt (Phase 3.2): Erwähnt ein Freitext eine Allergie,
+// wird er nicht an die KI geschickt, sondern in der App gezielt nachgefragt. Einfache Wortsuche, keine Allergenprüfung.
+export const ALLERGY_PATTERN = /allerg|anaphyla/i;
+export const mentionsAllergy = (text) => typeof text === 'string' && ALLERGY_PATTERN.test(text);
+
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const de = (n) => String(n).replace('.', ',');
@@ -143,7 +148,7 @@ export function checkTargets(t, mode) {
       continue;
     }
     if (!isNum(v)) issues.push({ field: k, code: 'invalid', message: `${names[k]}: keine gültige Zahl.` });
-    else if (v < 0) issues.push({ field: k, code: 'negative', message: `${names[k]}: darf nicht negativ sein.` });
+    else if (v < 0 || Object.is(v, -0)) issues.push({ field: k, code: 'negative', message: `${names[k]}: darf nicht negativ sein.` });
     else if (v > (k === 'kcal' ? L.kcal.max : L.grams.max)) issues.push({ field: k, code: 'out_of_range', message: `${names[k]}: Wert ist zu groß.` });
   }
   if (!issues.length && !(t.kcal > 0)) issues.push({ field: 'kcal', code: 'invalid', message: 'Kalorien: Wert muss größer als 0 sein.' });

@@ -32,7 +32,7 @@ const safe = (over = {}) => ({ ...NONE, confirmed: true, ...over });
 const adult = (over = {}) => ({ sex: 'm', age: 30, height: 180, weight: 80, activity: 'sitting', sessions: 3, goal: 'gain', ...over });
 const assess = (p, s = safe()) => NR.assessNutrition(p, s);
 const fields = (r) => r.reasons.map((x) => `${x.field}:${x.code}`);
-const mealBody = (over = {}) => ({ kind: 'meal', version: 2, profile: adult({ goal: 'keep' }), safety: safe(), diet: 'all', meals: 4, effort: 'normal', extra: '', ...over });
+const mealBody = (over = {}) => ({ kind: 'meal', version: 2, profile: adult({ goal: 'keep' }), safety: safe(), foodAllergy: false, diet: 'all', meals: 4, effort: 'normal', extra: '', ...over });
 async function rejected(body, status, code) {
   const r = await call(body);
   assert.equal(r.status, status, JSON.stringify(r.json));
@@ -287,7 +287,7 @@ test('berechnete Ziele: „calc“ nur, wenn sie zu Profil und Regeln passen; so
 test('Server: gültige Anfrage aus der App (buildMealRequest) – Ziele vom Server, keine Körper- oder Gesundheitsdaten an die KI', async () => {
   const prof = { ...adult({ age: 41, height: 172, weight: 104, goal: 'lose' }), safety: { ...NONE, confirmedAt: 1 } };
   const own = assess(prof).targets;
-  const body = M.buildMealRequest({ diet: 'all', meals: 4, effort: 'quick', extra: 'keine Pilze', confirmed: true }, prof, own);
+  const body = M.buildMealRequest({ diet: 'all', meals: 4, effort: 'quick', extra: 'keine Pilze', foodAllergy: false, confirmed: true }, prof, own);
   const r = await call(body);
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(anthropic.calls.length, 1);

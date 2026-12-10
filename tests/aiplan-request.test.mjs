@@ -63,11 +63,16 @@ test('Regression Audit t4 (Ende-zu-Ende): Frau, unter 18, schwanger, Zuhause, Kn
 // Jetzt bleibt der Widerspruch sichtbar und muss im Fragebogen ausdrücklich aufgelöst werden.
 test('Mann + gespeicherte Schwangerschaft/Geburt: kein stilles Überschreiben, Server meldet Widerspruch', () => {
   for (const phase of ['pregnant', 'postpartum']) {
-    const b = AI.buildRequest(wizard({ phase }));
+    // Geändert in Phase 3.2: Widerspruch nur noch, wenn die gespeicherte Angabe in diesem Durchgang NICHT bestätigt wurde.
+    const b = AI.buildRequest(wizard({ phase, confirmed: { ...ALL_CONFIRMED, pregnancy: false } }));
     assert.equal(b.profile.pregnancy, phase, 'alter Wert wird unverändert geschickt');
     const v = mod.validateTrainingRequest(b);
     assert.equal(v.ok, false);
     assert.equal(v.code, 'CONTRADICTION');
+    // Ausdrücklich bestätigt: Geschlechtsfeld verwirft die Angabe nicht, Sicherheitstext kommt in den Prompt.
+    const prompt = serverPrompt(AI.buildRequest(wizard({ phase })));
+    assert.ok(prompt.includes(phase === 'pregnant' ? 'SCHWANGER' : 'Geburt in den letzten 12 Monaten: Beckenboden'));
+    assert.ok(!prompt.includes('nicht zutreffend'));
   }
   // Nach ausdrücklicher Bestätigung „Ich bin ein Mann“ setzt der Fragebogen phase = 'not_applicable'
   const ok = AI.buildRequest(wizard({ phase: 'not_applicable' }));

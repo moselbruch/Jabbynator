@@ -5,6 +5,8 @@ import * as S from './store.js';
 import * as C from './cloud.js';
 import { fillDemos, demoId } from './demos.js';
 import * as CAT from './catalog.js';
+import * as HC from './health-consistency.js';
+import * as F from './nutrition.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -53,12 +55,21 @@ export function runPlanWizard() {
   a.confirmed = {};
   const CONFIRM_KEY = { sex: 'sex', age: 'ageGroup', phase: 'pregnancy' };
   const isF = () => a.sex === 'f';
+  F.healthCheck(); // frühere Hinweise ins Protokoll übernehmen
+  // Angaben aus dem Bedarfsrechner (nur lesen): Schwangerschaft und genaues Alter
+  const nutri = () => (state.nutrition && state.nutrition.profile) || null;
+  const nutriPregnant = () => { const pr = nutri(); return !!(pr && pr.safety && pr.safety.pregnant === true); };
+  const PHASE_STEP = { when: () => a.sex !== 'm', run: () => choice('Bist du schwanger oder hattest du kürzlich eine Geburt?', PHASE_F, 'phase', 'Dann plant die KI besonders schonend. Sprich das Training bitte mit deiner Ärztin oder Hebamme ab.') };
+  const SEXC_STEP = { when: () => a.sex === 'm' && (a.phase === 'pregnant' || a.phase === 'postpartum' || nutriPregnant()), run: sexConflict };
   const steps = [
     { run: () => choice('Bist du ein Mann oder eine Frau?', SEX, 'sex', 'Damit Übungsauswahl und Schwerpunkte passen.') },
     { run: () => choice('Wie alt bist du?', AGES, 'age') },
-    { when: () => a.sex !== 'm', run: () => choice('Bist du schwanger oder hattest du kürzlich eine Geburt?', PHASE_F, 'phase', 'Dann plant die KI besonders schonend. Sprich das Training bitte mit deiner Ärztin oder Hebamme ab.') },
-    // Widerspruch aus alten Antworten (Mann + Schwangerschaft/Geburt) nicht still überschreiben, sondern nachfragen.
-    { when: () => a.sex === 'm' && (a.phase === 'pregnant' || a.phase === 'postpartum'), run: sexConflict },
+    { when: ageConflict, run: ageCheck },
+    PHASE_STEP,
+    // Das Geschlechtsfeld ist kein Nachweis: Gibt es eine gespeicherte Schwangerschaft/Geburt (hier oder im
+    // Bedarfsrechner), wird auch bei „Mann“ gezielt nachgefragt statt die Angabe zu verwerfen.
+    SEXC_STEP,
+    { when: pregConflict, run: pregnancyCheck },
     { run: () => choice('Was ist dein Ziel?', isF() ? GOALS_F : GOALS_M, 'goal') },
     { run: () => choice('Worauf soll der Schwerpunkt liegen?', isF() ? FOCUS_F : FOCUS_M, 'focus') },
     { run: () => choice('Wie viel Trainingserfahrung hast du?', LEVELS, 'level') },
@@ -120,12 +131,54 @@ export function runPlanWizard() {
     });
   }
   function sexConflict() {
-    openSheet('Plan mit KI', (close) => h('div', { class: 'stack' },
-      header('Bitte kurz bestätigen', 'In deinen früheren Antworten ist eine Schwangerschaft oder Geburt gespeichert, jetzt hast du „Mann“ gewählt.'),
-      h('button', { class: 'btn block left choice', onclick: () => { a.phase = 'not_applicable'; a.confirmed.pregnancy = true; close(); next(); } },
-        h('span', { class: 'grow' }, h('div', {}, 'Ich bin ein Mann'), h('div', { class: 'small muted' }, 'Die alte Angabe wird gelöscht.'))),
+    openSheet('Plan mit KI', (close) => h('div', { class: 'stack', 'data-code': 'PREGNANCY_RECONFIRM' },
+      header('Bitte kurz bestätigen', nutriPregnant() && a.phase !== 'pregnant' && a.phase !== 'postpartum'
+        ? 'Im Bedarfsrechner hast du eine Schwangerschaft angegeben. Trifft das aktuell zu?'
+        : 'In deinen früheren Antworten ist eine Schwangerschaft oder Geburt gespeichert. Trifft das aktuell zu?'),
+      [['pregnant', 'Ich bin schwanger'], ['postpartum', 'Geburt in den letzten 12 Monaten'], ['not_applicable', 'Nein, trifft nicht zu']].map(([v, label]) =>
+        h('button', { class: 'btn block left choice', 'data-v': v, onclick: () => { a.phase = v; a.confirmed.pregnancy = true; close(); next(); } }, label)),
       h('button', { class: 'btn block left choice', onclick: () => { a.sex = null; a.confirmed = {}; i = 0; q = 0; close(); next(); } },
         h('span', { class: 'grow' }, h('div', {}, 'Angaben korrigieren'), h('div', { class: 'small muted' }, 'Zurück zur ersten Frage.')))));
+  }
+  // Abgleich mit dem Bedarfsrechner: Widerspruch → gezielte Rückfrage. Geändert wird nur, was die Person ausdrücklich wählt.
+  function ask(title, text, options) {
+    openSheet('Plan mit KI', (close) => h('div', { class: 'stack reconfirm', 'data-topic': title }, header('Bitte kurz bestätigen', text),
+      options.map(([label, sub, fn]) => h('button', { class: 'btn block left choice', onclick: () => { close(); fn(); } },
+        h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
+  }
+  function nutriAge() { const pr = nutri(); return pr && Number.isInteger(pr.age) ? pr.age : null; }
+  function ageConflict() { const age = nutriAge(); return age != null && !!a.age && HC.ageGroupOf(age) !== String(a.age); }
+  function nutriPreg() { const pr = nutri(); return pr && pr.safety && typeof pr.safety.pregnant === 'boolean' ? pr.safety.pregnant : null; }
+  function pregConflict() { const np = nutriPreg(); return (a.phase === 'pregnant' && np === false) || ((a.phase === 'none' || a.phase === 'not_applicable') && np === true); }
+  function backToPregnancy() {
+    a.phase = null; delete a.confirmed.pregnancy;
+    i = steps.indexOf(a.sex === 'm' ? SEXC_STEP : PHASE_STEP);
+    q = steps.slice(0, i).filter((st) => !st.when || st.when()).length;
+    next();
+  }
+  function ageCheck() {
+    const age = nutriAge();
+    const label = (AGES.find(([v]) => v === a.age) || [])[1] || a.age;
+    ask('Alter', `Im Bedarfsrechner steht Alter ${age}, hier hast du „${label}“ gewählt. Was stimmt?`, [
+      [`„${label}“ stimmt`, 'Bitte aktualisiere dein Alter später auch im Bedarfsrechner. Bis dahin erstellt die KI keinen Ernährungsplan.', () => next()],
+      [`${age} stimmt`, `Altersgruppe „${HC.AGE_GROUP_LABELS[HC.ageGroupOf(age)]}“ wird übernommen.`, () => { a.age = HC.ageGroupOf(age); a.confirmed.ageGroup = true; next(); }],
+    ]);
+  }
+  function pregnancyCheck() {
+    const nuPreg = nutriPreg();
+    if (a.phase === 'pregnant' && nuPreg === false) {
+      return ask('Schwangerschaft', 'Im Bedarfsrechner hast du keine Schwangerschaft angegeben, hier schon. Was stimmt aktuell?', [
+        ['Ich bin schwanger', 'Wird auch im Bedarfsrechner vermerkt. Automatische Ernährungsziele gibt es dann nicht.', () => { F.setSafetyFlag('pregnant', true); next(); }],
+        ['Ich bin nicht schwanger', 'Zurück zur Frage.', backToPregnancy],
+      ]);
+    }
+    if ((a.phase === 'none' || a.phase === 'not_applicable') && nuPreg === true) {
+      return ask('Schwangerschaft', 'Im Bedarfsrechner hast du eine Schwangerschaft angegeben, hier nicht. Was stimmt aktuell?', [
+        ['Ich bin schwanger', null, () => { a.phase = 'pregnant'; a.confirmed.pregnancy = true; next(); }],
+        ['Ich bin nicht (mehr) schwanger', 'Wird auch im Bedarfsrechner geändert. Bitte berechne deinen Bedarf danach neu.', () => { F.setSafetyFlag('pregnant', false); next(); }],
+      ]);
+    }
+    next();
   }
   function pains() {
     // „Keine Beschwerden“ ist nicht mehr vorausgewählt: Weiter erst nach Antippen von „Keine Beschwerden“
