@@ -106,11 +106,14 @@ test('Fehler der KI werden weiter sauber gemeldet', async () => {
   assert.equal(supa.usage, 0, 'fehlgeschlagene Anfragen werden wie bisher nicht gezählt');
 });
 
-test('Ernährungsplan und Kochanleitung laufen unverändert (je 1 KI-Aufruf)', async () => {
+test('Ernährungsplan (Version 2, Ziele vom Server) und Kochanleitung: je 1 KI-Aufruf', async () => {
   anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"name":"E","summary":"","days":[]}' }] };
-  let r = await call({ kind: 'meal', diet: 'veg', meals: 4, effort: 'quick', extra: 'keine Pilze', targets: { kcal: 2200, protein: 140, carbs: 250, fat: 70 } });
+  // Geändert in Phase 3.1: Ernährungsplan nur noch mit Version 2 (Angaben aus dem Bedarfsrechner, Ziele rechnet der Server).
+  let r = await call({ kind: 'meal', version: 2, profile: { sex: 'm', age: 30, height: 180, weight: 80, activity: 'sitting', sessions: 3, goal: 'keep' },
+    safety: { pregnant: false, breastfeeding: false, bariatric: false, eatingDisorder: false, medical: false, confirmed: true },
+    diet: 'veg', meals: 4, effort: 'quick', extra: 'keine Pilze', targets: { kcal: 2200, protein: 140, carbs: 250, fat: 70 } });
   assert.equal(r.status, 200);
-  assert.match(anthropic.calls[0].messages[0].content, /^Erstelle meinen Ernährungsplan\.\nZielwerte pro Tag: 2200 kcal, 140 g Eiweiß/);
+  assert.match(anthropic.calls[0].messages[0].content, /^Erstelle meinen Ernährungsplan\.\nZielwerte pro Tag: 2320 kcal, 160 g Eiweiß, 258 g Kohlenhydrate, 72 g Fett\n/);
   assert.equal(anthropic.calls[0].output_config.effort, 'low');
   anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"minutes":10,"tools":[],"steps":["a"],"tips":""}' }] };
   r = await call({ kind: 'recipe', title: 'Omelett', items: [{ name: 'Eier', grams: 120 }, null, 'kaputt'] });

@@ -5,7 +5,7 @@
   "description": "Nur für lokale Tests (keine Abhängigkeiten). Die App selbst braucht keinen Build.",
   "scripts": {
     "test": "node --import ./tests/setup/register.mjs --test \"tests/*.test.mjs\"",
-    "test:ui": "node tests/ui/wizard.ui.mjs"
+    "test:ui": "node tests/ui/wizard.ui.mjs && node tests/ui/nutrition.ui.mjs"
   },
   "engines": { "node": ">=22.18" }
 }

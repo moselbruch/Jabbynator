@@ -3,6 +3,7 @@ import * as S from './store.js';
 import { state, save, dayKey } from './store.js';
 import * as C from './cloud.js';
 import * as F from './nutrition.js';
+import * as NR from './nutrition-rules.js';
 import { h, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
 
 let rerender = () => {};
@@ -346,47 +347,62 @@ function shoppingCard(p) {
 }
 
 // ---------- KI-Assistent ----------
+// Ab v1.68: Der KI-Plan nutzt nur Ziele, die nach js/nutrition-rules.js aus dem Bedarfsrechner berechnet werden
+// (der Server rechnet sie selbst nach). Eigene Werte und Sonderfälle (u. a. Schlauchmagen) bekommen keinen KI-Plan.
 const DIETS = [['all', 'Ich esse alles'], ['nopork', 'Kein Schweinefleisch'], ['pesc', 'Pescetarisch', 'Fisch ja, Fleisch nein'], ['veg', 'Vegetarisch'], ['vegan', 'Vegan']];
 const MEALCOUNT = [[3, '3 Mahlzeiten'], [4, '4 Mahlzeiten', '3 Hauptmahlzeiten + 1 Snack'], [5, '5 Mahlzeiten', '3 Hauptmahlzeiten + 2 Snacks']];
-const SLEEVE = [[false, 'Nein'], [true, 'Ja, Schlauchmagen', 'Ich darf schon feste Kost essen']];
-const PORTIONS = [[100, 'ca. 100 g'], [150, 'ca. 150 g'], [200, 'ca. 200 g'], [250, 'ca. 250 g']];
-const SLEEVE_MEALS = [[5, '5 kleine Mahlzeiten'], [6, '6 kleine Mahlzeiten']];
 const EFFORTS = [['quick', 'Schnell', 'max. 15 Minuten, Meal-Prep'], ['normal', 'Normal', 'bis 30 Minuten'], ['cook', 'Ich koche gern', 'auch aufwendiger']];
+const GOAL_LABEL = { gain: 'Muskeln aufbauen', keep: 'Gewicht halten', lose: 'Abnehmen' };
+
+/**
+ * Anfrage an generate-plan (kind meal, Version 2): Angaben aus dem Bedarfsrechner. Der Server rechnet die Ziele selbst.
+ * targets (in der App geprüft) gehen nur für den Übergang mit, damit eine noch nicht aktualisierte Function keine
+ * Standardwerte erfindet; die neue Function ignoriert sie.
+ */
+export function buildMealRequest(a, prof, calc = null) {
+  return {
+    kind: 'meal', version: 2,
+    profile: F.profileOf(prof),
+    safety: prof && prof.safety ? { ...F.safetyOf(prof.safety), confirmed: a.confirmed === true } : null,
+    diet: a.diet ?? null, meals: a.meals ?? null, effort: a.effort ?? null, extra: String(a.extra || '').slice(0, 600),
+    ...(calc ? { targets: { ...calc } } : {}),
+  };
+}
 
 export function runWizard() {
   if (!C.enabled || !C.user) return toast('Bitte zuerst anmelden.');
   const n = F.N();
-  const a = Object.assign({ diet: 'all', meals: 4, effort: 'normal', extra: '', sleeve: false, portion: 150 }, state.mealPlanAnswers || {});
-  a.kcal = a.kcal || (n.targets ? n.targets.kcal : '');
-  a.protein = a.protein || (n.targets ? n.targets.protein : '');
-  const steps = [
-    () => choice('Hattest du eine Schlauchmagen-OP?', SLEEVE, 'sleeve'),
-    () => (!a.sleeve && !n.targets
-      ? confirmSheet('Erst deinen Bedarf ermitteln', 'Damit der Plan zu dir passt, braucht die App deine Tagesziele (Kalorien und Makros). Das sind 7 kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire())
-      : next()),
-    () => (a.sleeve ? choice('Wie viel passt pro Mahlzeit?', PORTIONS, 'portion', 'Nimm die Menge, die mit deinem Ärzte- bzw. Ernährungsteam abgesprochen ist.') : next()),
-    () => (a.sleeve ? sleeveTargets() : next()),
-    () => choice('Wie isst du?', DIETS, 'diet'),
-    () => (a.sleeve ? (a.meals = Math.max(a.meals, 5), choice('Wie viele kleine Mahlzeiten am Tag?', SLEEVE_MEALS, 'meals')) : choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals')),
-    () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'),
-    extra,
-  ];
+  const prof = n.profile;
+  if (!prof || !prof.safety) {
+    return confirmSheet('Erst deinen Bedarf ermitteln', 'Für den KI-Ernährungsplan braucht AZM deinen geprüften Bedarf aus dem Bedarfsrechner. Das sind ein paar kurze Fragen.', 'Bedarf ermitteln', () => F.runQuestionnaire());
+  }
+  const saved = state.mealPlanAnswers || {};
+  const a = { diet: saved.diet ?? 'all', meals: [3, 4, 5].includes(saved.meals) ? saved.meals : 4, effort: saved.effort ?? 'normal', extra: saved.extra || '', confirmed: false };
+  let calc = null;
+  const steps = [confirmProfile, check, () => choice('Wie isst du?', DIETS, 'diet'), () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'), () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'), extra];
   let i = 0;
-  const next = () => (i < steps.length ? steps[i++]() : generate(a));
-  const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Frage ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
-  function sleeveTargets() {
-    openSheet('Ernährungsplan mit KI', (close) => {
-      const kcal = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', value: a.kcal });
-      const prot = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', value: a.protein });
-      const field = (l, el) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, l), el);
-      return h('div', { class: 'stack' }, header('Deine Tagesziele', 'Trag die Werte ein, die dein Ärzte- bzw. Ernährungsteam für dich festgelegt hat. Nach einer Schlauchmagen-OP gelten andere Werte als beim normalen Bedarfsrechner.'),
-        field('Kalorien pro Tag (kcal)', kcal), field('Eiweiß pro Tag (g)', prot),
-        h('button', { class: 'btn primary block', onclick: () => {
-          const k = parseInt(kcal.value, 10); const p = parseInt(prot.value, 10);
-          if (!(k > 300) || !(p > 10)) return toast('Bitte beide Werte eintragen');
-          a.kcal = k; a.protein = p; close(); next();
-        } }, 'Weiter'));
-    });
+  const next = () => (i < steps.length ? steps[i++]() : generate(a, prof, calc));
+  const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Schritt ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
+  function confirmProfile() {
+    const flags = NR.SAFETY_FLAGS.filter((k) => prof.safety[k] === true).map((k) => NR.SAFETY_LABELS[k]);
+    const lastBw = state.bodyweight[state.bodyweight.length - 1];
+    const bwHint = lastBw && prof.weight != null && Math.abs(lastBw.kg - prof.weight) >= 1 ? `Zuletzt eingetragenes Gewicht: ${String(lastBw.kg).replace('.', ',')} kg. Wenn sich etwas geändert hat, bitte „Ändern“.` : null;
+    openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header('Stimmen deine Angaben noch?', 'Der Plan richtet sich nach deinem Bedarf. Bitte kurz bestätigen.'),
+      h('div', { class: 'card inner stack' },
+        h('div', { class: 'small' }, `Besonderheiten: ${flags.length ? flags.join(', ') : 'keine'}`),
+        h('div', { class: 'small' }, `Alter ${prof.age ?? '–'} · ${prof.height ?? '–'} cm · ${prof.weight != null ? String(prof.weight).replace('.', ',') : '–'} kg`),
+        h('div', { class: 'small' }, `Ziel: ${GOAL_LABEL[prof.goal] || '–'}`)),
+      bwHint ? h('p', { class: 'small warn' }, bwHint) : null,
+      h('button', { class: 'btn primary block', onclick: () => { a.confirmed = true; close(); next(); } }, 'Ja, stimmt'),
+      h('button', { class: 'btn block', onclick: () => { close(); F.runQuestionnaire(); } }, 'Ändern')));
+  }
+  function check() {
+    const r = NR.assessNutrition(F.profileOf(prof), { ...F.safetyOf(prof.safety), confirmed: a.confirmed });
+    if (r.ok) { calc = r.targets; return next(); }
+    openSheet('Kein automatischer Ernährungsplan', (close) => h('div', { class: 'stack', 'data-code': r.code },
+      r.reasons.map((x) => h('p', {}, x.message)),
+      h('p', { class: 'small muted' }, 'AZM erstellt dafür keinen KI-Ernährungsplan. Eigene Tagesziele kannst du weiter eintragen und dein Essen wie gewohnt erfassen.'),
+      h('button', { class: 'btn block', onclick: () => { close(); F.runQuestionnaire(); } }, 'Bedarf neu berechnen')));
   }
   function choice(title, opts, key, hint) {
     openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' }, header(title, hint),
@@ -394,32 +410,37 @@ export function runWizard() {
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
   function extra() {
+    const own = n.targets && n.targets.source !== 'calc' && ['kcal', 'protein', 'carbs', 'fat'].some((k) => n.targets[k] !== calc[k]);
     openSheet('Ernährungsplan mit KI', (close) => {
-      const ta = h('textarea', { class: 'text-input', rows: 3, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
+      const ta = h('textarea', { class: 'text-input', rows: 3, maxlength: 600, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
       return h('div', { class: 'stack' }, header('Abneigungen, Allergien, Lieblingsessen?', 'Optional.'), ta,
-        h('p', { class: 'small muted' }, a.sleeve ? `Ziel pro Tag: ${a.kcal} kcal · ${a.protein} g Eiweiß · max. ${a.portion} g pro Mahlzeit` : `Ziel pro Tag: ${n.targets.kcal} kcal · ${n.targets.protein} g Eiweiß · ${n.targets.carbs} g KH · ${n.targets.fat} g Fett`),
+        h('p', { class: 'small muted' }, `Ziel pro Tag (geschätzt): ${calc.kcal} kcal · ${calc.protein} g Eiweiß · ${calc.carbs} g KH · ${calc.fat} g Fett`),
+        own ? h('p', { class: 'small warn' }, 'Der KI-Plan nutzt die aus deinen Angaben berechneten Werte, nicht deine eigenen Tagesziele.') : null,
         h('button', { class: 'btn primary block big', onclick: () => { a.extra = ta.value.trim(); close(); next(); } }, '✨ Plan erstellen'));
     });
   }
   next();
 }
 
-async function generate(a) {
-  state.mealPlanAnswers = a; save({ silent: true });
+async function generate(a, prof, calc) {
+  const { confirmed, ...keep } = a; // Bestätigung gilt nur für diesen Durchgang
+  state.mealPlanAnswers = keep; save({ silent: true });
   openSheet('KI erstellt deinen Ernährungsplan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 1 bis 2 Minuten. Lass die App dabei offen.')));
   try {
-    const t = a.sleeve ? { kcal: a.kcal, protein: a.protein, carbs: Math.round((a.kcal * 0.4) / 4), fat: Math.round((a.kcal * 0.3) / 9) } : F.N().targets;
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'meal', ...a, targets: t } });
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: buildMealRequest(a, prof, calc) });
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
-      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      try {
+        const j = await error.context.json();
+        if (j.error) msg = j.error;
+        if (j.details && j.details.length && j.code !== 'CLIENT_OUTDATED') msg += ` ${j.details[0].message}`;
+      } catch (e) { /* ignorieren */ }
       throw new Error(msg);
     }
     if (!data || !Array.isArray(data.days)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
     const p = emptyPlan(String(data.name || 'KI-Ernährungsplan'));
     p.summary = String(data.summary || '');
-    if (a.sleeve) { p.sleeve = { portion: a.portion }; p.summary += ` Für Schlauchmagen: max. ${a.portion} g pro Mahlzeit, langsam essen, getrennt trinken. Bitte mit deinem Ernährungsteam abstimmen.`; }
     for (const d of data.days) {
       const i = S.WEEKDAYS.indexOf(d.weekday);
       if (i < 0) continue;
