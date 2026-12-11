@@ -128,3 +128,5 @@ export const HOME_EQUIP = [['db', 'Kurzhanteln'], ['bench', 'Hantelbank'], ['bb'
   ['band', 'Widerstandsbänder'], ['rope', 'Springseil'], ['tread', 'Laufband'], ['cross', 'Crosstrainer'], ['bike', 'Heimtrainer / Ergometer'], ['rower', 'Rudergerät']];
 /** Darf die Übung mit dieser Ausstattung gemacht werden? have = null → Fitnessstudio (alles). */
 export const fits = (nr, have) => !have || (NEEDS[nr] || '').split(' ').filter(Boolean).every((t) => have.includes(t));
+/** Katalog für den Trainingsvalidator (js/training-validator.js): Nummer, Name, Art, Gruppe, Bereich, Ausstattung. */
+export const VALIDATOR_CATALOG = CATALOG.map((c) => ({ nr: c.nr, name: c.name, type: c.type, group: c.group, sub: c.sub, needs: NEEDS[c.nr] || '' }));

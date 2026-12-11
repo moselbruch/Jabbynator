@@ -1,4 +1,6 @@
 import * as BC from './barcode.js';
+import * as NR from './nutrition-rules.js';
+import * as HC from './health-consistency.js';
 // Ernährung: Bedarfsrechner, Essen per Foto/Text erfassen, Tagesübersicht.
 import * as S from './store.js';
 import { state, save, dayKey } from './store.js';
@@ -36,60 +38,177 @@ export function totals(items, factor = 1) {
 const dayEntries = (k = dayKey()) => N().log.filter((e) => e.date === k && !e.deleted).sort((a, b) => a.ts - b.ts);
 
 // ---------------- Bedarfsrechner ----------------
+// Berechnung und Prüfung: js/nutrition-rules.js (gleiche Regeln wie auf dem Server).
 const ACTIVITY = [
-  ['sitting', 'Überwiegend sitzend', 'Büro, Auto, wenig Gehen', 1.2],
-  ['light', 'Leicht aktiv', 'Viel Gehen oder Stehen', 1.3],
-  ['active', 'Aktiv', 'Körperliche Arbeit, viel auf den Beinen', 1.45],
-  ['very', 'Sehr aktiv', 'Schwere körperliche Arbeit', 1.6],
+  ['sitting', 'Überwiegend sitzend', 'Büro, Auto, wenig Gehen'],
+  ['light', 'Leicht aktiv', 'Viel Gehen oder Stehen'],
+  ['active', 'Aktiv', 'Körperliche Arbeit, viel auf den Beinen'],
+  ['very', 'Sehr aktiv', 'Schwere körperliche Arbeit'],
 ];
 const GOALS = [
-  ['gain', 'Muskeln aufbauen', '+300 kcal über dem Bedarf', 300],
-  ['keep', 'Gewicht halten', 'Genau der Bedarf', 0],
-  ['lose', 'Abnehmen', '−500 kcal unter dem Bedarf (ca. 0,5 kg pro Woche)', -500],
+  ['gain', 'Muskeln aufbauen', '+300 kcal über dem geschätzten Bedarf'],
+  ['keep', 'Gewicht halten', 'Der geschätzte Bedarf'],
+  ['lose', 'Abnehmen', '15 % unter dem geschätzten Bedarf, höchstens 500 kcal'],
 ];
+export const PROFILE_KEYS = ['sex', 'age', 'height', 'weight', 'activity', 'sessions', 'goal'];
+export const profileOf = (p) => Object.fromEntries(PROFILE_KEYS.map((k) => [k, p && p[k] !== undefined ? p[k] : null]));
+export const safetyOf = (s) => (s ? Object.fromEntries(NR.SAFETY_FLAGS.map((k) => [k, s[k]])) : null);
+const TITLES = {
+  NOT_SUPPORTED: 'Kein automatisches Ziel',
+  GOAL_NOT_ALLOWED: 'Dieses Ziel plant AZM nicht automatisch',
+  TARGET_TOO_LOW: 'Ziel wäre zu niedrig',
+  MACROS_INCONSISTENT: 'Kein stimmiges Ziel möglich',
+  INVALID_INPUT: 'Bitte Angaben prüfen',
+  MISSING_SAFETY_INFO: 'Angaben fehlen',
+};
 
-export function calcTargets(p) {
-  const bmr = 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'm' ? 5 : -161);
-  const base = ACTIVITY.find((a) => a[0] === p.activity)?.[3] || 1.2;
-  const factor = base + Math.min(7, p.sessions) * 0.035;
-  const tdee = bmr * factor;
-  const goal = GOALS.find((g) => g[0] === p.goal)?.[3] || 0;
-  const kcal = Math.round((tdee + goal) / 10) * 10;
-  const protein = Math.round(p.weight * 2);
-  const fat = Math.round(Math.max(p.weight * 0.9, (kcal * 0.25) / 9));
-  const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { kcal, protein, carbs, fat, bmr: Math.round(bmr), tdee: Math.round(tdee) };
+/**
+ * Zustand der gespeicherten Tagesziele (nichts wird überschrieben):
+ * none · calc (nach aktuellen Regeln berechnet und passend zum Profil) · manual (eigene Werte, mathematisch geprüft)
+ * · unchecked (aus einer älteren Version) · outdated (passt nicht mehr zu Profil/Regeln) · invalid (widersprüchlich).
+ */
+export function targetsStatus(n = N()) {
+  const t = n.targets;
+  if (!t) return { status: 'none', issues: [] };
+  if (t.source === 'manual') { const c = NR.checkTargets(t, 'manual'); return { status: c.ok ? 'manual' : 'invalid', issues: c.issues }; }
+  if (t.source === 'calc' && t.rules === NR.NUTRITION_RULES_VERSION) {
+    const pr = n.profile || {};
+    const r = NR.assessNutrition(profileOf(pr), pr.safety ? { ...safetyOf(pr.safety), confirmed: true } : null);
+    if (r.ok && ['kcal', 'protein', 'carbs', 'fat'].every((k) => r.targets[k] === t[k])) return { status: 'calc', issues: [] };
+    return { status: 'outdated', issues: r.ok ? [] : r.reasons };
+  }
+  const c = NR.checkTargets(t, 'manual');
+  return { status: c.ok ? 'unchecked' : 'invalid', issues: c.issues };
+}
+
+/**
+ * Eine einzelne Angabe des Bedarfsrechners nach ausdrücklicher Bestätigung an anderer Stelle (z. B. im
+ * Trainingsfragebogen) ändern. Nur wenn es schon ein bestätigtes Sicherheitsprofil gibt; protokolliert in safety.reviewed.
+ */
+export function setSafetyFlag(k, v) {
+  const pr = N().profile;
+  if (!pr || !pr.safety || !NR.SAFETY_FLAGS.includes(k)) return false;
+  pr.safety = { ...pr.safety, [k]: v === true, reviewed: { ...(pr.safety.reviewed || {}), [k]: Date.now() } };
+  save();
+  return true;
+}
+
+/** Gesundheitsangaben aus allen Fragebögen gegeneinander prüfen (js/health-consistency.js). */
+export function healthCheck() {
+  if (HC.rememberHistory(state)) save({ silent: true });
+  return HC.checkHealthConsistency(HC.healthSources(state));
 }
 
 export function runQuestionnaire() {
+  const n = N();
   const lastBw = state.bodyweight[state.bodyweight.length - 1];
-  const p = Object.assign({ sex: 'm', age: 30, height: 180, weight: lastBw ? lastBw.kg : 80, activity: 'sitting', sessions: 5, goal: 'gain' }, N().profile || {});
+  const stored = n.profile || {};
+  // Keine erfundenen Startwerte: nur eigene frühere Angaben und das zuletzt eingetragene Körpergewicht.
+  const p = profileOf(stored);
+  if (lastBw && Number.isFinite(lastBw.kg)) p.weight = lastBw.kg;
+  const prev = stored.safety ? safetyOf(stored.safety) : null;
+  const reviewed = { ...((stored.safety && stored.safety.reviewed) || {}) };
+  const hc = healthCheck();
+  const tr = state.aiPlanAnswers || {};
+  const barHint = HC.findingsFor(hc, 'calc').some((x) => x.topic === 'bariatric');
+  // Hinweise aus anderen Fragebögen nur in Richtung Vorsicht vorauswählen; bestätigt werden muss trotzdem.
+  const fromTraining = !prev && tr.phase === 'pregnant';
+  let safety = null;
   const steps = [
-    () => choice('Geschlecht', 'Für die Grundumsatz-Formel.', [['m', 'Männlich'], ['f', 'Weiblich']], 'sex'),
+    safetyStep,
+    () => choice('Geschlecht für die Formel', 'Die Formel für den Grundumsatz unterscheidet Männer und Frauen.', [['m', 'Männlich'], ['f', 'Weiblich']], 'sex'),
     () => number('Alter', 'Jahre', 'age', false),
     () => number('Größe', 'cm', 'height', false),
     () => number('Gewicht', 'kg', 'weight', true),
-    () => choice('Wie aktiv ist dein Alltag (ohne Training)?', '', ACTIVITY.map((a) => [a[0], a[1], a[2]]), 'activity'),
+    () => choice('Wie aktiv ist dein Alltag (ohne Training)?', '', ACTIVITY, 'activity'),
     () => number('Wie oft trainierst du pro Woche?', 'Einheiten', 'sessions', false),
-    () => choice('Was ist dein Ziel?', '', GOALS.map((g) => [g[0], g[1], g[2]]), 'goal'),
+    () => choice('Was ist dein Ziel?', '', GOALS, 'goal'),
   ];
   let i = 0;
-  const next = () => (i < steps.length ? steps[i++]() : result());
+  // Früher Abbruch bei Besonderheiten oder Minderjährigkeit: dann werden keine weiteren Körperdaten abgefragt.
+  const stopEarly = () => safety && (NR.SAFETY_FLAGS.some((k) => safety[k]) || (Number.isInteger(p.age) && p.age >= NR.NUTRITION_LIMITS.age.min && p.age < NR.NUTRITION_RULES.adultAge));
+  const next = () => (i < steps.length && !stopEarly() ? steps[i++]() : result());
   const header = (title, hint) => h('div', { class: 'stack' },
     h('div', { class: 'small muted' }, `Frage ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
+  function safetyStep() {
+    const sel = new Set(NR.SAFETY_FLAGS.filter((k) => (prev ? prev[k] === true : fromTraining && k === 'pregnant') || (k === 'bariatric' && barHint)));
+    const hints = [
+      barHint ? 'Früher hast du beim Ernährungsplan eine Schlauchmagen-OP angegeben. Bitte bestätige, ob das zutrifft.' : null,
+      tr.phase === 'pregnant' ? 'Im Trainingsfragebogen hast du eine Schwangerschaft angegeben.' : null,
+      tr.phase === 'postpartum' ? 'Im Trainingsfragebogen hast du eine Geburt in den letzten 12 Monaten angegeben. Falls du stillst, wähle bitte „Stillzeit“.' : null,
+    ].filter(Boolean);
+    let noneTapped = false;
+    openSheet('Bedarfsrechner', (close) => {
+      const wrap = h('div', { class: 'stack' });
+      const draw = () => wrap.replaceChildren(
+        ...NR.SAFETY_FLAGS.map((k) => h('button', { class: `btn block left choice ${sel.has(k) ? 'sel' : ''}`, onclick: () => { if (sel.has(k)) sel.delete(k); else sel.add(k); noneTapped = false; draw(); } },
+          h('span', { class: 'grow' }, NR.SAFETY_LABELS[k]), sel.has(k) ? '✓' : '')),
+        h('button', { class: `btn block left choice ${noneTapped ? 'sel' : ''}`, onclick: () => { sel.clear(); noneTapped = true; draw(); } }, 'Nichts davon'));
+      draw();
+      return h('div', { class: 'stack' }, header('Trifft etwas davon auf dich zu?', 'Nur damit AZM weiß, ob automatische Ziele passen. Details oder Diagnosen brauchen wir nicht.'),
+        hints.map((x) => h('p', { class: 'small warn safety-hint' }, x)), wrap,
+        h('button', { class: 'btn primary block', onclick: () => {
+          if (!sel.size && !noneTapped) return toast('Bitte wähle „Nichts davon“ oder was zutrifft.');
+          safety = Object.fromEntries(NR.SAFETY_FLAGS.map((k) => [k, sel.has(k)]));
+          close(); reconcileSafety();
+        } }, 'Weiter'));
+    });
+  }
+  // Gezielte Rückfragen, wenn die Antwort früheren oder anderen Angaben widerspricht. Nichts wird still übernommen.
+  function ask(title, text, options) {
+    openSheet('Bitte kurz bestätigen', (close) => h('div', { class: 'stack reconfirm', 'data-topic': title }, h('h2', {}, title), h('p', { class: 'small' }, text),
+      options.map(([label, sub, fn]) => h('button', { class: 'btn block left choice', onclick: () => { close(); fn(); } },
+        h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
+  }
+  function reconcileSafety() {
+    if (barHint && !safety.bariatric && reviewed.bariatric == null) {
+      return ask('Schlauchmagen-OP', 'Früher hast du beim Ernährungsplan eine Schlauchmagen-OP angegeben. Jetzt hast du sie nicht ausgewählt. Was stimmt?', [
+        ['Ich hatte eine solche OP', null, () => { safety.bariatric = true; reconcileSafety(); }],
+        ['Ich hatte keine Schlauchmagen- oder andere Adipositas-OP', 'Die frühere Angabe bleibt gespeichert, wird aber als geprüft markiert.', () => { reviewed.bariatric = Date.now(); reconcileSafety(); }],
+      ]);
+    }
+    if (tr.phase === 'pregnant' && !safety.pregnant) {
+      return ask('Schwangerschaft', 'Im Trainingsfragebogen hast du eine Schwangerschaft angegeben, hier nicht. Was stimmt aktuell?', [
+        ['Ich bin schwanger', null, () => { safety.pregnant = true; reconcileSafety(); }],
+        ['Ich bin nicht (mehr) schwanger', 'Der Trainingsfragebogen fragt beim nächsten Mal neu danach.', () => { tr.phase = null; state.aiPlanAnswers = { ...state.aiPlanAnswers, phase: null }; save({ silent: true }); reconcileSafety(); }],
+      ]);
+    }
+    if ((tr.phase === 'none' || tr.phase === 'not_applicable') && safety.pregnant) {
+      return ask('Schwangerschaft', 'Im Trainingsfragebogen hast du keine Schwangerschaft angegeben, hier schon. Was stimmt aktuell?', [
+        ['Ich bin schwanger', 'Wird auch im Trainingsfragebogen vermerkt. Bitte lass deinen Trainingsplan dann neu erstellen.', () => { tr.phase = 'pregnant'; state.aiPlanAnswers = { ...state.aiPlanAnswers, phase: 'pregnant' }; save({ silent: true }); reconcileSafety(); }],
+        ['Ich bin nicht schwanger', null, () => { safety.pregnant = false; reconcileSafety(); }],
+      ]);
+    }
+    next();
+  }
+  function checkAgeAgainstTraining() {
+    const g = HC.AGE_GROUPS[tr.age] ? String(tr.age) : null;
+    if (!g || HC.ageGroupOf(p.age) === g) return next();
+    ask('Alter', `Im Trainingsfragebogen steht „${HC.AGE_GROUP_LABELS[g]}“, hier hast du ${p.age} eingegeben. Was stimmt?`, [
+      [`${p.age} stimmt`, 'Die Altersgruppe im Trainingsfragebogen wird angepasst.', () => { state.aiPlanAnswers = { ...state.aiPlanAnswers, age: HC.ageGroupOf(p.age) }; save({ silent: true }); next(); }],
+      ['Alter korrigieren', null, () => { i--; next(); }],
+    ]);
+  }
   function choice(title, hint, opts, key) {
     openSheet('Bedarfsrechner', (close) => h('div', { class: 'stack' }, header(title, hint),
       opts.map(([v, label, sub]) => h('button', { class: `btn block left choice ${p[key] === v ? 'sel' : ''}`, onclick: () => { p[key] = v; close(); next(); } },
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
   function number(title, unit, key, decimals) {
+    const lim = NR.NUTRITION_LIMITS[key];
     openSheet('Bedarfsrechner', (close) => {
-      const input = h('input', { class: 'big-input', type: 'text', inputmode: decimals ? 'decimal' : 'numeric', value: String(p[key]).replace('.', ',') });
+      const input = h('input', { class: 'big-input', type: 'text', inputmode: decimals ? 'decimal' : 'numeric', value: p[key] == null ? '' : String(p[key]).replace('.', ',') });
       setTimeout(() => { input.focus(); input.select(); }, 50);
       const ok = () => {
-        const v = parseFloat(input.value.replace(',', '.'));
-        if (!Number.isFinite(v) || v < 0) return toast('Bitte eine Zahl eingeben');
-        p[key] = v; close(); next();
+        const raw = input.value.trim().replace(',', '.');
+        if (!raw) return toast('Bitte einen Wert eingeben');
+        const v = Number(raw);
+        if (!Number.isFinite(v)) return toast('Bitte eine Zahl eingeben');
+        if (!decimals && !Number.isInteger(v)) return toast('Bitte eine ganze Zahl eingeben');
+        if (v < lim.min || v > lim.max) return toast(`Bitte einen Wert von ${String(lim.min).replace('.', ',')} bis ${lim.max} ${unit} eingeben`);
+        p[key] = v; close();
+        if (key === 'age') return checkAgeAgainstTraining();
+        next();
       };
       input.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
       return h('div', { class: 'stack' }, header(title), h('div', { class: 'row' }, input, h('span', { class: 'unit' }, unit)),
@@ -97,34 +216,75 @@ export function runQuestionnaire() {
     });
   }
   function result() {
-    const t = calcTargets(p);
-    openSheet('Dein Bedarf', (close) => h('div', { class: 'stack' },
-      h('p', { class: 'small muted' }, `Grundumsatz ${t.bmr} kcal · Gesamtbedarf ${t.tdee} kcal · Ziel: ${GOALS.find((g) => g[0] === p.goal)[1]}`),
-      h('div', { class: 'stats four' }, MACROS.map(([k, , u], i) => h('div', { class: 'stat' }, h('strong', {}, `${t[k]}`), h('span', { class: 'muted small' }, `${u} ${['', 'Eiweiß', 'KH', 'Fett'][i]}`)))),
-      h('p', { class: 'small muted' }, 'Berechnet mit der Mifflin-St-Jeor-Formel. Eiweiß ca. 2 g pro kg, Fett mind. 25 % der Kalorien, der Rest Kohlenhydrate. Das ist ein Richtwert, keine medizinische Beratung.'),
+    // Profil mit den eben bestätigten Angaben speichern (die Tagesziele bleiben unverändert, bis übernommen wird).
+    n.profile = { ...p, safety: { ...safety, confirmedAt: Date.now(), ...(Object.keys(reviewed).length ? { reviewed } : {}) }, rules: NR.NUTRITION_RULES_VERSION, at: Date.now() };
+    save();
+    const r = NR.assessNutrition(p, { ...safety, confirmed: true });
+    if (!r.ok) return resultBlocked(r);
+    const t = r.targets;
+    openSheet('Dein geschätzter Bedarf', (close) => h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, `Geschätzter Grundumsatz ${r.estimate.bmr} kcal · geschätzter Gesamtbedarf ${r.estimate.tdee} kcal${r.estimate.deficit ? ` · Defizit ${r.estimate.deficit} kcal` : ''} · Ziel: ${GOALS.find((g) => g[0] === p.goal)[1]}`),
+      h('div', { class: 'stats four' }, MACROS.map(([k, , u], j) => h('div', { class: 'stat' }, h('strong', {}, `${t[k]}`), h('span', { class: 'muted small' }, `${u} ${['', 'Eiweiß', 'KH', 'Fett'][j]}`)))),
+      r.notes.map((x) => h('p', { class: 'small warn' }, x)),
+      h('p', { class: 'small muted' }, 'Das ist eine Schätzung, kein Messwert: Grundumsatz nach der Mifflin-St-Jeor-Formel, mal einem Faktor für Alltag und Training. Eiweiß ca. 2 g pro kg, Fett mind. 25 % der Kalorien, der Rest Kohlenhydrate. Keine medizinische Beratung.'),
       h('button', { class: 'btn primary block big', onclick: () => {
-        N().profile = p;
-        N().targets = { kcal: t.kcal, protein: t.protein, carbs: t.carbs, fat: t.fat };
+        n.targets = { ...t, source: 'calc', rules: NR.NUTRITION_RULES_VERSION, at: Date.now() };
         save(); close(); rerender();
       } }, 'Als Tagesziel übernehmen')));
+  }
+  function resultBlocked(r) {
+    openSheet(TITLES[r.code] || 'Kein automatisches Ziel', (close) => h('div', { class: 'stack', 'data-code': r.code },
+      r.reasons.map((x) => h('p', {}, x.message)),
+      (r.alternatives || []).includes('keep') ? h('button', { class: 'btn primary block', onclick: () => { p.goal = 'keep'; close(); result(); } }, 'Mit „Gewicht halten“ berechnen') : null,
+      ['NOT_SUPPORTED', 'TARGET_TOO_LOW', 'MACROS_INCONSISTENT'].includes(r.code) ? h('p', { class: 'small muted' }, 'Wenn dein Ärzte- oder Ernährungsteam dir Werte vorgegeben hat, kannst du sie als eigene Tagesziele eintragen. Eigene Werte werden nicht für den KI-Ernährungsplan verwendet.') : null,
+      ['NOT_SUPPORTED', 'TARGET_TOO_LOW', 'MACROS_INCONSISTENT'].includes(r.code) ? h('button', { class: 'btn block', onclick: () => { close(); editTargets(); } }, 'Eigene Werte eintragen') : null,
+      n.targets ? h('p', { class: 'small muted' }, 'Deine bisherigen Tagesziele bleiben gespeichert, bis du sie änderst.') : null,
+      h('button', { class: 'btn ghost block', onclick: () => { close(); rerender(); } }, 'Schließen')));
   }
   next();
 }
 
-function editTargets() {
-  const t = N().targets || { kcal: 2500, protein: 160, carbs: 280, fat: 80 };
-  openSheet('Tagesziele', (close) => {
+/** Eigene Tagesziele (z. B. vom Ärzte- oder Ernährungsteam). Nur mathematisch geprüft, keine Freigabe für die KI. */
+export function editTargets() {
+  const t = N().targets || {};
+  openSheet('Eigene Tagesziele', (close) => {
     const inputs = {};
+    const labels = { kcal: 'Kalorien (kcal), Pflicht', protein: 'Eiweiß (g), Pflicht', carbs: 'Kohlenhydrate (g), optional', fat: 'Fett (g), optional' };
     return h('div', { class: 'stack' },
-      MACROS.map(([k, l, u]) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, `${l} (${u})`),
-        inputs[k] = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', value: t[k] }))),
+      h('p', { class: 'small muted' }, 'Zum Beispiel Werte von deinem Ärzte- oder Ernährungsteam. Eigene Werte werden nicht für den KI-Ernährungsplan verwendet.'),
+      MACROS.map(([k]) => h('label', { class: 'field' }, h('span', { class: 'small muted' }, labels[k]),
+        inputs[k] = h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', 'data-k': k, value: t[k] == null ? '' : t[k] }))),
       h('button', { class: 'btn primary block', onclick: () => {
-        const n = {};
-        for (const [k] of MACROS) n[k] = Math.round(parseFloat(inputs[k].value) || t[k]);
-        N().targets = n; save(); close(); rerender();
+        const nt = {};
+        for (const [k, label] of MACROS) {
+          const raw = inputs[k].value.trim().replace(',', '.');
+          if (raw === '') { nt[k] = null; continue; }
+          const v = Number(raw);
+          // Vorzeichen und Gültigkeit VOR dem Runden prüfen: −0,4 darf nicht zu 0 werden.
+          if (!Number.isFinite(v)) return toast(`${label}: keine gültige Zahl.`);
+          if (v < 0 || Object.is(v, -0) || raw.startsWith('-')) return toast(`${label}: darf nicht negativ sein.`);
+          nt[k] = Math.round(v);
+        }
+        const c = NR.checkTargets(nt, 'manual');
+        if (!c.ok) return toast(c.issues[0].message);
+        N().targets = { ...nt, source: 'manual', at: Date.now() }; save(); close(); rerender();
       } }, 'Speichern'),
       h('button', { class: 'btn block', onclick: () => { close(); runQuestionnaire(); } }, 'Bedarfsrechner neu starten'));
   });
+}
+
+/** Hinweis, wenn gespeicherte Ziele nicht nach den aktuellen Regeln geprüft sind. Ändert nichts von selbst. */
+function targetsNotice() {
+  const s = targetsStatus();
+  if (!['unchecked', 'outdated', 'invalid'].includes(s.status)) return null;
+  const text = s.status === 'unchecked' ? 'Deine Tagesziele stammen aus einer früheren Version und sind noch nicht nach den neuen Regeln geprüft.'
+    : s.status === 'outdated' ? 'Deine Tagesziele passen nicht mehr zu deinen Angaben im Bedarfsrechner.'
+    : 'Deine Tagesziele passen rechnerisch nicht zusammen.';
+  return h('div', { class: 'card stack targets-notice', 'data-status': s.status }, h('strong', {}, '⚠️ Tagesziele prüfen'), h('p', { class: 'small' }, text),
+    s.issues.slice(0, 2).map((x) => h('p', { class: 'small muted' }, x.message)),
+    h('button', { class: 'btn primary block', onclick: runQuestionnaire }, 'Bedarf neu berechnen'),
+    s.status === 'unchecked' ? h('button', { class: 'btn block', onclick: () => { N().targets = { ...N().targets, source: 'manual', at: Date.now() }; save(); rerender(); toast('Als eigene Werte gespeichert'); } }, 'Als eigene Werte behalten') : null,
+    s.status !== 'unchecked' ? h('button', { class: 'btn block', onclick: editTargets }, 'Eigene Werte eintragen') : null);
 }
 
 // ---------------- Ansicht ----------------
@@ -158,21 +318,25 @@ export function renderFood() {
 
   if (!n.targets) {
     page.append(h('div', { class: 'card accent stack' }, h('h2', {}, 'Wie viel solltest du essen?'),
-      h('p', { class: 'muted small' }, '7 kurze Fragen, dann kennst du deinen Bedarf an Kalorien, Eiweiß, Kohlenhydraten und Fett.'),
+      h('p', { class: 'muted small' }, 'Ein paar kurze Fragen, dann kennst du deinen geschätzten Bedarf an Kalorien, Eiweiß, Kohlenhydraten und Fett.'),
       h('button', { class: 'btn primary block big', onclick: runQuestionnaire }, 'Bedarf ermitteln')));
   }
 
+  const notice = targetsNotice();
+  if (notice) page.append(notice);
   const t = n.targets;
   page.append(h('div', { class: 'card stack', onclick: t ? editTargets : null },
     MACROS.map(([key, label, unit]) => {
       const val = r0(sum[key]);
-      const goal = t ? t[key] : null;
-      const pct = goal ? Math.min(100, (val / goal) * 100) : 0;
-      const over = goal && val > goal * 1.05;
-      return h('div', { class: 'macro' },
+      // Fehlendes optionales Ziel (null) heißt „nicht festgelegt“, nicht 0 g.
+      const goal = t && typeof t[key] === 'number' && Number.isFinite(t[key]) ? t[key] : null;
+      const set = goal !== null;
+      const pct = set && goal > 0 ? Math.min(100, (val / goal) * 100) : 0;
+      const over = set && val > goal * 1.05;
+      return h('div', { class: 'macro', 'data-k': key, 'data-goal': set ? String(goal) : 'none' },
         h('div', { class: 'row between' }, h('span', { class: key === 'kcal' ? 'strong' : '' }, label),
-          h('span', { class: 'small' }, h('strong', {}, val), goal ? ` / ${goal} ${unit}` : ` ${unit}`,
-            goal ? h('span', { class: 'muted' }, ` · ${over ? `+${val - goal}` : `noch ${goal - val}`}`) : null)),
+          h('span', { class: 'small' }, h('strong', {}, val), set ? ` / ${goal} ${unit}` : ` ${unit}`,
+            set ? h('span', { class: 'muted' }, ` · ${over ? `+${val - goal}` : `noch ${goal - val}`}`) : t ? h('span', { class: 'muted' }, ' · kein Ziel festgelegt') : null)),
         h('div', { class: 'bar' }, h('div', { class: `fill ${key} ${over ? 'over' : ''}`, style: `width:${pct}%` })));
     })));
 

@@ -15,7 +15,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
 } from './ui.js';
 
-const VERSION = '1.65';
+const VERSION = '1.70';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -717,25 +717,43 @@ function cardioBlock(e) {
 }
 
 // Feedback zu einer Übung: fließt in den nächsten KI-Plan ein.
-const FB_WHY = ['Gerät fehlt / nicht verfügbar', 'Schmerzen / unangenehm', 'Mag ich nicht', 'Zu schwer', 'Zu leicht', 'Technik unklar'];
+// Gespeichert wird getrennt: reason = feste Auswahl (Schlüssel aus AI.FB_REASONS), note = eigener Text, why = Anzeige.
+// „Schmerzen“ und „Darf ich nicht machen“ sind verbindliche Ausschlüsse für KI-Pläne (siehe AI.feedbackCategory).
 function feedbackSheet(exo, after) {
   openSheet(`Wie findest du „${exo.name}“?`, (close) => {
     const fb = exo.feedback || {};
     const why = h('div', { class: 'chips' });
-    let reason = fb.v === 'down' ? fb.why || '' : '';
-    const note = h('input', { class: 'text-input', type: 'text', placeholder: 'Eigener Grund (optional)', value: FB_WHY.includes(reason) ? '' : reason });
-    const drawWhy = () => why.replaceChildren(...FB_WHY.map((w) => h('button', { class: `chip ${reason === w ? 'sel' : ''}`, onclick: () => { reason = reason === w ? '' : w; drawWhy(); } }, w)));
+    const old = fb.v === 'down' ? AI.feedbackCategory(fb) : null;
+    let reason = old && old !== 'unclassified' ? old : '';
+    const oldNote = fb.v === 'down' ? (typeof fb.note === 'string' ? fb.note : (old === 'unclassified' ? fb.why || '' : '')) : '';
+    const note = h('input', { class: 'text-input', type: 'text', maxlength: AI.LIMITS.reason, placeholder: 'Eigener Grund (optional)', value: oldNote });
+    const drawWhy = () => why.replaceChildren(...AI.FB_REASONS.map(([k, w]) => h('button', { class: `chip ${reason === k ? 'sel' : ''}`, onclick: () => { reason = reason === k ? '' : k; drawWhy(); } }, w)));
     drawWhy();
-    const done = (v) => { if (v) exo.feedback = { v, why: v === 'down' ? (note.value.trim() || reason) : '', at: Date.now() }; else delete exo.feedback; save(); close(); toast(v ? 'Danke! Fließt in deinen nächsten KI-Plan ein.' : 'Feedback entfernt'); after && after(); };
+    const done = (v) => {
+      if (v === 'up') exo.feedback = { v, why: '', at: Date.now() };
+      else if (v === 'down') {
+        const n = note.value.trim();
+        const label = (AI.FB_REASONS.find(([k]) => k === reason) || [])[1] || '';
+        exo.feedback = { v, reason: reason || null, note: n, why: n || label, at: Date.now() };
+      } else delete exo.feedback;
+      save(); close(); toast(v ? 'Danke! Fließt in deinen nächsten KI-Plan ein.' : 'Feedback entfernt'); after && after();
+    };
     return h('div', { class: 'stack' },
       h('button', { class: `btn block left choice ${fb.v === 'up' ? 'sel' : ''}`, onclick: () => done('up') }, '👍 Passt, gern wieder'),
       h('div', { class: 'small muted' }, '👎 Passt nicht, weil …'), why, note,
       h('button', { class: `btn block ${fb.v === 'down' ? 'primary' : ''}`, onclick: () => done('down') }, '👎 Passt nicht'),
       fb.v ? h('button', { class: 'btn ghost block', onclick: () => done(null) }, 'Feedback entfernen') : null,
-      h('p', { class: 'small muted' }, 'Die KI nimmt Übungen mit 👎 nicht mehr in neue Pläne und berücksichtigt deinen Grund.'));
+      h('p', { class: 'small muted' }, 'Die KI nimmt Übungen mit 👎 nicht mehr in neue Pläne und berücksichtigt deinen Grund. Bei „Schmerzen“ oder „Darf ich nicht machen“ ist die Übung immer ausgeschlossen.'));
   });
 }
-const fbLabel = (exo) => (exo.feedback ? (exo.feedback.v === 'up' ? '👍 Bewertet: passt' : `👎 Bewertet: passt nicht${exo.feedback.why ? ` (${exo.feedback.why})` : ''}`) : '👍/👎 Übung bewerten (für KI-Pläne)');
+const fbLabel = (exo) => {
+  const fb = exo.feedback;
+  if (!fb) return '👍/👎 Übung bewerten (für KI-Pläne)';
+  if (fb.v === 'up') return '👍 Bewertet: passt';
+  const label = (AI.FB_REASONS.find(([k]) => k === fb.reason) || [])[1];
+  const text = [label, fb.note].filter(Boolean).join(': ') || fb.why || '';
+  return `👎 Bewertet: passt nicht${text ? ` (${text})` : ''}`;
+};
 
 function swapEntry(e, i) {
   const exo = ex(e.exId);
