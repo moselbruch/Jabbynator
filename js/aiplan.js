@@ -3,10 +3,11 @@ import { h, openSheet, closeSheet, toast, confirmSheet } from './ui.js';
 import { state, save } from './store.js';
 import * as S from './store.js';
 import * as C from './cloud.js';
-import { fillDemos, demoId } from './demos.js';
+import { fillDemos } from './demos.js';
 import * as CAT from './catalog.js';
 import * as HC from './health-consistency.js';
 import * as F from './nutrition.js';
+import * as TV from './training-validator.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -265,6 +266,44 @@ export function buildRequest(a, known = []) {
   };
 }
 
+// Prüf-Kontext für den Trainingsvalidator (gleiche Angaben wie trainingContext() in der Edge Function).
+export function planContext(a, have) {
+  return {
+    days: Array.isArray(a.days) ? a.days.slice() : [],
+    cardio: a.cardio ?? null,
+    have: have === undefined ? null : have,
+    exclusions: excludedList().map((e) => e.name),
+    disliked: ordinaryDisliked().map((e) => e.name),
+    catalog: CAT.VALIDATOR_CATALOG,
+  };
+}
+
+// Risikogruppen: Ein Plan wird hier nie als „geprüft/sicher“ bezeichnet (siehe Vorschau).
+export function riskReasons(a) {
+  const r = [];
+  if (a.age === 'u18') r.push('unter 18');
+  if (a.phase === 'pregnant') r.push('Schwangerschaft');
+  if (a.phase === 'postpartum') r.push('Geburt in den letzten 12 Monaten');
+  if (Array.isArray(a.pains) && a.pains.length) r.push('Beschwerden');
+  return r;
+}
+
+/**
+ * Antwort des Servers prüfen und aufbereiten. Reihenfolge: Rohantwort prüfen → normalize() → fitPlan() → erneut prüfen.
+ * Fehler, die erst durch die Nachbearbeitung entstehen, werden zusätzlich als POSTPROCESS_INVALIDATED gemeldet.
+ * Der Plan gilt nur als brauchbar, wenn die letzte Prüfung keine Fehler hat. post ist nur für Tests austauschbar.
+ */
+export function processPlan(data, ctx, post = fitPlan) {
+  const raw = TV.validateTrainingPlan(data, ctx);
+  const plan = normalize(data);
+  const fitted = post(JSON.parse(JSON.stringify(plan ?? null)), ctx);
+  const check = TV.validateTrainingPlan(fitted && fitted.plan !== undefined ? fitted.plan : fitted, ctx);
+  const out = fitted && fitted.plan !== undefined ? fitted : { plan: fitted, changes: [], unresolved: [] };
+  const regress = TV.newErrors(raw, check).map((e) => ({ ...e, code: 'POSTPROCESS_INVALIDATED', original: e.code, message: `Nachbearbeitung der App: ${e.message}` }));
+  if (regress.length) { check.errors.push(...regress); check.ok = false; }
+  return { ...out, check, raw };
+}
+
 async function generate(a) {
   const { confirmed, ...keep } = a; // Bestätigungen gelten nur für diesen Durchgang und werden nicht gespeichert
   state.aiPlanAnswers = keep; save({ silent: true });
@@ -272,120 +311,178 @@ async function generate(a) {
   if (have === undefined) return toast('Bitte beantworte die Fragen zur Ausstattung noch einmal.');
   openSheet('KI erstellt deinen Plan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
+  let data;
   try {
     const no = new Set(disliked().map((e) => e.name.toLowerCase()));
     const known = (have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set([...liked(), ...Object.values(state.exercises)].map((e) => e.name))]).filter((n) => !no.has(n.toLowerCase()));
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: buildRequest(a, known) });
-    if (error) {
+    const res = await C.client.functions.invoke('generate-plan', { body: buildRequest(a, known) });
+    if (res.error) {
+      const error = res.error;
       let msg = 'Die KI ist gerade nicht erreichbar.';
-      try {
-        const j = await error.context.json();
+      let j = null;
+      try { j = await error.context.json(); } catch (e) { /* ignorieren */ }
+      if (j && j.code === 'PLAN_INVALID') { closeSheet(); return rejectSheet(j.details || [], a, j.error); }
+      if (j) {
         if (j.error) msg = j.error;
         if (j.details && j.details.length && j.code !== 'MISSING_SAFETY_INFO' && j.code !== 'CLIENT_OUTDATED') msg += ` (${j.details[0].message})`;
         // Alte Server-Funktion kennt das neue Format noch nicht
         if (!j.code && /mindestens einen Trainingstag/.test(j.error || '')) msg = 'Die KI-Funktion „generate-plan“ muss noch aktualisiert werden.';
-      } catch (e) { /* ignorieren */ }
+      }
       if (error.context && error.context.status === 404) msg = 'Die KI-Funktion „generate-plan“ ist noch nicht eingerichtet.';
       throw new Error(msg);
     }
-    const plan = fitPlan(normalize(data), have);
-    if (!plan.days.some((d) => !d.rest && d.exercises.length)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
-    closeSheet();
-    preview(plan, a);
+    data = res.data;
   } catch (e) {
     closeSheet();
-    toast(e.message || 'Fehler beim Erstellen');
+    return toast(e.message || 'Fehler beim Erstellen');
   }
+  closeSheet();
+  const ctx = planContext(a, have);
+  const r = processPlan(data, ctx);
+  if (!r.check.ok) return rejectSheet(r.check.errors, a);
+  preview(r, a, ctx);
 }
 
-// Übungen, die mit der Ausstattung nicht gehen, gegen passende AZM-Übungen derselben Muskelgruppe tauschen.
-const NEEDS_GYM = /maschine|gerät|kabel|latzug|latziehen|multipresse|smith|beinpresse|beinstrecker|beinbeuger|butterfly|pec.?deck|hackenschmidt|t-bar|face.?pull/i;
-const GUESS = [[/brust|bank|fliegend|liegestütz|push/i, 'brust'], [/ruder|zug|klimm|lat|rücken|kreuzheb/i, 'ruecken'], [/schulter|seitheb|frontheb|press|shrug|nacken/i, 'schultern'],
-  [/curl|bizeps|trizeps|dip|kickback|french/i, 'arme'], [/knie|squat|bein|ausfall|lunge|hüft|glute|po|wade|step/i, 'beine'], [/bauch|crunch|plank|twist|stütz/i, 'bauch'], [/lauf|rad|cardio|seil|ruderger/i, 'cardio']];
-function fitPlan(plan, have) {
-  const noNames = new Set(disliked().map((e) => e.name.toLowerCase()));
-  const noNrs = new Set(disliked().map((e) => { const id = demoId(e); return id && id.startsWith('azm:') ? id.slice(4) : null; }).filter(Boolean));
-  if (!have && !noNames.size) return plan;
-  let changed = 0;
+// Plan abgelehnt: nichts wird übernommen oder gespeichert, der bisherige Plan bleibt.
+function rejectSheet(errors, a, text) {
+  const list = (Array.isArray(errors) ? errors : []).filter((e) => e && e.message);
+  openSheet('Plan nicht übernommen', (close) => h('div', { class: 'stack', 'data-code': 'PLAN_REJECTED' },
+    h('p', {}, text || 'Die KI hat keinen gültigen Trainingsplan geliefert. Dein bisheriger Plan bleibt unverändert.'),
+    list.length ? h('div', { class: 'card inner stack' }, h('strong', { class: 'small' }, 'Gefundene Fehler'),
+      list.slice(0, 6).map((e) => h('div', { class: 'small muted plan-error', 'data-code': e.code }, e.message)),
+      list.length > 6 ? h('div', { class: 'small muted' }, `… und ${list.length - 6} weitere`) : null) : null,
+    h('button', { class: 'btn primary block', onclick: () => { close(); generate(a); } }, '↻ Nochmal versuchen'),
+    h('button', { class: 'btn block', onclick: () => close() }, 'Schließen')));
+}
+
+/**
+ * Nachbearbeitung nach der KI: tauscht NUR Übungen, die exakt (Name) im AZM-Katalog stehen und
+ * (a) nicht zur Ausstattung passen, (b) verbindlich ausgeschlossen oder (c) mit 👎 bewertet sind.
+ * Ersatz nur aus demselben Bereich (Gruppe UND Bereich laut Katalog), passend zur Ausstattung, nicht ausgeschlossen,
+ * nicht bewertet, noch nicht in der Einheit und mit verträglicher Art (Cardio nur gegen Cardio).
+ * Ohne solchen Ersatz bleibt die Übung unverändert stehen (der Validator meldet sie dann) – nie stillschweigend löschen.
+ * Unbekannte Namen werden nicht erraten (keine Namensregeln, keine Ähnlichkeitssuche).
+ */
+function fitPlan(plan, ctx) {
+  const changes = [];
+  const unresolved = [];
+  if (!plan || !Array.isArray(plan.days)) return { plan, changes, unresolved };
+  const index = TV.catalogIndex(CAT.VALIDATOR_CATALOG);
+  const have = ctx && Array.isArray(ctx.have) ? ctx.have : null;
+  const excl = new Set(((ctx && ctx.exclusions) || []).map(TV.normName));
+  const dis = new Set(((ctx && ctx.disliked) || []).map(TV.normName));
   for (const d of plan.days) {
-    const used = new Set();
-    const orig = new Set(d.exercises.map((x) => { const id = demoId({ name: x.name }); return id && id.startsWith('azm:') ? id.slice(4) : null; }).filter(Boolean));
-    const out = [];
+    if (!d || d.rest || !Array.isArray(d.exercises)) continue;
+    const inDay = new Set(d.exercises.map((x) => TV.normName(x && x.name)));
     for (const x of d.exercises) {
-      const id = demoId({ name: x.name });
-      const nr = id && id.startsWith('azm:') ? id.slice(4) : null;
-      const c = nr && CAT.byNr(nr);
-      const bad = noNames.has(x.name.toLowerCase()) || (nr && noNrs.has(nr));
-      const ok = bad ? false : c ? CAT.fits(nr, have) : !have ? true : !NEEDS_GYM.test(x.name) && !(/klimmz|pull.?up|chin/i.test(x.name) && !have.includes('bar')) && !(/langhantel|sz-|sz /i.test(x.name) && !have.includes('bb'));
-      if (ok) { if (nr && used.has(nr)) continue; if (nr) used.add(nr); out.push(x); continue; }
-      const group = c ? c.group : (GUESS.find(([re]) => re.test(x.name)) || [])[1];
-      const pool = CAT.CATALOG.filter((k) => CAT.fits(k.nr, have) && !noNrs.has(k.nr) && !noNames.has(k.name.toLowerCase()) && !used.has(k.nr) && !orig.has(k.nr) && k.group === group);
-      const rep = (c && pool.find((k) => k.sub === c.sub)) || pool[0];
-      changed++;
-      if (!rep) continue;
-      used.add(rep.nr);
-      const targets = rep.type === x.type ? x.targets : rep.type === 'cardio' ? ['20-30 Min'] : rep.type === 'reps' ? ['12-15', '12-15', '12-15'] : x.targets;
-      out.push({ ...x, name: rep.name, type: rep.type, targets, note: `Statt „${x.name}“ (${bad ? 'du hast 👎 gegeben' : 'passt zu deiner Ausstattung'}). ${x.note || ''}`.trim().slice(0, 200) });
+      if (!x || typeof x.name !== 'string') continue;
+      const c = index.get(TV.normName(x.name));
+      if (!c) continue;
+      const reason = excl.has(TV.normName(c.name)) ? 'excluded' : !TV.fitsNeeds(c.needs, have) ? 'equipment' : dis.has(TV.normName(c.name)) ? 'disliked' : null;
+      if (!reason) continue;
+      const rep = CAT.VALIDATOR_CATALOG.find((k) => k.group === c.group && k.sub === c.sub && k.nr !== c.nr
+        && TV.fitsNeeds(k.needs, have) && !excl.has(TV.normName(k.name)) && !dis.has(TV.normName(k.name)) && !inDay.has(TV.normName(k.name))
+        && (k.type === 'cardio') === (x.type === 'cardio'));
+      if (!rep) { unresolved.push({ day: d.weekday, exercise: x.name, reason }); continue; }
+      changes.push({ day: d.weekday, from: x.name, to: rep.name, reason, area: `${c.group} / ${c.sub}` });
+      inDay.add(TV.normName(rep.name));
+      const why = reason === 'excluded' ? 'für dich ausgeschlossen' : reason === 'equipment' ? 'passt nicht zu deiner Ausstattung' : 'du hast 👎 gegeben';
+      x.note = `Statt „${x.name}“ (${why}). ${x.note || ''}`.trim().slice(0, 200);
+      x.name = rep.name;
+      x.type = rep.type;
     }
-    d.exercises = out;
   }
-  plan.adjusted = changed;
-  return plan;
+  return { plan, changes, unresolved };
 }
 
+/**
+ * Nur Form vereinheitlichen, nichts erfinden: Tage in Wochentagsreihenfolge (doppelte und unbekannte bleiben erhalten,
+ * damit der Validator sie sieht), Texte trimmen. Keine Standardwerte für Ziele, Pausen oder Übungsart, kein Kürzen von
+ * Listen, kein Umdeuten leerer Trainingstage zu Ruhetagen (bis v1.69 geschah all das stillschweigend).
+ */
 function normalize(data) {
-  const byDay = {};
-  (data.days || []).forEach((d) => { if (d && S.WEEKDAYS.includes(d.weekday)) byDay[d.weekday] = d; });
-  const days = S.WEEKDAYS.map((wd) => {
-    const d = byDay[wd];
-    if (!d || d.rest || !(d.exercises || []).length) return { weekday: wd, rest: true, name: 'Ruhetag', exercises: [] };
-    return {
-      weekday: wd, rest: false, name: String(d.name || 'Training').slice(0, 60),
-      exercises: d.exercises.filter((x) => x && x.name).slice(0, 14).map((x) => ({
-        name: String(x.name).trim().slice(0, 80),
-        type: ['weight', 'reps', 'cardio'].includes(x.type) ? x.type : 'weight',
-        targets: (x.targets || []).slice(0, 8).map((t) => (/^\d+$/.test(String(t).trim()) ? Number(t) : String(t).trim())).filter((t) => t !== ''),
-        rest: Math.min(Math.max(Math.round(Number(x.rest_seconds) || 90), 30), 300),
-        note: String(x.note || '').slice(0, 200),
-      })).map((x) => ({ ...x, targets: x.targets.length ? x.targets : x.type === 'cardio' ? ['20-30 Min'] : [12, 10, 8] })),
-    };
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const trim = (v) => (typeof v === 'string' ? v.trim() : v);
+  const rank = (d) => { const i = d && typeof d === 'object' ? S.WEEKDAYS.indexOf(d.weekday) : -1; return i < 0 ? 99 : i; };
+  const ex = (x) => (!x || typeof x !== 'object' || Array.isArray(x) ? x : {
+    name: trim(x.name), type: x.type, targets: Array.isArray(x.targets) ? x.targets.map(trim) : x.targets,
+    rest_seconds: x.rest_seconds, note: typeof x.note === 'string' ? x.note.trim().slice(0, 200) : '',
   });
-  return { name: String(data.name || 'KI-Plan'), summary: String(data.summary || ''), tips: String(data.tips || ''), days };
+  const day = (d) => (!d || typeof d !== 'object' || Array.isArray(d) ? d : {
+    weekday: trim(d.weekday), rest: d.rest, name: typeof d.name === 'string' ? d.name.trim().slice(0, 60) : '',
+    exercises: Array.isArray(d.exercises) ? d.exercises.map(ex) : d.exercises,
+  });
+  const days = Array.isArray(data.days) ? data.days.map((d, i) => [d, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(([d]) => day(d)) : data.days;
+  return { name: typeof data.name === 'string' ? data.name.trim() : '', summary: typeof data.summary === 'string' ? data.summary : '', tips: typeof data.tips === 'string' ? data.tips : '', days };
 }
 
-function preview(plan, a) {
-  openSheet(plan.name, (close) => h('div', { class: 'stack' },
-    plan.summary && h('p', { class: 'small' }, plan.summary),
-    plan.adjusted ? h('p', { class: 'small ok' }, `✓ ${plan.adjusted} Übung${plan.adjusted > 1 ? 'en' : ''} an deine Ausstattung und dein Feedback angepasst.`) : null,
-    plan.days.map((d) => h('div', { class: `card inner stack ${d.rest ? 'muted' : ''}` },
-      h('div', { class: 'row between' }, h('strong', {}, d.weekday), h('span', { class: 'small muted' }, d.rest ? 'Ruhetag' : d.name)),
-      d.exercises.map((x) => h('div', { class: 'day-ex' }, h('div', {}, x.name),
-        h('div', { class: 'muted small' }, x.type === 'cardio' ? x.targets.join(' ') : `${x.targets.length} Sätze · ${x.targets.join(' / ')} · ${x.rest} s Pause`),
-        x.note ? h('div', { class: 'muted small' }, x.note) : null)))),
-    plan.tips && h('p', { class: 'small muted' }, '💡 ', plan.tips),
-    h('button', { class: 'btn primary block big', onclick: () => {
-      const doIt = () => { apply(plan); close(); toast('Neuer Plan übernommen'); location.hash = '#/plan'; rerender(); };
-      if (state.setupDone && state.days.some((d) => d.items.length)) {
-        confirmSheet('Plan ersetzen?', 'Dein aktueller Plan wird ersetzt. Dein Trainingsverlauf bleibt erhalten, und du kannst den alten Plan im Trainingsplan wiederherstellen.', 'Ersetzen', doIt);
-      } else doIt();
-    } }, 'Plan übernehmen'),
-    h('button', { class: 'btn block', onclick: () => { close(); generate(a); } }, '↻ Neu erstellen'),
-    h('p', { class: 'small muted' }, 'Von einer KI erstellt. Höre auf deinen Körper und frag bei Beschwerden einen Arzt.')));
+const REASON_TEXT = { equipment: 'Ausstattung', excluded: 'ausgeschlossen', disliked: '👎' };
+
+function preview(r, a, ctx) {
+  const plan = r.plan;
+  const check = r.check;
+  const unverified = check.warnings.filter((w) => w.code === 'UNVERIFIED_EQUIPMENT');
+  const flagged = new Set(unverified.map((w) => `${w.day}|${w.exercise}`));
+  const otherWarn = check.warnings.filter((w) => w.code !== 'UNVERIFIED_EQUIPMENT');
+  const risk = riskReasons(a);
+  let ack = !unverified.length;
+  openSheet(plan.name || 'KI-Plan', (close) => {
+    const ackBox = unverified.length ? h('label', { class: 'row small ack', 'data-code': 'ACK_UNVERIFIED' },
+      h('input', { type: 'checkbox', onchange: (e) => { ack = e.target.checked; } }),
+      h('span', { class: 'grow' }, `Ich prüfe selbst, ob ich die ${unverified.length} markierte${unverified.length > 1 ? 'n' : ''} Übung${unverified.length > 1 ? 'en' : ''} mit meiner Ausstattung machen kann.`)) : null;
+    return h('div', { class: 'stack' },
+      plan.summary && h('p', { class: 'small' }, plan.summary),
+      h('div', { class: 'card inner stack small', 'data-code': 'VALIDATION_STATUS' },
+        h('strong', {}, '✓ Technisch geprüft'),
+        h('div', { class: 'muted' }, 'AZM hat Wochentage, Trainingstage, Sätze, Wiederholungen, Pausen, doppelte und ausgeschlossene Übungen geprüft, die Ausstattung nur bei Übungen aus dem AZM-Katalog. Nicht geprüft: ob der Plan fachlich oder medizinisch zu dir passt.'),
+        risk.length ? h('div', { class: 'warn', 'data-code': 'RISK_NOTE' }, `Wegen deiner Angaben (${risk.join(', ')}) gilt dieser Plan nicht als geprüft oder sicher. Bitte sprich ihn mit deiner Ärztin oder deinem Arzt ab, bevor du startest.`) : null),
+      r.changes.length ? h('div', { class: 'card inner stack small', 'data-code': 'PLAN_CHANGES' }, h('strong', {}, `${r.changes.length} Übung${r.changes.length > 1 ? 'en' : ''} von AZM getauscht (gleicher Bereich laut AZM-Katalog)`),
+        r.changes.map((c) => h('div', { class: 'muted' }, `${c.day}: ${c.from} → ${c.to} (${REASON_TEXT[c.reason]})`))) : null,
+      otherWarn.length ? h('div', { class: 'card inner stack small', 'data-code': 'PLAN_WARNINGS' }, h('strong', {}, 'Hinweise'),
+        otherWarn.slice(0, 8).map((w) => h('div', { class: 'muted', 'data-code': w.code }, w.message))) : null,
+      plan.days.map((d) => h('div', { class: `card inner stack ${d.rest ? 'muted' : ''}` },
+        h('div', { class: 'row between' }, h('strong', {}, d.weekday), h('span', { class: 'small muted' }, d.rest ? 'Ruhetag' : d.name)),
+        d.exercises.map((x) => h('div', { class: 'day-ex' }, h('div', {}, x.name, flagged.has(`${d.weekday}|${x.name}`) ? h('span', { class: 'small warn', 'data-code': 'UNVERIFIED_EQUIPMENT' }, ' · nicht im AZM-Katalog, Ausstattung nicht geprüft') : null),
+          h('div', { class: 'muted small' }, x.type === 'cardio' ? x.targets.join(' ') : `${x.targets.length} Sätze · ${x.targets.join(' / ')} · ${x.rest_seconds} s Pause`),
+          x.note ? h('div', { class: 'muted small' }, x.note) : null)))),
+      plan.tips && h('p', { class: 'small muted' }, '💡 ', plan.tips),
+      ackBox,
+      h('button', { class: 'btn primary block big', onclick: () => {
+        if (!ack) return toast('Bitte bestätige zuerst die markierten Übungen.');
+        const doIt = () => {
+          if (!apply(plan, ctx, { ackUnverified: unverified.length > 0 })) return;
+          close(); toast('Neuer Plan übernommen'); location.hash = '#/plan'; rerender();
+        };
+        if (state.setupDone && state.days.some((d) => d.items.length)) {
+          confirmSheet('Plan ersetzen?', 'Dein aktueller Plan wird ersetzt. Dein Trainingsverlauf bleibt erhalten, und du kannst den alten Plan im Trainingsplan wiederherstellen.', 'Ersetzen', doIt);
+        } else doIt();
+      } }, 'Plan übernehmen'),
+      h('button', { class: 'btn block', onclick: () => { close(); generate(a); } }, '↻ Neu erstellen'),
+      h('p', { class: 'small muted' }, 'Von einer KI erstellt. Höre auf deinen Körper und frag bei Beschwerden einen Arzt.'));
+  });
 }
 
-function apply(plan) {
+/** Plan übernehmen – nur nach erneuter, fehlerfreier Prüfung. Gibt false zurück und ändert nichts, wenn der Plan ungültig ist. */
+function apply(plan, ctx, extra = {}) {
+  const check = TV.validateTrainingPlan(plan, ctx);
+  if (!check.ok) {
+    toast('Der Plan ist nicht gültig und wurde nicht übernommen. Dein bisheriger Plan bleibt unverändert.');
+    return false;
+  }
   if (state.days && state.days.length) state.planBackup = { days: state.days, week: state.week, at: Date.now() };
   const days = [];
   const week = [];
   for (const d of plan.days) {
     if (d.rest) { week.push(null); continue; }
-    const day = { id: S.uid(), name: d.name, rest: false, items: [] };
+    const day = { id: S.uid(), name: d.name || 'Training', rest: false, items: [] };
     for (const x of d.exercises) {
       const isNew = !Object.values(state.exercises).some((e) => e.name.toLowerCase() === x.name.toLowerCase());
       const step = /kurzhantel|\bkh\b|dumbbell/i.test(x.name) ? 1 : 2.5;
       const e = S.addExercise(x.name, x.type, step);
-      if (isNew) { e.rest = x.rest; if (x.note) e.note = x.note; }
-      day.items.push({ exId: e.id, optional: false, targets: x.targets });
+      if (isNew) { e.rest = x.rest_seconds; if (x.note) e.note = x.note; }
+      // Reine Zahlen als Zahl speichern (wie bisher), alle anderen Ziele unverändert als Text.
+      const targets = x.targets.map((t) => (typeof t === 'string' && /^\d+$/.test(t) ? Number(t) : t));
+      day.items.push({ exId: e.id, optional: false, targets });
     }
     days.push(day);
     week.push(day.id);
@@ -393,8 +490,12 @@ function apply(plan) {
   state.days = days;
   state.week = week;
   state.setupDone = true;
+  // Technische Planmetriken (ohne Bewertung). „uncertain“ beschreibt, was nur geschätzt ist.
+  state.planMeta = { source: 'ai', validatorVersion: check.validatorVersion, at: Date.now(), metrics: check.metrics,
+    warnings: check.warnings.map((w) => ({ code: w.code, day: w.day, exercise: w.exercise })), ackUnverified: !!extra.ackUnverified };
   save();
   fillDemos(Object.values(state.exercises));
+  return true;
 }
 
 export function restoreBackup() {
@@ -407,7 +508,15 @@ export function restoreBackup() {
   });
 }
 
-// Für Tests: Vorschau direkt aus einer KI-Antwort öffnen.
-export const previewFromData = (data) => preview(normalize(data), {});
-export const _fit = (data, have) => fitPlan(normalize(data), have);
+// Für Tests: Vorschau direkt aus einer KI-Antwort öffnen (mit Prüfung wie in generate()).
+export function previewFromData(data, a = {}, have = null) {
+  const ctx = planContext({ days: S.WEEKDAYS.filter((wd) => (data.days || []).some((d) => d && d.weekday === wd && d.rest === false)), cardio: null, ...a }, have);
+  const r = processPlan(data, ctx);
+  if (!r.check.ok) { rejectSheet(r.check.errors, a); return r; }
+  preview(r, a, ctx);
+  return r;
+}
+export const _normalize = (data) => normalize(data);
+export const _fit = (data, ctx) => fitPlan(normalize(data), ctx);
+export const _apply = (plan, ctx) => apply(plan, ctx);
 export const PAIN_KEYS = PAINS.map(([k]) => k);

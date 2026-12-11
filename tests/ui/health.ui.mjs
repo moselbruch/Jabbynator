@@ -108,8 +108,13 @@ await scenario('KI-Ernährungsplan: Allergie im alten Wunschtext → gezielte R�
     await tapStart('Vegetarisch'); await tapStart('4 Mahlzeiten'); await tapStart('Schnell');
     assert.match(await text(sheet), /nicht auf Allergene oder Unverträglichkeiten geprüft/);
     await tapStart('Plan erstellen');
-    assert.match(await toastText(), /Allergien bitte nicht hier eintragen/);
+    // Geändert in Phase 4.1: kein Hinweis „ohne das Wort Allergie umformulieren“ mehr, sondern zurück zur Allergiefrage.
+    assert.equal(await sheet.locator('[data-code="ALLERGY_IN_WISH"]').count(), 1, 'zurück zur ausdrücklichen Allergiefrage');
+    assert.doesNotMatch(await text(sheet), /ohne das Wort|formulier/i);
     assert.equal((await page.evaluate(() => window.__requests)).length, 0, 'keine Anfrage mit Allergie-Text');
+    await sheet.locator('button[data-v="no"]').click();
+    assert.equal(await sheet.locator('[data-code="WISH_DISCARDED"]').count(), 1, 'direkt zurück zum Wunschtext, Text verworfen');
+    assert.equal(await sheet.locator('textarea').inputValue(), '');
     await sheet.locator('textarea').fill('keine Pilze, Laktoseintoleranz');
     await tapStart('Plan erstellen');
     await page.waitForFunction(() => window.__requests.length === 1);
@@ -119,6 +124,22 @@ await scenario('KI-Ernährungsplan: Allergie im alten Wunschtext → gezielte R�
     const s = await st(page);
     assert.equal(s.mp.sleeve, true, 'alte Schlauchmagen-Antwort nicht überschrieben');
     assert.equal(s.mp.foodAllergy, false);
+  });
+
+await scenario('KI-Ernährungsplan (Phase 4.1): Allergie im Wunschtext → Allergiefrage → „Ja“ sperrt, kein Umgehungshinweis, keine Anfrage', open,
+  { open: 'meal', nutrition: { profile: { ...PROF, at: Date.now(), safety: { ...NONE, reviewed: { bariatric: 1 } } } }, mealPlanAnswers: { diet: 'all', meals: 4, effort: 'normal' } },
+  async ({ page, sheet, tap, tapStart }) => {
+    await tap('Ja, stimmt');
+    await sheet.locator('button[data-v="no"]').click();
+    await tapStart('Ich esse alles'); await tapStart('4 Mahlzeiten'); await tapStart('Normal');
+    await sheet.locator('textarea').fill('Erdnussallergie');
+    await tapStart('Plan erstellen');
+    assert.equal(await sheet.locator('[data-code="ALLERGY_IN_WISH"]').count(), 1);
+    assert.doesNotMatch(await text(sheet), /ohne das Wort|formulier/i);
+    await sheet.locator('button[data-v="yes"]').click();
+    assert.equal(await sheet.locator('[data-code]').first().getAttribute('data-code'), 'FOOD_ALLERGY');
+    assert.equal((await st(page)).mp.foodAllergy, true, 'Sperre gespeichert');
+    assert.equal((await page.evaluate(() => window.__requests)).length, 0, 'keine KI-Anfrage');
   });
 
 await scenario('KI-Trainingsplan: „Mann“, aber Schwangerschaft im Bedarfsrechner → gezielte Rückfrage, Angabe geht bestätigt an den Server', open,

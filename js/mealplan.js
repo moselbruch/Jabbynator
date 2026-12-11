@@ -396,6 +396,8 @@ export function runWizard() {
   const allergyHint = hc.findings.find((x) => x.code === 'ALLERGY_UNCLEAR');
   const steps = [confirmProfile, check, allergy, () => choice('Wie isst du?', DIETS, 'diet'), () => choice('Wie viele Mahlzeiten am Tag?', MEALCOUNT, 'meals'), () => choice('Wie viel Zeit fürs Kochen?', EFFORTS, 'effort'), extra];
   let i = 0;
+  // true, wenn der Wunschtext eine Allergie erwähnt hat: zurück zur Allergiefrage, danach direkt wieder zum Wunschtext.
+  let fromWish = false;
   const next = () => (i < steps.length ? steps[i++]() : generate(a, prof, calc));
   const header = (title, hint) => h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `Schritt ${i} von ${steps.length}`), h('h2', {}, title), hint ? h('p', { class: 'small muted' }, hint) : null);
   function confirmProfile() {
@@ -422,9 +424,10 @@ export function runWizard() {
   function allergy() {
     openSheet('Ernährungsplan mit KI', (close) => h('div', { class: 'stack' },
       header('Hast du eine Lebensmittelallergie?', 'Zum Beispiel gegen Nüsse, Erdnüsse, Ei, Fisch oder Sellerie. Unverträglichkeiten (z. B. Laktose), Abneigungen und Lieblingsessen kannst du später als Wunsch eintragen.'),
-      allergyHint ? h('p', { class: 'small warn', 'data-finding': 'ALLERGY_UNCLEAR' }, `In deinen früheren Wünschen steht: „${String(saved.extra || '').slice(0, 200)}“. Ist das eine Lebensmittelallergie?`) : null,
+      fromWish ? h('p', { class: 'small warn', 'data-code': 'ALLERGY_IN_WISH' }, 'In deinem Wunschtext steht etwas zu einer Allergie. Der Text wurde deshalb nicht übernommen. Bitte beantworte diese Frage.') : null,
+      !fromWish && allergyHint ? h('p', { class: 'small warn', 'data-finding': 'ALLERGY_UNCLEAR' }, `In deinen früheren Wünschen steht: „${String(saved.extra || '').slice(0, 200)}“. Ist das eine Lebensmittelallergie?`) : null,
       h('button', { class: 'btn block left choice', 'data-v': 'yes', onclick: () => { a.foodAllergy = true; close(); allergyBlocked(); } }, 'Ja, ich habe eine Lebensmittelallergie'),
-      h('button', { class: 'btn block left choice', 'data-v': 'no', onclick: () => { a.foodAllergy = false; close(); next(); } },
+      h('button', { class: 'btn block left choice', 'data-v': 'no', onclick: () => { a.foodAllergy = false; close(); if (fromWish) i = steps.indexOf(extra); next(); } },
         h('span', { class: 'grow' }, h('div', {}, 'Nein'), h('div', { class: 'small muted' }, 'Höchstens Unverträglichkeiten oder Abneigungen')))));
   }
   function allergyBlocked() {
@@ -444,13 +447,15 @@ export function runWizard() {
     const own = n.targets && n.targets.source !== 'calc' && ['kcal', 'protein', 'carbs', 'fat'].some((k) => n.targets[k] !== calc[k]);
     openSheet('Ernährungsplan mit KI', (close) => {
       const ta = h('textarea', { class: 'text-input', rows: 3, maxlength: 600, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
-      return h('div', { class: 'stack' }, header('Abneigungen, Unverträglichkeiten, Lieblingsessen?', 'Optional. Der Plan wird nicht auf Allergene oder Unverträglichkeiten geprüft.'), ta,
+      return h('div', { class: 'stack' }, header('Abneigungen, Unverträglichkeiten, Lieblingsessen?', 'Optional. Der Plan wird nicht auf Allergene oder Unverträglichkeiten geprüft.'),
+        fromWish ? h('p', { class: 'small muted', 'data-code': 'WISH_DISCARDED' }, 'Dein vorheriger Text wurde nicht übernommen. Allergien werden nur über die Allergiefrage erfasst.') : null, ta,
         h('p', { class: 'small muted' }, `Ziel pro Tag (geschätzt): ${calc.kcal} kcal · ${calc.protein} g Eiweiß · ${calc.carbs} g KH · ${calc.fat} g Fett`),
         own ? h('p', { class: 'small warn' }, 'Der KI-Plan nutzt die aus deinen Angaben berechneten Werte, nicht deine eigenen Tagesziele.') : null,
         h('button', { class: 'btn primary block big', onclick: () => {
           const text = ta.value.trim();
           // Allergien sind keine gewöhnlichen Wünsche und gehen nicht als Freitext an die KI.
-          if (NR.mentionsAllergy(text)) return toast('Allergien bitte nicht hier eintragen. Bei einer Lebensmittelallergie erstellt die KI vorerst keinen Plan. Bitte formuliere den Wunsch ohne das Wort „Allergie“.');
+          // Kein Umformulieren-Hinweis: Text verwerfen und die ausdrückliche Allergiefrage erneut stellen (Sperre bleibt bestehen).
+          if (NR.mentionsAllergy(text)) { a.extra = ''; a.foodAllergy = null; fromWish = true; close(); i = steps.indexOf(allergy); return next(); }
           a.extra = text; close(); next();
         } }, '✨ Plan erstellen'));
     });

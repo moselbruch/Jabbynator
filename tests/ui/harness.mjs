@@ -36,11 +36,12 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 const FAKE = () => {
   window.__requests = [];
+  // Optional (ab Phase 4.1): window.__respond(name, body) liefert die Antwort der Edge Function.
   const q = { select() { return q; }, eq() { return q; }, maybeSingle: async () => ({ data: null }), upsert: async () => ({}), then: (r) => r({ data: null }) };
   window.supabase = { createClient: () => ({
     auth: { getSession: async () => ({ data: { session: { user: { id: 'ui-test-user' } } } }), onAuthStateChange() {} },
     from: () => q,
-    functions: { invoke: async (name, { body }) => { window.__requests.push(body); return { data: null, error: { context: { status: 422, json: async () => ({ error: 'Testende', code: 'TEST' }) } } }; } },
+    functions: { invoke: async (name, { body }) => { window.__requests.push(body); if (window.__respond) return window.__respond(name, body); return { data: null, error: { context: { status: 422, json: async () => ({ error: 'Testende', code: 'TEST' }) } } }; } },
   }) };
 };
 

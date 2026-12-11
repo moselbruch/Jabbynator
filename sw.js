@@ -1,8 +1,8 @@
 // Offline-Cache für die App-Dateien. Bei jeder Änderung VERSION erhöhen.
-const VERSION = 'jabby-v71';
+const VERSION = 'jabby-v72';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/outfit.woff2',
-  'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/nutrition-rules.js', 'js/health-consistency.js', 'js/photos.js', 'js/demos.js', 'js/aiplan.js', 'js/buddy.js', 'js/mealplan.js', 'js/barcode.js', 'js/insights.js', 'js/coach.js', 'js/catalog.js', 'js/vendor/supabase.js',
+  'js/app.js', 'js/store.js', 'js/template.js', 'js/ui.js', 'js/cloud.js', 'js/nutrition.js', 'js/nutrition-rules.js', 'js/health-consistency.js', 'js/training-validator.js', 'js/photos.js', 'js/demos.js', 'js/aiplan.js', 'js/buddy.js', 'js/mealplan.js', 'js/barcode.js', 'js/insights.js', 'js/coach.js', 'js/catalog.js', 'js/vendor/supabase.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png', 'icons/logo-light.png', 'icons/logo-stack.png', 'fonts/manrope.woff2', 'fonts/montserrat.woff2', 'icons/hero.jpg'
 ];
 
