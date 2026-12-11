@@ -44,18 +44,18 @@ await scenario('gültiger Plan: Vorschau mit „technisch geprüft“, nicht „
     assert.match(txt, /Nicht geprüft: ob der Plan fachlich oder medizinisch/);
     assert.doesNotMatch(txt, /ist sicher|medizinisch geprüft ✓/i);
     assert.equal(await sheet.locator('[data-code="RISK_NOTE"]').count(), 0);
+    // GEÄNDERT in P0.1b.2: Planübernahme braucht die Safety-Freigabe (apply/auto_training_plan). Alt: „Ersetzen“
+    // übernahm den Plan (3 Tage, Backup, planMeta). Neu: gesperrt, Safety-Anzeige, alter Plan, kein Backup, nichts gespeichert.
+    const before = await page.evaluate(() => window.__saved);
     await t.tapStart('Plan übernehmen');
-    await t.tap('Ersetzen');
+    if (await sheet.getByRole('button', { name: 'Ersetzen', exact: true }).count()) await t.tap('Ersetzen');
+    await sheet.locator('[data-code="SAFETY_BLOCKED"]').waitFor();
+    assert.match(await sheet.innerText(), /Plan nicht übernommen/);
+    assert.match(await sheet.innerText(), /keine medizinische Bewertung/);
     const s = await planState(page);
-    assert.equal(s.days.length, 3);
-    assert.equal(s.week.filter(Boolean).length, 3);
-    assert.equal(s.backup, true, 'alter Plan als Sicherung');
-    assert.ok(await page.evaluate(() => window.__saved) > 0, 'Speicherzähler greift');
-    assert.equal(s.meta.validatorVersion, 1);
-    assert.equal(s.meta.metrics.trainingDays, 3);
-    assert.equal(s.meta.metrics.workSetsPerWeek, 14);
-    assert.deepEqual(s.days[1].items[1].targets, ['15-20', '15-20']);
-    assert.deepEqual(s.days[0].items[0].targets, [12, 10, 8], 'reine Zahlen wie bisher als Zahl');
+    assert.deepEqual(s.days, OLD_PLAN.days); assert.deepEqual(s.week, OLD_PLAN.week);
+    assert.equal(s.backup, false, 'kein Backup überschrieben'); assert.equal(s.meta, null);
+    assert.equal(await page.evaluate(() => window.__saved), before, 'nichts gespeichert');
   });
 
 await scenario('Server meldet PLAN_INVALID: Ablehnung mit Fehlern, alter Plan bleibt, nichts gespeichert', setup,
@@ -105,10 +105,12 @@ await scenario('Zuhause: Übung außerhalb des Katalogs → markiert, Übernehme
     assert.match(await toastText(), /bestätige zuerst/);
     assert.deepEqual((await planState(page)).days, OLD_PLAN.days);
     await sheet.locator('[data-code="ACK_UNVERIFIED"] input').check();
-    await tapStart('Plan übernehmen'); await tap('Ersetzen');
+    await tapStart('Plan übernehmen');
+    if (await sheet.getByRole('button', { name: 'Ersetzen', exact: true }).count()) await tap('Ersetzen');
+    // GEÄNDERT in P0.1b.2: auch nach Bestätigung keine Übernahme ohne Safety-Freigabe (alt: übernommen, ackUnverified).
+    await sheet.locator('[data-code="SAFETY_BLOCKED"]').waitFor();
     const s = await planState(page);
-    assert.equal(s.days[0].items.length, 2);
-    assert.equal(s.meta.ackUnverified, true);
+    assert.deepEqual(s.days, OLD_PLAN.days); assert.equal(s.meta, null);
   });
 
 await scenario('Risikogruppe (unter 18): Hinweis „nicht als geprüft oder sicher“', setup,
@@ -119,14 +121,20 @@ await scenario('Risikogruppe (unter 18): Hinweis „nicht als geprüft oder sich
     assert.match(await t.sheet.locator('[data-code="RISK_NOTE"]').innerText(), /unter 18.*nicht als geprüft oder sicher/);
   });
 
-await scenario('Ausschluss (Schmerzen) im Studio: exakt erkannte Übung wird im gleichen Bereich getauscht und angezeigt', async (arg) => {
+// GEÄNDERT in P0.1b.2: Alt wurde „Latzug, breiter Griff“ (Ausschluss: Schmerzen) automatisch gegen „Klimmzüge“ getauscht.
+// Neu: Schmerzbezogene Ausschlüsse lösen nie automatisch einen Ersatz aus; der Plan wird nachvollziehbar abgelehnt.
+await scenario('Ausschluss (Schmerzen) im Studio: kein automatischer Ersatz, Plan wird abgelehnt, nichts übernommen', async (arg) => {
   window.S.state.exercises = { l: { id: 'l', name: 'Latzug, breiter Griff', type: 'weight', feedback: { v: 'down', reason: 'pain', at: 1 } } };
   window.S.state.days = []; window.S.state.week = [null, null, null, null, null, null, null]; window.S.state.setupDone = false;
-  window.AI.previewFromData(arg.data, { days: ['Montag'], cardio: 'none' }, null);
+  window.__r = window.AI.previewFromData(arg.data, { days: ['Montag'], cardio: 'none' }, null);
 }, { data: plan({ Montag: [ex('Latzug, breiter Griff'), ex('Bankdrücken (Langhantel)')] }) },
-async ({ sheet }) => {
-  const ch = sheet.locator('[data-code="PLAN_CHANGES"]');
-  assert.match(await ch.innerText(), /Latzug, breiter Griff → Klimmzüge \(ausgeschlossen\)/);
+async ({ page, sheet }) => {
+  await sheet.locator('[data-code="PLAN_REJECTED"]').waitFor();
+  assert.equal(await sheet.locator('[data-code="PLAN_CHANGES"]').count(), 0);
+  const r = await page.evaluate(() => ({ changes: window.__r.changes, unresolved: window.__r.unresolved, days: window.S.state.days }));
+  assert.deepEqual(r.changes, []);
+  assert.equal(r.unresolved[0].exercise, 'Latzug, breiter Griff');
+  assert.deepEqual(r.days, []);
 });
 
 await scenario('apply() mit ungültigem Plan: verweigert, nichts geändert oder gespeichert', setup,

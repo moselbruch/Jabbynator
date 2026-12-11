@@ -1,10 +1,11 @@
 // Phase 2.1.1: Nachbesserungen nach der Qualitätskontrolle.
 // Ausstattung ohne Raten, ausdrückliche Bestätigung, Widersprüche, verbindliche Ausschlüsse, Robustheit.
+import { blockViolations } from '../supabase/functions/generate-plan/azm-safety-core.generated.js';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import './setup/dom.mjs';
 import { mod, call, reset, anthropic, supa } from './setup/edge.mjs';
-import { adult, legacyV165, many } from './fixtures.mjs';
+import { adult, legacyV165, many, meal } from './fixtures.mjs';
 
 const S = await import('../js/store.js');
 const AI = await import('../js/aiplan.js');
@@ -24,11 +25,20 @@ const wizard = (over = {}) => ({ sex: 'f', age: '30', goal: 'tone', focus: 'bala
 const rate = (name, fb) => { const e = S.addExercise(name, 'weight'); e.feedback = fb; return e; };
 /** Prüft: abgelehnt mit Code, ohne KI-Aufruf, ohne Zählung. */
 async function noAiCall(body, status, code) {
+  // GEÄNDERT in P0.1b.2 (B03): HTTP-Antwort kommt zuerst vom Safety-Gate (einheitlicher safety-Vertrag, 409/422).
+  // Status und Code der bisherigen v2-Prüfung werden direkt an der unveränderten Prüffunktion festgehalten.
+  const v = mod.validateTrainingRequest(body);
+  const old = v.ok ? mod.assessSafety(v.input) : v;
+  assert.equal(old.ok, false, 'bisherige Prüfung lehnt ab');
+  assert.equal(old.status, status, JSON.stringify(old));
+  assert.equal(old.code, code);
   const r = await call(body);
-  assert.equal(r.status, status, JSON.stringify(r.json));
-  assert.equal(r.json.code, code);
+  assert.ok([409, 422].includes(r.status), JSON.stringify(r.json));
+  assert.equal(r.json.safety.blocked, true);
+  assert.deepEqual(blockViolations(r.status, r.json), []);
   assert.equal(anthropic.calls.length, 0, 'kein KI-Aufruf');
   assert.equal(supa.usage, 0, 'nichts gezählt');
+  r.old = old;
   return r;
 }
 
@@ -127,7 +137,7 @@ test('widersprüchliche gespeicherte Gesundheitsangaben (Mann + Schwangerschaft/
     const b = AI.buildRequest(wizard({ sex: 'm', goal: 'muscle', phase, confirmed: { ...ALL, pregnancy: false } }));
     assert.equal(b.profile.pregnancy, phase);
     const r = await noAiCall(b, 422, 'CONTRADICTION');
-    assert.ok(r.json.details.some((d) => d.field === 'profile.pregnancy' && d.code === 'contradiction'));
+    assert.ok(r.old.details.some((d) => d.field === 'profile.pregnancy' && d.code === 'contradiction'));
   }
   // ungültiger gespeicherter Wert bei Mann: ungültig, nicht „nicht zutreffend“
   const odd = adult(); odd.profile.pregnancy = 'vielleicht';
@@ -233,7 +243,11 @@ test('zu großer Body: 413 vor dem Parsen, kein KI-Aufruf (mit und ohne Content-
   assert.ok(bytes < LIMITS.bodyBytes, `größte gültige Anfrage: ${bytes} Bytes`);
   assert.equal(validate(max).ok, true, JSON.stringify(validate(max).details?.slice(0, 3)));
   r = await call(max);
-  assert.equal(r.status, 200);
+  // GEÄNDERT in P0.1b.1: alt 200 (Plan erzeugt), neu 409 LEGACY_REVIEW_REQUIRED (Safety-Gate, Default-off). Geprüft wird
+  // weiterhin, dass die größte gültige Anfrage NICHT an der Größengrenze scheitert (kein 413) und keine KI aufruft.
+  // GEÄNDERT in P0.1b.2 (B03): 200 Ausschlüsse der Kategorie „Darf ich nicht machen“ sind medizinische Ausschlüsse (S2) →
+  // 422 MEDICAL_EXCLUSION_SCOPE statt 409. Weiterhin: kein 413, keine KI.
+  assert.notEqual(r.status, 413); assert.equal(r.status, 422); assert.equal(r.json.code, 'MEDICAL_EXCLUSION_SCOPE'); assert.equal(anthropic.calls.length, 0);
 });
 
 test('zu viele Wochentage werden vor der Schleife abgelehnt (eine Meldung statt tausender)', () => {
@@ -292,15 +306,17 @@ test('öffentliche Fehlermeldungen enthalten keine internen Details', async () =
   const secret = 'sk-ant-api03-GEHEIM interner Stack bei /srv/functions/x.ts:12 org-123';
   const origError = console.error; const logged = []; console.error = (...a) => logged.push(a.join(' '));
   try {
+    // GEÄNDERT in P0.1b.1: Training erreicht die KI nicht mehr; der gemeinsame KI-Aufruf (ask) wird über den
+    // unveränderten Ernährungspfad geprüft (gleiche Fehlerbehandlung, gleiche Maskierung).
     for (const [err, status] of [[new Anthropic.APIError(500, secret), 502], [new Anthropic.AuthenticationError(401, secret), 500], [new TypeError(secret), 500]]) {
       anthropic.next = err;
-      const r = await call(adult());
+      const r = await call(meal());
       assert.equal(r.status, status);
       const text = JSON.stringify(r.json);
       for (const leak of ['sk-ant', 'GEHEIM', 'Stack', '/srv/', 'org-123', 'ANTHROPIC_API_KEY']) assert.ok(!text.includes(leak), `${leak} in ${text}`);
     }
     anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{kaputt' }] };
-    const r = await call(adult());
+    const r = await call(meal());
     assert.equal(r.status, 502);
     assert.equal(r.json.code, 'AI_BAD_RESPONSE');
     assert.ok(!logged.join('\n').includes('sk-ant-api03'), 'auch im Log kein Schlüssel');

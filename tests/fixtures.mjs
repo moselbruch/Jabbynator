@@ -18,3 +18,8 @@ export const legacyV165 = () => ({
   known: ['Kurzhantel-Bankdrücken', 'Goblet Squats', 'Crunches'],
 });
 export const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+// Gültige Ernährungsplan-Anfrage (Version 2, wie in generate-plan-handler.test). P0.1b.1: Der KI-Aufrufpfad
+// (Fehlerbehandlung, Tageslimit) wird über den unveränderten Ernährungspfad geprüft, weil Training jetzt gesperrt ist.
+export const meal = () => ({ kind: 'meal', version: 2, profile: { sex: 'm', age: 30, height: 180, weight: 80, activity: 'sitting', sessions: 3, goal: 'keep' },
+  safety: { pregnant: false, breastfeeding: false, bariatric: false, eatingDisorder: false, medical: false, confirmed: true },
+  foodAllergy: false, diet: 'veg', meals: 4, effort: 'quick', extra: 'keine Pilze', targets: { kcal: 2200, protein: 140, carbs: 250, fat: 70 } });

@@ -1,6 +1,7 @@
 // Phase 3.2: Konsistenz der Gesundheitsangaben zwischen KI-Trainingsplan, Bedarfsrechner und Ernährungsplan,
 // frühere Schlauchmagen-Angaben, Lebensmittelallergien, manuelle Zielwerte, Zusammenführung der Nutzerdaten
 // und Serverprüfung (ohne echten KI-Aufruf).
+import { blockViolations } from '../supabase/functions/generate-plan/azm-safety-core.generated.js';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import './setup/dom.mjs';
@@ -24,11 +25,29 @@ const mealBody = (over = {}) => ({ kind: 'meal', version: 2, profile: adult(), s
 const ALL = { sex: true, ageGroup: true, pregnancy: true, pains: true, equipment: true };
 const training = (over = {}) => ({ sex: 'f', age: '30', goal: 'tone', focus: 'balanced', phase: 'none', level: 'beginner', days: ['Montag'], minutes: 45, equipment: 'gym', cardio: 'none', pains: [], extra: '', confirmed: { ...ALL }, ...over });
 async function rejected(body, status, code) {
+  if (body && (body.kind === 'meal' || body.kind === 'recipe')) {
+    // Ernährung/Rezept: unverändert direkt über HTTP.
+    const r = await call(body);
+    assert.equal(r.status, status, JSON.stringify(r.json));
+    assert.equal(r.json.code, code);
+    assert.equal(anthropic.calls.length, 0, 'kein KI-Aufruf');
+    assert.equal(supa.usage, 0, 'nichts gezählt');
+    return r;
+  }
+  // GEÄNDERT in P0.1b.2 (B03): HTTP-Antwort kommt zuerst vom Safety-Gate (einheitlicher safety-Vertrag, 409/422).
+  // Status und Code der bisherigen v2-Prüfung werden direkt an der unveränderten Prüffunktion festgehalten.
+  const v = mod.validateTrainingRequest(body);
+  const old = v.ok ? mod.assessSafety(v.input) : v;
+  assert.equal(old.ok, false, 'bisherige Prüfung lehnt ab');
+  assert.equal(old.status, status, JSON.stringify(old));
+  assert.equal(old.code, code);
   const r = await call(body);
-  assert.equal(r.status, status, JSON.stringify(r.json));
-  assert.equal(r.json.code, code);
+  assert.ok([409, 422].includes(r.status), JSON.stringify(r.json));
+  assert.equal(r.json.safety.blocked, true);
+  assert.deepEqual(blockViolations(r.status, r.json), []);
   assert.equal(anthropic.calls.length, 0, 'kein KI-Aufruf');
   assert.equal(supa.usage, 0, 'nichts gezählt');
+  r.old = old;
   return r;
 }
 

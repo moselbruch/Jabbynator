@@ -8,6 +8,7 @@ import * as CAT from './catalog.js';
 import * as HC from './health-consistency.js';
 import * as F from './nutrition.js';
 import * as TV from './training-validator.js';
+import * as SG from './safety-gate.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -274,6 +275,8 @@ export function planContext(a, have) {
     have: have === undefined ? null : have,
     exclusions: excludedList().map((e) => e.name),
     disliked: ordinaryDisliked().map((e) => e.name),
+    // P0.1b.2: ungeklärte ältere 👎 (eigener Text) sind kein gewöhnliches Missfallen → nie automatisch ersetzen.
+    unclear: ordinaryDisliked().filter((e) => feedbackCategory(e.feedback) === 'unclassified').map((e) => e.name),
     catalog: CAT.VALIDATOR_CATALOG,
   };
 }
@@ -322,6 +325,9 @@ async function generate(a) {
       let j = null;
       try { j = await error.context.json(); } catch (e) { /* ignorieren */ }
       if (j && j.code === 'PLAN_INVALID') { closeSheet(); return rejectSheet(j.details || [], a, j.error); }
+      // P0.1b.1: strukturierte Sperre des Safety-Gates – kein automatischer Neuversuch, kein Rückfall auf ein älteres
+      // Protokoll, nichts wird übernommen oder gespeichert. Keine Gründe/Codes anzeigen (keine medizinische Bewertung).
+      if (j && j.safety && j.safety.blocked === true) { closeSheet(); return blockedSheet(j.safety, j.code); }
       if (j) {
         if (j.error) msg = j.error;
         if (j.details && j.details.length && j.code !== 'MISSING_SAFETY_INFO' && j.code !== 'CLIENT_OUTDATED') msg += ` (${j.details[0].message})`;
@@ -341,6 +347,21 @@ async function generate(a) {
   const r = processPlan(data, ctx);
   if (!r.check.ok) return rejectSheet(r.check.errors, a);
   preview(r, a, ctx);
+}
+
+// Safety-Gate hat gesperrt (P0.1b.1): ohne „Nochmal versuchen“, ohne Codes, ohne Diagnose. Bisheriger Plan und Verlauf
+// bleiben unverändert; nichts wird gespeichert.
+// P0.1b.2 (B01): zentrale Safety-Anzeige statt eines einheitlichen Textes. Eine bekannte Notfall-, Dringend- oder
+// Stop-Meldung steht zuerst; der Hinweis zur nicht verfügbaren KI folgt nur als Nebensatz. Technische Fehler werden nie
+// als medizinische Bewertung dargestellt.
+export const BLOCKED_TEXT = 'Der KI-Trainingsplan ist derzeit nicht verfügbar. Das ist keine medizinische Bewertung. Dein bisheriger Plan und dein Verlauf bleiben unverändert.';
+function blockedSheet(safety, code) {
+  const d = SG.display(safety, code);
+  openSheet(d.priority ? d.title : 'KI-Trainingsplan nicht verfügbar', (close) => h('div', { class: 'stack', 'data-code': 'SAFETY_BLOCKED', 'data-kind': d.kind },
+    d.priority ? SG.safetyBox(d) : null,
+    d.priority ? null : h('p', {}, d.kind === 'TECHNICAL' ? 'Der KI-Trainingsplan ist gerade aus technischen Gründen nicht verfügbar. Das ist keine medizinische Bewertung. Dein bisheriger Plan und dein Verlauf bleiben unverändert.' : BLOCKED_TEXT),
+    d.priority || d.kind === 'TECHNICAL' || d.kind === 'FEATURE_NOT_RELEASED' ? null : SG.safetyBox(d),
+    h('button', { class: 'btn block', onclick: () => close() }, 'Schließen')));
 }
 
 // Plan abgelehnt: nichts wird übernommen oder gespeichert, der bisherige Plan bleibt.
@@ -366,7 +387,15 @@ function rejectSheet(errors, a, text) {
 function fitPlan(plan, ctx) {
   const changes = [];
   const unresolved = [];
-  if (!plan || !Array.isArray(plan.days)) return { plan, changes, unresolved };
+  // P0.1b.2: automatischer Ersatz braucht die Freigabe auto_substitution (Default-off). Ohne Freigabe bleibt jede
+  // Übung unverändert stehen und wird als nicht aufgelöst gemeldet (der Validator lehnt den Plan dann nachvollziehbar
+  // ab). Schmerz-, medizinische und ungeklärte Ausschlüsse werden NIE automatisch ersetzt, auch nicht mit Freigabe.
+  // Gleiche Muskelgruppe/gleicher Bereich beweist keine Gleichwertigkeit; Gewichte werden nicht übertragen.
+  const g = SG.gate(state, 'aiplan.fitPlan');
+  const auto = SG.released(g);
+  const safety = { entryPoint: 'aiplan.fitPlan', allowed: false, route: g.route, reasonCodes: g.reasonCodes.slice(), displayKind: g.display.kind };
+  if (!plan || !Array.isArray(plan.days)) return { plan, changes, unresolved, safety };
+  const unclear = new Set(((ctx && ctx.unclear) || []).map(TV.normName));
   const index = TV.catalogIndex(CAT.VALIDATOR_CATALOG);
   const have = ctx && Array.isArray(ctx.have) ? ctx.have : null;
   const excl = new Set(((ctx && ctx.exclusions) || []).map(TV.normName));
@@ -380,6 +409,8 @@ function fitPlan(plan, ctx) {
       if (!c) continue;
       const reason = excl.has(TV.normName(c.name)) ? 'excluded' : !TV.fitsNeeds(c.needs, have) ? 'equipment' : dis.has(TV.normName(c.name)) ? 'disliked' : null;
       if (!reason) continue;
+      if (!auto) { unresolved.push({ day: d.weekday, exercise: x.name, reason, blocked: 'SUBSTITUTION_NOT_RELEASED' }); continue; }
+      if (reason === 'excluded' || unclear.has(TV.normName(c.name))) { unresolved.push({ day: d.weekday, exercise: x.name, reason, blocked: 'NEVER_AUTO_FOR_EXCLUSION' }); continue; }
       const rep = CAT.VALIDATOR_CATALOG.find((k) => k.group === c.group && k.sub === c.sub && k.nr !== c.nr
         && TV.fitsNeeds(k.needs, have) && !excl.has(TV.normName(k.name)) && !dis.has(TV.normName(k.name)) && !inDay.has(TV.normName(k.name))
         && (k.type === 'cardio') === (x.type === 'cardio'));
@@ -392,7 +423,7 @@ function fitPlan(plan, ctx) {
       x.type = rep.type;
     }
   }
-  return { plan, changes, unresolved };
+  return { plan, changes, unresolved, safety };
 }
 
 /**
@@ -462,8 +493,18 @@ function preview(r, a, ctx) {
   });
 }
 
-/** Plan übernehmen – nur nach erneuter, fehlerfreier Prüfung. Gibt false zurück und ändert nichts, wenn der Plan ungültig ist. */
+/**
+ * Plan übernehmen – nur mit aktueller Safety-Freigabe (P0.1b.2) und nach erneuter, fehlerfreier Prüfung. Gibt false
+ * zurück und ändert nichts (Plan, Woche, Backup, planMeta), wenn eines davon fehlt. Die Freigabe wird bei JEDEM Aufruf
+ * neu bestimmt: eine geöffnete Vorschau, eine ältere Antwort, eine gespeicherte oder übergebene Decision-ID oder ein
+ * Objekt mit allowed: true gewähren nichts (extra.decision/decisionId werden nicht ausgewertet).
+ */
 function apply(plan, ctx, extra = {}) {
+  const g = SG.gate(state, 'aiplan.apply');
+  if (!SG.released(g)) {
+    SG.showSafety(g.display.priority ? g.display : SG.display({ route: 'STANDARD_SCOPE', reasonCodes: ['FEATURE_NOT_RELEASED'] }), 'Plan nicht übernommen');
+    return false;
+  }
   const check = TV.validateTrainingPlan(plan, ctx);
   if (!check.ok) {
     toast('Der Plan ist nicht gültig und wurde nicht übernommen. Dein bisheriger Plan bleibt unverändert.');
@@ -518,5 +559,5 @@ export function previewFromData(data, a = {}, have = null) {
 }
 export const _normalize = (data) => normalize(data);
 export const _fit = (data, ctx) => fitPlan(normalize(data), ctx);
-export const _apply = (plan, ctx) => apply(plan, ctx);
+export const _apply = (plan, ctx, extra) => apply(plan, ctx, extra);
 export const PAIN_KEYS = PAINS.map(([k]) => k);

@@ -1,5 +1,6 @@
 // Auswertungen: Wochenrückblick, Muskelgruppen, Stillstand-Erkennung, Körpermaße.
 import * as S from './store.js';
+import { gate, released } from './safety-gate.js';
 import { state, save, dayKey, history, workingSets } from './store.js';
 import * as F from './nutrition.js';
 import { h, openSheet, askNumber, lineChart, fmtDate } from './ui.js';
@@ -98,6 +99,14 @@ export function plateau(exId) {
 }
 
 export function plateauTips(e, p) {
+  // P0.1b.2: Die Stillstand-Erkennung ist eine neutrale Leistungsbeschreibung. Individuelle kg-Vorschläge und
+  // Übungswechsel-Empfehlungen sind Belastungsempfehlungen (auto_load_progression) und erscheinen nur mit Freigabe.
+  if (!released(gate(state, 'insights.plateauTips'))) {
+    return h('div', { class: 'card stack plateau', 'data-code': 'PLATEAU_NEUTRAL' },
+      h('h2', {}, '⏸ Stillstand erkannt'),
+      h('p', { class: 'small' }, `Seit ${fmtDate(p.since)} hat sich dein bester Satz bei ${e.name} nicht verbessert (${fmt1(p.w)} kg × ${p.r}).`),
+      h('p', { class: 'small muted' }, 'Das ist eine Beschreibung deiner erfassten Werte, keine Empfehlung. Automatische Trainingsempfehlungen sind derzeit nicht verfügbar.'));
+  }
   return h('div', { class: 'card stack plateau' },
     h('h2', {}, '⏸ Stillstand erkannt'),
     h('p', { class: 'small' }, `Seit ${fmtDate(p.since)} bist du bei ${e.name} nicht stärker geworden (${fmt1(p.w)} kg × ${p.r}). Das ist normal und lässt sich lösen. Probier eins davon:`),

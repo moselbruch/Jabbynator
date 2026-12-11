@@ -5,6 +5,7 @@ import { state, save, dayKey, history, workingSets } from './store.js';
 import * as F from './nutrition.js';
 import * as I from './insights.js';
 import { h, openSheet, closeSheet, askNumber, toast, lineChart, fmtDate, fmtKg } from './ui.js';
+import { gate, released } from './safety-gate.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -60,6 +61,11 @@ function plateViz(total, bar) {
     h('div', { class: 'bar-plates' }, p.out.map((x) => h('div', { class: `plate ${PLATE_CLASS[x]}` }, fmtKg(x)))));
 }
 
+/** P0.1b.5 (B21): Übung gehört noch zum aktuellen Zustand (kein Schreiben in verwaiste Objekte). @param {any} exo */
+const liveExo = (exo) => !!exo && !!state.exercises && state.exercises[exo.id] === exo;
+/** Veraltete Einstellung sichtbar verwerfen. @param {() => void} close */
+function stale(close) { close(); toast('Nicht übernommen: Die Anzeige war nicht mehr aktuell.'); rerender(); }
+
 export function plateSheet(exo, entry) {
   openSheet(`🏋️ Scheiben: ${exo.name}`, (close) => {
     const wrap = h('div', { class: 'stack' });
@@ -74,9 +80,9 @@ export function plateSheet(exo, entry) {
           : h('div', { class: 'card inner stack' }, h('div', { class: 'row between' }, h('strong', {}, `${fmtKg(w)} kg`), h('span', { class: 'small' }, plateText(w, bar))), plateViz(w, bar))),
         h('button', { class: 'btn block', onclick: () => askNumber('Anderes Gewicht ausrechnen', null, (v) => { if (v) toast(`${fmtKg(v)} kg = ${plateText(v, bar)}`); }, { unit: 'kg' }) }, '🧮 Anderes Gewicht ausrechnen'),
         h('div', { class: 'group-label' }, 'Stange'),
-        h('div', { class: 'chips' }, [20, 15, 10, 0].map((b) => h('button', { class: `chip ${bar === b ? 'sel' : ''}`, onclick: () => { exo.bar = b; save(); draw(); } }, b === 0 ? 'keine (Gerät mit Scheiben)' : `${b} kg${b === 10 ? ' (SZ)' : b === 15 ? ' (Frauen)' : ''}`)),
-          h('button', { class: 'chip', onclick: () => askNumber('Gewicht der Stange', bar, (v) => { if (v != null) { exo.bar = v; save(); setTimeout(() => plateSheet(exo, entry), 0); } }, { unit: 'kg' }) }, 'andere …')),
-        h('button', { class: 'btn ghost block', onclick: () => { exo.barbell = false; save(); close(); rerender(); toast('Scheiben-Rechner für diese Übung aus'); } }, 'Keine Langhantel-Übung (ausblenden)'));
+        h('div', { class: 'chips' }, [20, 15, 10, 0].map((b) => h('button', { class: `chip ${bar === b ? 'sel' : ''}`, onclick: () => { if (!liveExo(exo)) return stale(close); exo.bar = b; save(); draw(); } }, b === 0 ? 'keine (Gerät mit Scheiben)' : `${b} kg${b === 10 ? ' (SZ)' : b === 15 ? ' (Frauen)' : ''}`)),
+          h('button', { class: 'chip', onclick: () => askNumber('Gewicht der Stange', bar, (v) => { if (!liveExo(exo)) return stale(close); if (v != null) { exo.bar = v; save(); setTimeout(() => plateSheet(exo, entry), 0); } }, { unit: 'kg' }) }, 'andere …')),
+        h('button', { class: 'btn ghost block', onclick: () => { if (!liveExo(exo)) return stale(close); exo.barbell = false; save(); close(); rerender(); toast('Scheiben-Rechner für diese Übung aus'); } }, 'Keine Langhantel-Übung (ausblenden)'));
     };
     draw();
     return wrap;
@@ -100,9 +106,10 @@ export function strengthCard(e) {
     h('h2', {}, '💪 Maximalkraft (geschätzt)'),
     h('div', { class: 'stats' }, stat(`${fmt1(now)} kg`, 'letztes Training'), stat(`${fmt1(best)} kg`, 'bester Wert')),
     pts.length > 1 ? lineChart(pts) : null,
-    h('div', { class: 'small' }, h('div', { class: 'group-label' }, 'Damit schaffst du ungefähr'),
-      h('div', { class: 'chips' }, [6, 8, 10, 12].map((r) => h('span', { class: 'chip' }, `${r} Wdh: ${fmtKg(rnd(repsAt(now, r)))} kg`)))),
-    h('p', { class: 'small muted' }, 'Berechnet aus deinem besten Satz pro Training (Formel nach Epley). Eine Schätzung, du musst dafür kein Maximum testen.'));
+    // P0.1b.2: kg-Vorschläge aus dem e1RM sind eine individuelle Lastempfehlung (Feature e1rm_load_suggestions).
+    released(gate(state, 'coach.strengthCard.e1rm')) ? h('div', { class: 'small' }, h('div', { class: 'group-label' }, 'Damit schaffst du ungefähr'),
+      h('div', { class: 'chips' }, [6, 8, 10, 12].map((r) => h('span', { class: 'chip' }, `${r} Wdh: ${fmtKg(rnd(repsAt(now, r)))} kg`)))) : null,
+    h('p', { class: 'small muted' }, 'Berechnet aus deinem besten Satz pro Training (Formel nach Epley). Eine Schätzung aus deinen Daten, keine Vorgabe.'));
 }
 
 // ---------- Leichtere Trainings (Tagesform, Deload) ----------
@@ -124,6 +131,11 @@ export const deloadActive = () => !!(state.deload && state.deload.until && state
 /** Nach dem Start eines Trainings: leichte Woche anwenden oder nach der Tagesform fragen. */
 export function afterStart(s) {
   if (!s || !s.entries.some((en) => state.exercises[en.exId]?.type === 'weight')) return;
+  // P0.1b.2: Leichte Woche (auto_deload) und Tagesform-Anpassung (auto_readiness_adjustment) sind automatische
+  // Lastanpassungen. Ohne Freigabe keine Änderung an Sätzen und keine Tagesform-Abfrage, die eine Anpassung verspricht.
+  if (s.mode === 'neutral') return;
+  if (deloadActive() && !released(gate(state, 'coach.afterStart.deload', { sessionId: `session-${s.id}` }))) return;
+  if (!deloadActive() && !released(gate(state, 'coach.afterStart.readiness', { sessionId: `session-${s.id}` }))) return;
   if (deloadActive()) {
     lighten(s, 0.6); s.light = 'deload'; save(); rerender();
     toast('Leichte Woche: Gewichte auf etwa 60 %');
@@ -131,6 +143,9 @@ export function afterStart(s) {
   }
   if (state.settings.formCheck === false) return;
   const pick = (v) => {
+    // P0.1b.3 (B10): bereits offener Dialog – das Gate wird beim Klick erneut geprüft (keine alte Freigabe).
+    // P0.1b.4 (B16): ohne aktuelle Freigabe oder bei veralteter Session KEINE Nebenwirkung (auch kein s.form).
+    if (s !== state.active || s.mode === 'neutral' || !released(gate(state, 'coach.afterStart.readiness', { sessionId: `session-${s.id}` }))) { closeFn(); return; }
     s.form = v;
     if (v <= 2) { lighten(s, 0.9); s.light = 'form'; toast('Heute etwa 10 % leichter. Technik vor Gewicht!'); }
     save(); closeFn();
@@ -176,6 +191,14 @@ export function deloadDue() {
 function sundayKey() { const d = new Date(); d.setDate(d.getDate() + (6 - S.weekdayIndex(d))); return dayKey(d); }
 
 export function deloadCard() {
+  // P0.1b.2: Empfehlung und automatische Anwendung einer leichteren Woche brauchen die Freigabe auto_deload.
+  if (!released(gate(state, 'coach.deloadCard'))) {
+    if (!deloadActive()) return null;
+    return h('div', { class: 'card stack deload', 'data-code': 'DELOAD_SUSPENDED' },
+      h('h2', {}, '🧘 Leichte Woche ausgesetzt'),
+      h('p', { class: 'small' }, 'Die automatische Gewichtsanpassung ist derzeit nicht verfügbar. Deine Gewichte werden nicht automatisch verändert.'),
+      h('button', { class: 'btn ghost block', onclick: () => { state.deload.until = null; save(); rerender(); } }, 'Leichte Woche beenden'));
+  }
   if (deloadActive()) {
     return h('div', { class: 'card stack deload' },
       h('h2', {}, '🧘 Leichte Woche läuft'),
@@ -188,7 +211,10 @@ export function deloadCard() {
   return h('div', { class: 'card stack deload' },
     h('h2', {}, '🧘 Zeit für eine leichtere Woche?'),
     h('p', { class: 'small' }, `${why} Eine Woche mit etwa 60 % der Gewichte lässt den Körper aufholen. Danach bist du oft stärker als vorher.`),
-    h('button', { class: 'btn primary block', onclick: () => { state.deload = { ...(state.deload || {}), until: sundayKey(), last: dayKey() }; save(); rerender(); toast('Leichte Woche bis Sonntag aktiv'); } }, 'Diese Woche leichter trainieren'),
+    h('button', { class: 'btn primary block', onclick: () => {
+      // P0.1b.3 (B10): Klick in einer bereits angezeigten Karte prüft das Gate erneut.
+      if (!released(gate(state, 'coach.deloadCard'))) { rerender(); return; }
+      state.deload = { ...(state.deload || {}), until: sundayKey(), last: dayKey() }; save(); rerender(); toast('Leichte Woche bis Sonntag aktiv'); } }, 'Diese Woche leichter trainieren'),
     h('button', { class: 'btn ghost block', onclick: () => { const d = new Date(); d.setDate(d.getDate() + 7); state.deload = { ...(state.deload || {}), snooze: dayKey(d) }; save(); rerender(); } }, 'In einer Woche nochmal fragen'));
 }
 

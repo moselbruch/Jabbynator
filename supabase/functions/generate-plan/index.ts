@@ -13,8 +13,13 @@ const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g,
 // Ab Phase 2.1.1: Sicherheitsangaben und Ausstattung müssen in der App ausdrücklich bestätigt sein (confirmed),
 // verbindliche Übungsausschlüsse (exclusions) kommen getrennt von normalen 👎. Alte App-Versionen (ohne version)
 // werden mit CLIENT_OUTDATED abgelehnt statt übersetzt, weil ihre Angaben nicht eindeutig rekonstruierbar sind.
+// Ab P0.1b.1: Safety-Gate am Trainings-API-Eingang. Vor Tageslimit, Prompt und jedem KI-Aufruf entscheidet der
+// AZM Safety Core (kanonisch in js/core/, hier als generiertes Bündel, siehe scripts/build-safety-core.mjs).
+// Default-off: Ohne Serverautorität (P0.2), freigegebene Policy, Katalog und Feature wird jede automatische
+// Trainingsgenerierung gesperrt – auch für Standardprofile und Admins. Ernährungsplan und Rezept bleiben unverändert.
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import * as AZM from "./azm-safety-core.generated.js";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -1198,6 +1203,38 @@ export function buildRepairPrompt(prompt: string, plan: unknown, check: TObj): s
   ].join("\n\n");
 }
 
+/**
+ * Validator nach der ersten KI-Antwort und höchstens ein Korrekturversuch (Phase 4.1, ab P0.1b.1 mit eigenem Gate).
+ * Die Korrektur läuft nur, wenn (1) der Plan ungültig ist, (2) Tageslimit und Zeitbudget es erlauben und (3) das
+ * Safety-Gate für die Aktion „repair“ JETZT erneut zustimmt. Eine frühere generate-Zustimmung wird nie wiederverwendet.
+ */
+export async function runTrainingRepairStep(p: {
+  ask: (content: string) => Promise<{ ok: true; result: unknown } | { ok: false; res: Response }>;
+  prompt: string; result: unknown; input: TrainingInput; isAdmin: boolean; used: number; started: number; repairGate: () => boolean;
+}): Promise<{ result: unknown; check: TObj; repaired: boolean; extraCalls: number; repairGateConsulted: boolean }> {
+  const ctx = trainingContext(p.input);
+  let result = p.result;
+  let check = validateTrainingPlan(result, ctx);
+  let repaired = false, extraCalls = 0, repairGateConsulted = false;
+  if (!check.ok) {
+    console.error("generate-plan: Plan ungültig:", check.errors.map((e: TIssue) => e.code).join(","));
+    // Korrektur nur, wenn Tageslimit und Zeitbudget es erlauben (zusätzliche Kosten und Wartezeit).
+    const limitOk = p.isAdmin || p.used + 1 < DAILY_LIMIT;
+    const timeOk = Date.now() - p.started < REPAIR_TIME_BUDGET_MS;
+    if (limitOk && timeOk) {
+      repairGateConsulted = true;
+      let gateOk = false;
+      try { gateOk = p.repairGate() === true; } catch { gateOk = false; }
+      if (gateOk) {
+        extraCalls++;
+        const second = await p.ask(buildRepairPrompt(p.prompt, result, check));
+        if (second.ok) { result = second.result; check = validateTrainingPlan(result, ctx); repaired = true; }
+      }
+    }
+  }
+  return { result, check, repaired, extraCalls, repairGateConsulted };
+}
+
 async function handle(req: Request): Promise<Response> {
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const token = (req.headers.get("Authorization") || "").replace("Bearer ", "");
@@ -1215,23 +1252,42 @@ async function handle(req: Request): Promise<Response> {
   if (!isObj(b)) return json({ error: "Ungültige Anfrage.", code: "INVALID_INPUT" }, 400);
   const isMeal = b.kind === "meal";
   const isRecipe = b.kind === "recipe";
-  if (has(b.kind) && !isMeal && !isRecipe && b.kind !== "training") return json({ error: "Ungültige Anfrage.", code: "INVALID_INPUT" }, 400);
+  if (has(b.kind) && !isMeal && !isRecipe && b.kind !== "training") {
+    // P0.1b.3 (B12.5): Eine bekannte akute Warnmeldung verschwindet nicht hinter dem allgemeinen Protokollfehler.
+    const warn = AZM.acuteWarningBlock(b, "unknown", "unknown_kind", ["REQUEST_KIND_UNKNOWN"]);
+    if (warn) return json(warn.response, warn.status);
+    return json({ error: "Ungültige Anfrage.", code: "INVALID_INPUT" }, 400);
+  }
 
   // ---- Prompt bauen (Trainingsplan: erst prüfen, dann Sicherheitsfunktion – alles vor dem kostenpflichtigen KI-Aufruf) ----
   let prompt = "";
   let trainingInput: TrainingInput | null = null;
   if (!isMeal && !isRecipe) {
-    const v = validateTrainingRequest(b);
-    if (!v.ok) return json({ error: v.error, code: v.code, details: v.details }, v.status);
-    const s = assessSafety(v.input);
-    if (!s.ok) return json({ error: s.error, code: s.code, details: s.details }, s.status);
-    prompt = buildTrainingPrompt(v.input, s);
-    trainingInput = v.input;
+    // P0.1b.2 (B03): Das Safety-Gate läuft ZUERST, damit jede Sperre einer Trainingsanfrage denselben safety-Vertrag
+    // hat (kind, route, severity, reasonCodes, emergency). Anmeldung, Kontosperre, Body-Größe und JSON-Prüfung bleiben
+    // davor unverändert. Aktion aus dem Handler-Pfad, Identität aus dem Auth-Pfad, nur DRAFT_POLICY.
+    const gate = AZM.evaluateTrainingGate({ body: b, handlerAction: "generate", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() });
+    if (!gate.allowed) return json(gate.response, gate.status);
+    // Nicht erreichbar, solange SERVER_AUTHORITY_AVAILABLE = false. Danach bisherige v2-Eingabeprüfung; einen
+    // v3-Prompt gibt es noch nicht (P0.2) – ohne geprüften v2-Eingang gesperrt (fail closed, gleicher safety-Vertrag).
+    const v = gate.protocol === "v2" ? validateTrainingRequest(b) : null;
+    const s0 = v && v.ok ? assessSafety(v.input) : null;
+    if (!v || !v.ok || !s0 || !s0.ok) { const blockedRes = AZM.featureNotReleasedBlock(gate.protocol, "generate"); return json(blockedRes.response, blockedRes.status); }
+    const v2: TrainingInput = v.input;
+    const v2Safety: Extract<Safety, { ok: true }> = s0;
+    prompt = buildTrainingPrompt(v2, v2Safety);
+    trainingInput = v2;
   } else if (isMeal) {
+    // P0.1b.2 (§14): Eine bekannte akute Warnmeldung (check.* oder gleichnamiges Feld = 'yes', ab S3) wird nicht
+    // dadurch bedeutungslos, dass die Anfrage als Ernährung gestellt wird: keine KI, kein Tageslimit, Notfall zuerst.
+    const warn = AZM.nutritionWarningBlock(b, "meal");
+    if (warn) return json(warn.response, warn.status);
     const m = validateMealRequest(b);
     if (!m.ok) return json({ error: m.error, code: m.code, details: m.details, alternatives: m.alternatives }, m.status);
     prompt = buildMealPrompt(m.input);
   } else {
+    const warn = AZM.nutritionWarningBlock(b, "recipe");
+    if (warn) return json(warn.response, warn.status);
     const recipeItems = (Array.isArray(b.items) ? b.items : []).filter(isObj).slice(0, 15).map((x: Obj) => `- ${String(x.name || "").slice(0, 80)}: ${Math.round(Number(x.grams) || 0)} g`).join("\n");
     if (!recipeItems) return json({ error: "Keine Zutaten angegeben.", code: "INVALID_INPUT" }, 400);
     prompt = [
@@ -1282,26 +1338,16 @@ async function handle(req: Request): Promise<Response> {
 
     // ---- Trainingsplan: Validator direkt nach der KI-Antwort, höchstens ein Korrekturversuch (Phase 4.1) ----
     if (trainingInput) {
-      const ctx = trainingContext(trainingInput);
-      let check = validateTrainingPlan(result, ctx);
-      let repaired = false;
-      if (!check.ok) {
-        console.error("generate-plan: Plan ungültig:", check.errors.map((e: TIssue) => e.code).join(","));
-        // Korrektur nur, wenn Tageslimit und Zeitbudget es erlauben (zusätzliche Kosten und Wartezeit).
-        const limitOk = profile.is_admin || used + 1 < DAILY_LIMIT;
-        const timeOk = Date.now() - started < REPAIR_TIME_BUDGET_MS;
-        if (limitOk && timeOk) {
-          calls++;
-          const second = await ask(buildRepairPrompt(prompt, result, check));
-          if (second.ok) { result = second.result; check = validateTrainingPlan(result, ctx); repaired = true; }
-        }
-      }
-      if (!check.ok) {
+      // Korrektur hat eine eigene Bindung (Aktion „repair“) und wird vor dem Aufruf neu geprüft (P0.1b.1).
+      const repairGate = () => AZM.evaluateTrainingGate({ body: b, handlerAction: "repair", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() }).allowed === true;
+      const out = await runTrainingRepairStep({ ask, prompt, result, input: trainingInput, isAdmin: profile.is_admin === true, used, started, repairGate });
+      calls += out.extraCalls;
+      if (!out.check.ok) {
         // Kein ungültiger Plan an die App; der bisherige Plan bleibt dort unverändert. Fehlversuche zählen wie bisher nicht.
-        return json({ error: "Die KI hat keinen gültigen Trainingsplan geliefert. Dein bisheriger Plan bleibt unverändert. Bitte versuche es später noch einmal.", code: "PLAN_INVALID", details: check.errors.slice(0, 20), repairAttempted: calls > 1 }, 422);
+        return json({ error: "Die KI hat keinen gültigen Trainingsplan geliefert. Dein bisheriger Plan bleibt unverändert. Bitte versuche es später noch einmal.", code: "PLAN_INVALID", details: out.check.errors.slice(0, 20), repairAttempted: out.extraCalls > 0 }, 422);
       }
       await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + calls });
-      return json({ ...(result as TObj), validation: { ok: true, errors: [], warnings: check.warnings, metrics: check.metrics, validatorVersion: check.validatorVersion }, repaired });
+      return json({ ...(out.result as TObj), validation: { ok: true, errors: [], warnings: out.check.warnings, metrics: out.check.metrics, validatorVersion: out.check.validatorVersion }, repaired: out.repaired });
     }
 
     await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + calls });

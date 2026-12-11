@@ -234,16 +234,23 @@ test('keine unscharfe Zuordnung: ähnlicher Name wird nicht getauscht, sondern a
   assert.equal(r.plan.days[0].exercises[0].name, 'Beinpresse einbeinig');
   assert.deepEqual(codes(r.check), ['EXCLUDED_POSSIBLE_MATCH']);
 });
-test('fitPlan tauscht nur exakt erkannte Übungen und nur im selben Bereich', () => {
+// GEÄNDERT in P0.1b.2: Automatischer Übungstausch ist Default-off (auto_substitution nicht freigegeben). Alt: Ausschluss
+// „Latzug, breiter Griff“ wurde automatisch gegen „Klimmzüge“ getauscht (gleicher Bereich) und der Plan war gültig.
+// Neu: kein Tausch; die Übung bleibt, wird als nicht aufgelöst gemeldet, und der Validator lehnt den Plan ab.
+// Schmerz-/medizinische Ausschlüsse würden auch mit Freigabe nie automatisch ersetzt.
+test('fitPlan tauscht ohne Freigabe nichts: ausgeschlossene Übung bleibt, Plan wird abgelehnt (P0.1b.2)', () => {
   const r = fit(plan({ Montag: [ex('Latzug, breiter Griff'), ex('Bankdrücken (Langhantel)')] }), ctx({ days: ['Montag'], exclusions: ['Latzug, breiter Griff'] }));
-  assert.deepEqual(r.changes, [{ day: 'Montag', from: 'Latzug, breiter Griff', to: 'Klimmzüge', reason: 'excluded', area: 'ruecken / Breite (Latissimus)' }]);
-  assert.equal(r.plan.days[0].exercises[0].type, 'reps');
-  assert.equal(r.check.ok, true);
+  assert.deepEqual(r.changes, []);
+  assert.deepEqual(r.unresolved, [{ day: 'Montag', exercise: 'Latzug, breiter Griff', reason: 'excluded', blocked: 'SUBSTITUTION_NOT_RELEASED' }]);
+  assert.equal(r.plan.days[0].exercises[0].name, 'Latzug, breiter Griff');
+  assert.equal(r.check.ok, false);
+  assert.equal(r.safety.allowed, false); assert.ok(r.safety.reasonCodes.includes('FEATURE_NOT_RELEASED'));
 });
 test('falsche Ersetzung gilt nicht als Erfolg: ohne sicheren Ersatz bleibt die Übung, der Plan wird abgelehnt', () => {
   const r = fit(plan({ Montag: [ex('Seitheben an der Maschine')] }), ctx({ days: ['Montag'], have: ['db'] }));
   assert.deepEqual(r.changes, []);
-  assert.deepEqual(r.unresolved, [{ day: 'Montag', exercise: 'Seitheben an der Maschine', reason: 'equipment' }]);
+  // GEÄNDERT in P0.1b.2: zusätzliches Feld blocked (Grund, warum nicht getauscht wurde).
+  assert.deepEqual(r.unresolved, [{ day: 'Montag', exercise: 'Seitheben an der Maschine', reason: 'equipment', blocked: 'SUBSTITUTION_NOT_RELEASED' }]);
   assert.equal(r.check.ok, false); assert.deepEqual(codes(r.check), ['EQUIPMENT_MISMATCH']);
   assert.equal(r.plan.days[0].exercises.length, 1, 'nichts stillschweigend gelöscht');
 });
@@ -281,67 +288,69 @@ const bad = () => { const p = planFor(DAYS3); p.days.pop(); return p; }; // Sonn
 describe_server();
 function describe_server() {
   beforeEach(reset);
-  test('Server: gültiger Plan → ein Aufruf, Prüfergebnis in der Antwort, Nutzung 1', async () => {
+  // GEÄNDERT in P0.1b.1 (Safety-Gate, Default-off): Über den echten Handler erreicht keine Trainingsanfrage mehr die KI.
+  //   Alt: gültige v2-Anfrage → 200, 1 KI-Aufruf, Nutzung 1.  Neu: 409 LEGACY_REVIEW_REQUIRED, 0 KI-Aufrufe, Nutzung 0.
+  //   Grund: v2 ist kein vollständiges v3-Profil, Serverautorität/Policy/Feature fehlen (Auftrag P0.1b.1 „Default-off“).
+  // Die Validator-/Korrekturlogik selbst bleibt unverändert und wird jetzt direkt über runTrainingRepairStep geprüft
+  // (gleiche Funktion, die der Handler nach einem – derzeit unerreichbaren – freigegebenen Gate aufruft).
+  test('Server: gültige v2-Anfrage wird vor der KI gesperrt (P0.1b.1) – kein Aufruf, nichts gezählt', async () => {
     const r = await call(adult());
-    assert.equal(r.status, 200);
-    assert.equal(anthropic.calls.length, 1);
-    assert.equal(r.json.validation.ok, true); assert.equal(r.json.validation.validatorVersion, 1);
-    assert.equal(r.json.repaired, false);
-    assert.equal(r.json.validation.metrics.trainingDays, 3);
-    assert.equal(supa.usage, 1);
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'LEGACY_REVIEW_REQUIRED');
+    assert.equal(anthropic.calls.length, 0); assert.equal(supa.usage, 0);
   });
-  test('Server: erfolgreicher Korrekturversuch → zwei Aufrufe, Fehler und Sicherheitsprofil im Korrekturauftrag', async () => {
-    anthropic.queue.push(reply(bad()), reply(planFor(DAYS3)));
+  /** Korrekturschritt mit Attrappen-KI. first = erste KI-Antwort; queue = Antworten für den Korrekturaufruf. */
+  async function step({ body = adult(), first, queue = [], used = 0, isAdmin = false, started = Date.now(), gate = () => true } = {}) {
+    const input = mod.validateTrainingRequest(body).input; const prompt = mod.buildTrainingPrompt(input, mod.assessSafety(input));
+    const calls = [];
+    const ask = async (content) => {
+      calls.push(content); const r = queue.shift();
+      if (r === 'kaputt') return { ok: false, res: new Response('{}', { status: 502 }) };
+      return { ok: true, result: r ?? planFor(DAYS3) };
+    };
+    const out = await mod.runTrainingRepairStep({ ask, prompt, result: first, input, isAdmin, used, started, repairGate: gate });
+    return { out, calls, prompt };
+  }
+  test('Server-Korrekturschritt: gültiger Plan → keine Korrektur, Prüfergebnis vorhanden', async () => {
+    const { out, calls } = await step({ first: planFor(DAYS3) });
+    assert.equal(out.check.ok, true); assert.equal(out.check.validatorVersion, 1); assert.equal(out.repaired, false);
+    assert.equal(out.check.metrics.trainingDays, 3); assert.equal(calls.length, 0); assert.equal(out.extraCalls, 0);
+    assert.equal(out.repairGateConsulted, false);
+  });
+  test('Server-Korrekturschritt: erfolgreicher Korrekturversuch → ein Zusatzaufruf, Fehler und Sicherheitsprofil im Korrekturauftrag', async () => {
     const b = adult(); b.profile.pains = ['knee']; b.exclusions = [{ name: 'Beinpresse', category: 'pain' }];
-    const r = await call(b);
-    assert.equal(r.status, 200);
-    assert.equal(anthropic.calls.length, 2);
-    assert.equal(r.json.repaired, true);
-    assert.equal(supa.usage, 2, 'beide Aufrufe gezählt');
-    const first = anthropic.calls[0].messages[0].content; const second = anthropic.calls[1].messages[0].content;
-    assert.ok(second.startsWith(first), 'ursprünglicher Prompt unverändert enthalten');
-    assert.match(second, /<sicherheitsprofil>/); assert.match(second, /Beinpresse/); assert.match(second, /Knie/);
+    const { out, calls, prompt } = await step({ body: b, first: bad(), queue: [planFor(DAYS3)] });
+    assert.equal(out.check.ok, true); assert.equal(out.repaired, true); assert.equal(out.extraCalls, 1);
+    const second = calls[0];
+    assert.ok(second.startsWith(prompt), 'ursprünglicher Prompt unverändert enthalten');
+    assert.match(second, /<sicherheitsprofil/); assert.match(second, /Beinpresse/); assert.match(second, /Knie/);
     assert.match(second, /WEEKDAY_MISSING \(Sonntag\)/);
     assert.match(second, /<zu_korrigierender_plan/);
-    assert.equal(anthropic.calls[1].system, mod.SYSTEM);
   });
-  test('Server: fehlgeschlagene Korrektur → 422 PLAN_INVALID, kein Plan, nichts gezählt', async () => {
-    anthropic.queue.push(reply(bad()), reply(bad()));
-    const r = await call(adult());
-    assert.equal(r.status, 422); assert.equal(r.json.code, 'PLAN_INVALID');
-    assert.equal(r.json.repairAttempted, true);
-    assert.ok(r.json.details.some((d) => d.code === 'WEEKDAY_MISSING'));
-    assert.equal(r.json.days, undefined, 'kein ungültiger Plan in der Antwort');
-    assert.match(r.json.error, /bisheriger Plan bleibt unverändert/);
-    assert.equal(supa.usage, 0);
+  test('Server-Korrekturschritt: fehlgeschlagene Korrektur → ungültig, höchstens EIN Korrekturversuch', async () => {
+    const { out, calls } = await step({ first: bad(), queue: [bad(), planFor(DAYS3), planFor(DAYS3)] });
+    assert.equal(out.check.ok, false); assert.equal(calls.length, 1); assert.equal(out.extraCalls, 1);
+    assert.ok(out.check.errors.some((d) => d.code === 'WEEKDAY_MISSING'));
   });
-  test('Server: höchstens EIN Korrekturversuch', async () => {
-    anthropic.queue.push(reply(bad()), reply(bad()), reply(planFor(DAYS3)), reply(planFor(DAYS3)));
-    const r = await call(adult());
-    assert.equal(r.status, 422); assert.equal(anthropic.calls.length, 2);
+  test('Server-Korrekturschritt: Korrektur liefert kein JSON → ungültig, keine weitere Runde', async () => {
+    const { out, calls } = await step({ first: bad(), queue: ['kaputt'] });
+    assert.equal(out.check.ok, false); assert.equal(calls.length, 1); assert.equal(out.repaired, false);
   });
-  test('Server: Korrektur liefert kein JSON → 422 PLAN_INVALID, keine weitere Runde, nichts gezählt', async () => {
-    anthropic.queue.push(reply(bad()), { stop_reason: 'end_turn', content: [{ type: 'text', text: '{kaputt' }] });
-    const r = await call(adult());
-    assert.equal(r.status, 422); assert.equal(r.json.code, 'PLAN_INVALID'); assert.equal(r.json.repairAttempted, true);
-    assert.equal(anthropic.calls.length, 2); assert.equal(supa.usage, 0);
+  test('Server-Korrekturschritt: keine Korrektur, wenn das Tageslimit dafür nicht reicht (Admin ausgenommen)', async () => {
+    let r = await step({ first: bad(), used: 29 });
+    assert.equal(r.out.extraCalls, 0); assert.equal(r.calls.length, 0);
+    r = await step({ first: bad(), used: 29, isAdmin: true });
+    assert.equal(r.out.extraCalls, 1); assert.equal(r.out.check.ok, true);
   });
-  test('Server: keine Korrektur, wenn das Tageslimit dafür nicht reicht (Admin ausgenommen)', async () => {
-    supa.usage = 29; anthropic.queue.push(reply(bad()), reply(planFor(DAYS3)));
-    let r = await call(adult());
-    assert.equal(r.status, 422); assert.equal(r.json.repairAttempted, false); assert.equal(anthropic.calls.length, 1);
-    reset(); supa.usage = 29; supa.admin = true; anthropic.queue.push(reply(bad()), reply(planFor(DAYS3)));
-    r = await call(adult());
-    assert.equal(r.status, 200); assert.equal(anthropic.calls.length, 2);
+  test('Server-Korrekturschritt: keine Korrektur nach Ablauf des Zeitbudgets', async () => {
+    const { out, calls } = await step({ first: bad(), started: Date.now() - mod.REPAIR_TIME_BUDGET_MS - 1000 });
+    assert.equal(out.extraCalls, 0); assert.equal(calls.length, 0);
   });
-  test('Server: keine Korrektur nach Ablauf des Zeitbudgets', async () => {
-    const real = Date.now;
-    Date.now = () => real() + (anthropic.calls.length ? mod.REPAIR_TIME_BUDGET_MS + 1000 : 0);
-    try {
-      anthropic.queue.push(reply(bad()), reply(planFor(DAYS3)));
-      const r = await call(adult());
-      assert.equal(r.status, 422); assert.equal(anthropic.calls.length, 1);
-    } finally { Date.now = real; }
+  // NEU in P0.1b.1: Korrektur hat eine eigene Bindung und wird vor dem Aufruf erneut geprüft.
+  test('Server-Korrekturschritt: Gate „repair“ lehnt ab oder wirft → kein Korrekturaufruf (keine Wiederverwendung der generate-Zustimmung)', async () => {
+    for (const gate of [() => false, () => { throw new Error('x'); }, () => 'true', () => 1]) {
+      const { out, calls } = await step({ first: bad(), queue: [planFor(DAYS3)], gate });
+      assert.equal(calls.length, 0); assert.equal(out.extraCalls, 0); assert.equal(out.check.ok, false); assert.equal(out.repairGateConsulted, true);
+    }
   });
   test('Server: Ernährungsplan und Rezept bleiben ohne Trainingsvalidator', async () => {
     assert.equal(typeof mod.trainingContext, 'function');

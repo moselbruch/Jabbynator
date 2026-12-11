@@ -9,6 +9,7 @@ import * as B from './buddy.js';
 import * as M from './mealplan.js';
 import * as I from './insights.js';
 import * as CO from './coach.js';
+import * as SG from './safety-gate.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -271,7 +272,12 @@ function renderHome() {
   const link = (txt, fn) => h('button', { class: 'hero-link', onclick: fn }, txt);
   const mins = (d) => Math.max(15, Math.round(d.items.reduce((a, it) => a + ((it.targets || it.reps || [1, 1, 1, 1]).length || 4) * 2.5, 0) / 5) * 5);
   const put = (el) => head.append(el);
-  if (state.active) {
+  const homeNotice = SG.currentNotice(state);
+  if (homeNotice) {
+    // P0.1b.3: ab S3 keine Trainingsaufforderung auf der Startseite.
+    put(hero('Sicherheitshinweis', homeNotice.title, null, 'Hinweis ansehen', () => SG.showSafety(homeNotice, null,
+      state.active ? [['Aufzeichnung öffnen', () => go('#/training')]] : [['Bereits Erledigtes eintragen', () => { S.startRecording(); openIdx = 0; go('#/training'); }]])));
+  } else if (state.active) {
     put(hero('Training läuft', state.active.dayName, null, 'Weiter', () => go('#/training')));
   } else if (plan.doneToday) {
     put(hero('Heute · erledigt ✓', plan.doneToday.dayName,
@@ -280,13 +286,13 @@ function renderHome() {
   } else if (plan.restToday) {
     put(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
-      plan.next ? 'Trainieren' : 'Extra', plan.next ? () => start(plan.next.id) : chooseDay,
+      plan.next ? 'Trainieren' : 'Extra', plan.next ? fresh(() => start(plan.next.id)) : chooseDay,
       plan.moved && link('↩ Verschieben rückgängig', () => { S.resetDay(new Date()); if (plan.next && S.isMoved(plan.nextDate)) S.resetDay(plan.nextDate); render(); }),
       plan.next && link('Extra oder Cardio', chooseDay)));
   } else if (plan.today) {
     const n = plan.today.items.length;
     put(hero(plan.moved ? 'Heute · verschoben' : `Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, plan.today.name,
-      `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', () => start(plan.today.id),
+      `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', fresh(() => start(plan.today.id)),
       link('Verschieben', () => moveDialog(new Date())), link('Extra oder Cardio', chooseDay)));
   } else {
     put(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan', () => go('#/plan')));
@@ -294,9 +300,9 @@ function renderHome() {
 
   page.append(ringsCard());
   const todayExtras = S.extrasFor(new Date());
-  if (todayExtras.length && !state.active) {
+  if (todayExtras.length && !state.active && !homeNotice) {
     page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
-      todayExtras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
+      todayExtras.map((x) => h('button', { class: 'btn block left', onclick: fresh(() => startExtra(new Date(), x)) },
         h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))));
   }
   page.append(onboardingCard() || '');
@@ -369,13 +375,13 @@ function onboardingCard() {
 
 function chooseDay() {
   openSheet('Extra-Training', (close) => h('div', { class: 'stack' },
-    h('button', { class: 'btn primary block left', onclick: () => { close(); startCardio(); } },
+    h('button', { class: 'btn primary block left', onclick: fresh(() => { close(); startCardio(); }) },
       h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small' }, 'Laufband, Rad, Crosstrainer …'))),
-    h('button', { class: 'btn block left', onclick: () => { close(); start(null); } },
+    h('button', { class: 'btn block left', onclick: fresh(() => { close(); start(null); }) },
       h('span', { class: 'grow' }, h('div', {}, '➕ Freies Training'), h('div', { class: 'small muted' }, 'Übungen selbst zusammenstellen'))),
     h('div', { class: 'small muted' }, 'Oder eine Einheit aus deinem Plan:'),
     state.days.filter((d) => !d.rest).map((d) =>
-      h('button', { class: 'btn block left', onclick: () => { close(); start(d.id); } }, d.name))));
+      h('button', { class: 'btn block left', onclick: fresh(() => { close(); start(d.id); }) }, d.name))));
 }
 
 function planExtra(date) {
@@ -384,7 +390,7 @@ function planExtra(date) {
   const add = (item, close) => {
     close();
     if (k === dayKey() && !state.active) {
-      return confirmSheet('Gleich starten?', 'Das Extra ist für heute. Willst du direkt loslegen?', 'Jetzt starten', () => (item.t === 'cardio' ? startCardio() : start(item.dayId)));
+      return confirmSheet('Gleich starten?', 'Das Extra ist für heute. Willst du direkt loslegen?', 'Jetzt starten', fresh(() => (item.t === 'cardio' ? startCardio() : start(item.dayId))));
     }
     S.addExtra(date, item); render(); toast(`Eingeplant für ${title}`);
   };
@@ -393,28 +399,79 @@ function planExtra(date) {
       h('span', { class: 'grow' }, h('div', {}, '🏃 Cardio'), h('div', { class: 'small' }, 'Laufband, Rad, Crosstrainer …'))),
     h('div', { class: 'small muted' }, 'Oder eine Einheit aus deinem Plan:'),
     state.days.filter((d) => !d.rest).map((d) => h('button', { class: 'btn block left', onclick: () => add({ t: 'day', dayId: d.id }, close) }, d.name)),
-    k !== dayKey() ? null : h('button', { class: 'btn ghost block', onclick: () => { close(); start(null); } }, '➕ Freies Training jetzt starten')));
+    k !== dayKey() ? null : h('button', { class: 'btn ghost block', onclick: fresh(() => { close(); start(null); }) }, '➕ Freies Training jetzt starten')));
 }
 
+/** P0.1b.4 (B16): Ein eingeplantes Extra wird nur entfernt, wenn wirklich eine Session gestartet wurde. */
+function startExtra(date, x) {
+  const ok = x.t === 'cardio' ? startCardio() : start(x.dayId);
+  if (ok === true) S.removeExtra(date, x.id);
+  return ok === true;
+}
+
+/** Startet Cardio. Rückgabe true nur, wenn eine neue Session gestartet wurde (P0.1b.4, B16). */
 function startCardio() {
-  if (state.active) return go('#/training');
-  const cardio = Object.values(state.exercises).find((e) => e.type === 'cardio') || S.addExercise('Cardio', 'cardio');
+  if (state.active) { go('#/training'); return false; }
   unlockAudio();
-  S.startSession(null);
+  // P0.1b.2: bei aktueller Stop-/Dringend-/Notfallmeldung kein Start, Sicherheitsinformation zuerst.
+  // P0.1b.3 (B12.1): Startsperre ZUERST – vorher wird keine Übung dauerhaft angelegt.
+  if (!S.startSession(null)) { blockedStart(); return false; }
+  const cardio = Object.values(state.exercises).find((e) => e.type === 'cardio') || S.addExercise('Cardio', 'cardio');
   state.active.dayName = 'Cardio';
   state.active.entries = [S.newEntry(cardio.id, ['20-30 Min'])];
   save();
   openIdx = 0;
   go('#/training');
+  return true;
 }
 
+/** Startet eine Einheit. Rückgabe true nur, wenn eine neue Session gestartet wurde (P0.1b.4, B16). */
 function start(dayId) {
   unlockAudio();
-  if (state.active) return go('#/training');
-  S.startSession(dayId);
+  if (state.active) { go('#/training'); return false; }
+  if (!S.startSession(dayId)) { blockedStart(); return false; }
   openIdx = 0;
   go('#/training');
   CO.afterStart(state.active);
+  return true;
+}
+
+/** P0.1b.4 (B16): Ist ein verzögerter Callback noch gültig? Gleiche Session, Eintrag und Satz noch vorhanden. */
+function live(s, e, set) {
+  const a = state.active;
+  if (!a || (s !== undefined && a !== s)) return false;
+  if (e !== undefined && !(Array.isArray(a.entries) && a.entries.includes(e))) return false;
+  if (set !== undefined && !(e && Array.isArray(e.sets) && e.sets.includes(set))) return false;
+  return true;
+}
+/** Feldbezogene Herkunft (P0.1b.4, B14): nur die tatsächlich eingegebenen Felder als manuell markieren. */
+function markManual(o, ...fields) {
+  const m = o.manual && typeof o.manual === 'object' && !Array.isArray(o.manual) ? { ...o.manual } : {};
+  for (const f of fields) m[f] = true;
+  o.manual = m;
+}
+
+/** P0.1b.5 (B21): Veraltete Aktion sichtbar und neutral verwerfen (nichts geändert). */
+function discardStale() {
+  closeSheet();
+  toast('Nicht übernommen: Die Anzeige war nicht mehr aktuell.');
+  render();
+}
+/** P0.1b.5 (B21): Übung noch Teil des aktuellen Zustands (kein verwaistes Objekt nach Konto- oder Zustandswechsel)? */
+function liveExo(exo) {
+  return !!exo && !!state.exercises && state.exercises[exo.id] === exo;
+}
+/** P0.1b.5 (B21): Handler an den beim Darstellen gültigen Zustand binden (Start-/Extra-Knöpfe). Nach Konto- oder
+ * Zustandswechsel wird die Aktion verworfen statt im neuen Zustand ausgeführt. */
+function fresh(fn) {
+  const st0 = state;
+  return (...a) => (state !== st0 ? discardStale() : fn(...a));
+}
+
+/** Start gesperrt (aktuelle Stop-/Dringend-/Notfallmeldung): Sicherheitsinformation; Erledigtes bleibt erfassbar. */
+function blockedStart() {
+  const d = SG.currentNotice(state) || SG.display({ route: 'STOP_AND_REVIEW', reasonCodes: ['ACUTE_STOP'] });
+  SG.showSafety(d, null, [['Bereits Erledigtes eintragen', () => { S.startRecording(); openIdx = 0; go('#/training'); }]]);
 }
 
 function suppToday() {
@@ -479,6 +536,33 @@ let scrollToOpen = false;
 
 function renderTraining() {
   const s = state.active;
+  // P0.1b.3 (B06/B08/B09): Warnlage aus allen Quellen und der lokalen Aufbewahrung, VOR jeder anderen Ansicht.
+  const notice = SG.currentNotice(state);
+  if (!s && notice) {
+    // Ab S3: keine Start-Knöpfe, keine Aufforderung; Erledigtes bleibt erfassbar.
+    return h('div', { class: 'page' }, h('h1', {}, 'Training'), SG.safetyBox(notice),
+      h('button', { class: 'btn block', 'data-code': 'RECORD_DONE', onclick: () => { S.startRecording(); openIdx = 0; render(); } }, 'Bereits Erledigtes eintragen'),
+      recentSessions());
+  }
+  // P0.1b.3 (B07): ältere/manipulierte aktive Session neutral behandeln (idempotent, bestätigte Werte bleiben).
+  // P0.1b.5 (B19): Scheitert die Prüfung, wird die Session weder angezeigt noch ausgewertet (keine ungeprüften Altwerte);
+  // nur ein neutraler technischer Hinweis und Verwerfen (Sicherungen bleiben getrennt erhalten). Nur synthetisch
+  // auslösbar (gespeicherte JSON-Daten können die Prüfung nicht zum Werfen bringen).
+  if (s) {
+    let normalized;
+    try { normalized = S.normalizeActiveSession(state); } catch (err) {
+      console.error(err);
+      return h('div', { class: 'page' }, h('h1', {}, 'Aufzeichnung'),
+        SG.safetyBox(SG.display({ kind: 'technical', reasonCodes: ['CORE_INTERNAL_ERROR'] })),
+        h('p', { class: 'small muted', 'data-code': 'SESSION_CHECK_FAILED' }, 'Die laufende Aufzeichnung konnte nicht geprüft werden. Es wird nichts ausgewertet; deine Daten bleiben unverändert.'),
+        h('button', { class: 'btn danger block', onclick: () => confirmSheet('Training verwerfen?', 'Einträge dieses Trainings werden nicht gespeichert. Gesicherte Altwerte bleiben getrennt erhalten.', 'Verwerfen', () => {
+          if (!S.discardSession(s)) return discardStale();
+          stopTimer(); keepAwake(false); render();
+        }, true) }, 'Training verwerfen'),
+        recentSessions());
+    }
+    if (normalized) save({ silent: true });
+  }
   if (!s) {
     const plan = S.todayPlan();
     const main = plan.today && !plan.doneToday ? plan.today : null;
@@ -488,50 +572,73 @@ function renderTraining() {
         h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : 'Heute laut Plan'),
         h('h2', {}, main.name),
         h('p', { class: 'muted small' }, `${main.items.length} Übungen`),
-        h('button', { class: 'btn primary block big', onclick: () => start(main.id) }, 'Training starten'))
+        h('button', { class: 'btn primary block big', onclick: fresh(() => start(main.id)) }, 'Training starten'))
         : h('div', { class: 'card stack' },
           h('div', { class: 'muted small' }, plan.doneToday ? 'Heute erledigt ✓' : 'Heute Ruhetag 😴'),
           plan.next ? h('p', { class: 'muted small' }, `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}`) : null),
       extras.length ? h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
-        extras.map((x) => h('button', { class: 'btn block left', onclick: () => { S.removeExtra(new Date(), x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } },
+        extras.map((x) => h('button', { class: 'btn block left', onclick: fresh(() => startExtra(new Date(), x)) },
           h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))) : null,
       weekAheadCard(),
       h('div', { class: 'card stack' }, h('h2', {}, main ? 'Oder etwas anderes' : 'Training starten'),
-        h('button', { class: 'btn block left', onclick: startCardio },
+        h('button', { class: 'btn block left', onclick: fresh(startCardio) },
           h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small muted' }, 'Laufband, Rad, Crosstrainer …'))),
-        h('button', { class: 'btn block left', onclick: () => start(null) },
+        h('button', { class: 'btn block left', onclick: fresh(() => start(null)) },
           h('span', { class: 'grow' }, h('div', {}, '➕ Freies Training'), h('div', { class: 'small muted' }, 'Übungen selbst zusammenstellen'))),
         state.days.filter((d) => !d.rest && (!main || d.id !== main.id)).map((d) =>
-          h('button', { class: 'btn block left', onclick: () => start(d.id) },
+          h('button', { class: 'btn block left', onclick: fresh(() => start(d.id)) },
             h('span', { class: 'grow' }, h('div', {}, d.name), h('div', { class: 'small muted' }, `${d.items.length} Übungen`)), h('span', { class: 'muted' }, '›')))),
       recentSessions());
   }
-  keepAwake(!s.pausedAt);
+  if (notice) stopTimer(); // keine Pausen-Uhr „los!“ bei Stop/Dringend/Notfall
+  keepAwake(!s.pausedAt && !notice);
+  // Fortsetzen nur ohne aktuelle Meldung; der Rückgabewert von togglePause zählt (Gate in store.togglePause).
+  const resume = () => { if (!S.togglePause(s)) { render(); return false; } render(); return true; };
   const page = h('div', { class: 'page training' },
     h('div', { class: 'top' },
-      h('div', {}, h('h1', {}, s.dayName), h('span', { class: 'elapsed', 'data-start': s.start }, `${s.pausedAt ? '⏸' : '⏱'} ${fmtElapsed(s.start)}`)),
+      h('div', {}, h('h1', {}, notice ? 'Aufzeichnung' : s.dayName), h('span', { class: 'elapsed', 'data-start': s.start }, `${s.pausedAt ? '⏸' : '⏱'} ${fmtElapsed(s.start)}`)),
       h('div', { class: 'row', style: 'gap:8px' },
-        h('button', { class: 'btn', 'aria-label': s.pausedAt ? 'Weiter' : 'Pausieren', onclick: () => { S.togglePause(s); if (s.pausedAt) stopTimer(); render(); } }, s.pausedAt ? '▶' : '⏸'),
+        s.pausedAt && notice ? null : h('button', { class: 'btn', 'data-code': 'PAUSE_TOGGLE', 'aria-label': s.pausedAt ? 'Weiter' : 'Pausieren', onclick: () => { if (s.pausedAt) { resume(); return; } S.togglePause(s); stopTimer(); render(); } }, s.pausedAt ? '▶' : '⏸'),
         h('button', { class: 'btn primary', onclick: finish }, 'Beenden'))));
-  if (s.pausedAt) {
+  // P0.1b.3 (B06): Sicherheitsinformation steht VOR jeder pausierten Ansicht.
+  if (notice) page.append(SG.safetyBox(notice));
+  if (s.pausedAt && notice) {
+    // Ab S3: keine Fortsetzen-Aufforderung; Erfasstes bleibt unten korrigierbar, Beenden bleibt möglich.
+    page.append(h('div', { class: 'card stack center paused-card', 'data-code': 'PAUSED_SAFETY' },
+      h('h2', {}, 'Aufzeichnung angehalten'),
+      h('p', { class: 'small muted' }, 'Du kannst bereits Erledigtes unten prüfen oder korrigieren und die Aufzeichnung beenden.')));
+  } else if (s.pausedAt) {
     page.append(h('div', { class: 'card stack center paused-card' },
       h('div', { class: 'paused-icon' }, '⏸'),
       h('h2', {}, 'Training pausiert'),
       h('p', { class: 'small muted' }, `Seit ${new Date(s.pausedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr. Die Trainingszeit läuft erst weiter, wenn du fortsetzt.`),
-      h('button', { class: 'btn primary block', onclick: () => { S.togglePause(s); render(); toast('Weiter geht\'s 💪'); } }, '▶ Training fortsetzen')));
+      h('button', { class: 'btn primary block', 'data-code': 'RESUME', onclick: () => { if (resume()) toast('Weiter geht\'s 💪'); } }, '▶ Training fortsetzen')));
     return page;
   }
 
-  if (s.light) page.append(h('div', { class: 'light-banner small' }, s.light === 'deload' ? '🧘 Leichte Woche: Gewichte auf etwa 60 %' : '🌙 Heute etwas leichter (Tagesform). Zählt nicht als Vorlage fürs nächste Mal.'));
-  const sp = state.supps.filter((x) => ['pre', 'intra'].includes(x.time) && S.suppDue(x));
-  if (sp.length) page.append(h('div', { class: 'chips' }, sp.map((x) => suppChip(x))));
+  if (s.mode === 'neutral' || notice) page.append(h('div', { class: 'light-banner small', 'data-code': 'NEUTRAL_RECORDING' }, notice
+    ? 'Hier kannst du bereits Erledigtes eintragen oder korrigieren. AZM schlägt keine Gewichte, Wiederholungen oder Steigerungen vor.'
+    : 'Freie Aufzeichnung: AZM schlägt derzeit keine Gewichte, Wiederholungen oder Steigerungen vor. Trag ein, was du tatsächlich gemacht hast.'));
+  // P0.1b.3 (B07/B10): Hinweis auf 60 %/Tagesform nur mit Freigabe, nie über ein gespeichertes Flag.
+  if (s.light && SG.released(SG.gate(state, s.light === 'deload' ? 'coach.afterStart.deload' : 'coach.afterStart.readiness'))) page.append(h('div', { class: 'light-banner small' }, s.light === 'deload' ? '🧘 Leichte Woche: Gewichte auf etwa 60 %' : '🌙 Heute etwas leichter (Tagesform). Zählt nicht als Vorlage fürs nächste Mal.'));
+  // P0.1b.3 (§11): Plan nur getrennt zum Ansehen, keine Vorgabe; ab S3 ausgeblendet.
+  const refDay = !notice && s.planRefDayId ? state.days.find((d) => d.id === s.planRefDayId) : null;
+  if (refDay) page.append(h('details', { class: 'card stack', 'data-code': 'PLAN_REFERENCE' },
+    h('summary', { class: 'small' }, `Plan „${refDay.name}“ ansehen (keine Vorgabe)`),
+    h('p', { class: 'small muted' }, 'Nur zum Nachschauen. Trag ein, was du tatsächlich machst.'),
+    // P0.1b.4 (Produktentscheidung 2/3): Planreferenz nur lesend, kein „+ eintragen“.
+    refDay.items.map((it) => h('div', { class: 'row' }, h('span', { class: 'grow small' }, (ex(it.exId) || { name: '?' }).name)))));
+  // P0.1b.4: Supplement-Hinweise (vor/während) ab S3 in der Aufzeichnung ausgeblendet.
+  const sp = notice ? [] : state.supps.filter((x) => ['pre', 'intra'].includes(x.time) && S.suppDue(x));
+  if (sp.length) page.append(h('div', { class: 'chips', 'data-code': 'SUPP_CHIPS' }, sp.map((x) => suppChip(x))));
 
   s.entries.forEach((e, i) => page.append(entryCard(e, i)));
   page.append(h('button', { class: 'btn ghost block', onclick: () => pickExercise((exo) => {
+    if (state.active !== s) return discardStale(); // veralteter Dialog nach Ende/Wechsel der Session
     s.entries.push(S.newEntry(exo.id, exo.type === 'reps' ? ['15-20', '15-20', '15-20', '15-20'] : exo.type === 'cardio' ? ['20-30 Min'] : [12, 10, 8, 6]));
     openIdx = s.entries.length - 1;
     save(); render();
-  }) }, '+ Übung hinzufügen'));
+  }) }, notice ? '+ Erledigte Übung eintragen' : '+ Übung hinzufügen'));
   return page;
 }
 
@@ -570,7 +677,8 @@ function entryCard(e, i) {
     h('div', { class: 'grow' },
       h('div', { class: 'entry-title' }, done && !e.skipped ? '✓ ' : '', exo.name, e.optional ? h('span', { class: 'pill' }, 'optional') : null, p > i ? h('span', { class: 'pill ss' }, '⛓ Supersatz') : null),
       h('div', { class: 'muted small' }, e.skipped ? 'übersprungen' : summary)),
-    D.demoButton(exo, render),
+    // P0.1b.5 (B22): ab S3 keine Ausführungsanleitung (Animation) in der laufenden Aufzeichnung.
+    SG.currentNotice(state) ? null : D.demoButton(exo, render),
     !done && !workingSets(e).length ? h('button', { class: 'btn icon', 'aria-label': 'Übung tauschen', onclick: (ev) => { ev.stopPropagation(); swapEntry(e, i); } }, '⇄') : null,
     h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
   if (!open) return card;
@@ -579,21 +687,25 @@ function entryCard(e, i) {
   if (hist.length) {
     card.append(h('div', { class: 'hist' }, hist.map((x) => h('div', {},
       h('span', { class: 'muted' }, fmtDate(x.date) + ': '), histLine(x.entry)))));
-  } else card.append(h('div', { class: 'hist muted small' }, 'Noch keine Vorwerte. Trag einmal dein Gewicht ein, ab dann ist alles vorausgefüllt.'));
+  }
+  // P0.1b.3 (B07/B10): Vorgaben (Ziel-Wdh., ↑-Hinweis, „vorausgefüllt“) nur mit Freigabe, nie über e.neutral/mode.
+  const rel = SG.released(SG.gate(state, 'store.prefill'));
+  if (!hist.length) card.append(h('div', { class: 'hist muted small' }, e.neutral || !rel ? 'Noch keine Vorwerte.' : 'Noch keine Vorwerte. Trag einmal dein Gewicht ein, ab dann ist alles vorausgefüllt.'));
 
   if (e.cardio) card.append(cardioBlock(e));
   else {
-    if (e.sets.some((x) => x.up && !x.done)) card.append(h('div', { class: 'up-hint' }, '↑ Letztes Mal alle Ziel-Wdh. geschafft: Gewicht ist um einen Schritt erhöht.'));
+    if (e.sets.some((x) => x.up && !x.done) && SG.released(SG.gate(state, 'app.progressionBadge'))) card.append(h('div', { class: 'up-hint' }, '↑ Letztes Mal alle Ziel-Wdh. geschafft: Gewicht ist um einen Schritt erhöht.'));
     let n = 0;
     e.sets.forEach((set, si) => {
       const label = set.warm ? 'A' : String(++n);
-      const target = set.warm ? '' : e.targets[n - 1] ?? '';
+      const target = set.warm || !rel || !Array.isArray(e.targets) ? '' : e.targets[n - 1] ?? '';
       card.append(setRow(e, exo, set, si, label, target));
     });
     const pl = CO.plateLine(exo, e);
     if (pl) card.append(pl);
     const firstW = (e.sets.find((x) => !x.warm) || {}).w || 0;
-    if (exo.type === 'weight' && firstW >= 20 && !e.sets.some((x) => x.warm) && !e.sets.some((x) => x.done)) {
+    // P0.1b.2: kg-Aufwärmsätze sind eine individuelle Lastempfehlung → nur mit Freigabe (derzeit nie).
+    if (exo.type === 'weight' && firstW >= 20 && !e.sets.some((x) => x.warm) && !e.sets.some((x) => x.done) && SG.released(SG.gate(state, 'app.suggestWarmup'))) {
       card.append(h('button', { class: 'btn block warmup', onclick: () => suggestWarmup(e, exo, firstW) }, `🔥 Aufwärmsätze vorschlagen (für ${fmtKg(firstW)} kg)`));
     }
     card.append(h('div', { class: 'row gap' },
@@ -615,19 +727,23 @@ function setRow(e, exo, set, si, label, target) {
     h('button', { class: 'sbtn', onclick: onMinus, disabled: set.done }, '−'),
     h('button', { class: 'sval', onclick: onTap, disabled: set.done }, h('span', {}, val), h('small', {}, unit)),
     h('button', { class: 'sbtn', onclick: onPlus, disabled: set.done }, '+'));
-  const upd = (fn) => { fn(); save(); render(); };
+  // P0.1b.4 (B14): Herkunft je Feld – nur das geänderte Feld (w oder r) gilt als manuelle Eingabe.
+  // P0.1b.4 (B16): Verzögerte Dialoge/Callbacks ändern nichts mehr, wenn Session, Eintrag oder Satz nicht mehr aktuell
+  // sind oder der Satz inzwischen bestätigt ist.
+  const s0 = state.active;
+  const upd = (field, fn) => { if (!live(s0, e, set) || set.done) return discardStale(); fn(); markManual(set, field); save(); render(); };
   return h('div', { class: `set ${set.done ? 'done' : ''} ${set.warm ? 'warm' : ''}` },
     h('div', { class: 'set-label' }, h('b', {}, label), target !== '' && h('small', {}, String(target))),
     showW
       ? stepper(fmtKg(set.w),
-        () => upd(() => { set.w = Math.max(0, round((set.w || 0) - exo.step)); set.up = false; }),
-        () => upd(() => { set.w = round((set.w || 0) + exo.step); }),
-        () => askNumber(`${exo.name}: Gewicht`, set.w, (v) => upd(() => { set.w = v; set.up = false; }), { unit: 'kg' }), 'kg')
-      : h('button', { class: 'btn ghost small addw', onclick: () => askNumber('Zusatzgewicht', null, (v) => upd(() => { set.w = v; }), { unit: 'kg' }), disabled: set.done }, '+ kg'),
+        () => upd('w', () => { set.w = Math.max(0, round((set.w || 0) - exo.step)); set.up = false; }),
+        () => upd('w', () => { set.w = round((set.w || 0) + exo.step); }),
+        () => askNumber(`${exo.name}: Gewicht`, set.w, (v) => upd('w', () => { set.w = v; set.up = false; }), { unit: 'kg' }), 'kg')
+      : h('button', { class: 'btn ghost small addw', onclick: () => askNumber('Zusatzgewicht', null, (v) => upd('w', () => { set.w = v; }), { unit: 'kg' }), disabled: set.done }, '+ kg'),
     stepper(String(set.r ?? '–'),
-      () => upd(() => { set.r = Math.max(0, (set.r || 0) - 1); }),
-      () => upd(() => { set.r = (set.r || 0) + 1; }),
-      () => askNumber(`${exo.name}: Wiederholungen`, set.r, (v) => upd(() => { set.r = v == null ? set.r : Math.round(v); }), { decimals: false }), 'Wdh'),
+      () => upd('r', () => { set.r = Math.max(0, (set.r || 0) - 1); }),
+      () => upd('r', () => { set.r = (set.r || 0) + 1; }),
+      () => askNumber(`${exo.name}: Wiederholungen`, set.r, (v) => upd('r', () => { set.r = v == null ? set.r : Math.round(v); }), { decimals: false }), 'Wdh'),
     h('button', { class: `check ${set.done ? 'on' : ''}`, onclick: () => toggleSet(e, exo, set) }, '✓'));
 }
 
@@ -635,8 +751,15 @@ const round = (n) => Math.round(n * 100) / 100;
 
 function toggleSet(e, exo, set) {
   unlockAudio();
+  // P0.1b.3/P0.1b.4 (B16): veralteter Callback nach Ende/Wechsel der Session oder nach Entfernen des Satzes ändert nichts.
+  if (!live(undefined, e, set)) return discardStale();
+  const s0 = state.active;
   if (!set.done && exo.type === 'weight' && set.w == null) {
-    return askNumber(`${exo.name}: Gewicht`, null, (v) => { if (v == null) return; set.w = v; toggleSet(e, exo, set); }, { unit: 'kg' });
+    return askNumber(`${exo.name}: Gewicht`, null, (v) => { if (v == null) return; if (!live(s0, e, set) || set.done) return discardStale(); set.w = v; markManual(set, 'w'); toggleSet(e, exo, set); }, { unit: 'kg' });
+  }
+  // Neutrale Erfassung: Wiederholungen werden nie angenommen, sondern abgefragt.
+  if (!set.done && set.r == null) {
+    return askNumber(`${exo.name}: Wiederholungen`, null, (v) => { if (v == null) return; if (!live(s0, e, set) || set.done) return discardStale(); set.r = Math.round(v); markManual(set, 'r'); toggleSet(e, exo, set); }, { decimals: false });
   }
   set.done = !set.done;
   set.ts = set.done ? Date.now() : null;
@@ -653,7 +776,10 @@ function toggleSet(e, exo, set) {
     const pi = partnerOf(idx);
     const partner = pi >= 0 ? state.active.entries[pi] : null;
     // Supersatz: nach der ersten Übung ohne Pause direkt zur zweiten, die Pause kommt nach der Runde.
-    if (pi > idx && partner && !entryDone(partner) && !set.warm) {
+    if (SG.currentNotice(state)) {
+      // P0.1b.2: bei aktueller Stop-/Dringend-/Notfallmeldung keine Pausen-Uhr und keine „Weiter mit …“-Aufforderung.
+      stopTimer();
+    } else if (pi > idx && partner && !entryDone(partner) && !set.warm) {
       stopTimer();
       toast(`⛓ Weiter mit ${ex(partner.exId).name}`);
     } else if (more) startTimer(exo.rest || state.settings.defaultRest);
@@ -664,6 +790,10 @@ function toggleSet(e, exo, set) {
 
 /** Wurde ein Satz mit anderem Gewicht gemacht als vorgeschlagen, übernimmt der nächste offene Satz ohne Vorwert dieses Gewicht. */
 function carryForward(e, set) {
+  // P0.1b.2: In der neutralen Aufzeichnung werden keine Werte vorausgefüllt – jeder Satz wird so erfasst, wie er war.
+  if (e.neutral) return;
+  // P0.1b.3 (B10): zusätzlich Gate – ein manipuliertes neutral-Flag gibt keine Übernahme frei.
+  if (!SG.released(SG.gate(state, 'store.prefill'))) return;
   const sets = e.sets.filter((x) => !x.warm);
   const i = sets.indexOf(set);
   const next = sets[i + 1];
@@ -671,6 +801,8 @@ function carryForward(e, set) {
 }
 
 function suggestWarmup(e, exo, w) {
+  // P0.1b.3 (B10): Die Aktion selbst ist gesperrt, nicht nur der Knopf (auch bei direktem/verzögertem Aufruf).
+  if (!SG.released(SG.gate(state, 'app.suggestWarmup'))) { render(); return; }
   const step = exo.step || 2.5;
   const r = (x) => Math.max(step, Math.round(x / step) * step);
   const plan = w >= 60 ? [[0.4, 10], [0.6, 6], [0.8, 3]] : w >= 30 ? [[0.5, 10], [0.75, 5]] : [[0.5, 12]];
@@ -682,38 +814,52 @@ function suggestWarmup(e, exo, w) {
 }
 
 function addSet(e, warm) {
+  // P0.1b.5 (B21): nicht in einen verwaisten Eintrag schreiben (Session/Eintrag inzwischen gewechselt oder entfernt).
+  if (!live(undefined, e)) return discardStale();
   const last = e.sets.filter((x) => x.warm === warm).pop() || e.sets[e.sets.length - 1];
-  const set = { w: last ? last.w : null, r: warm ? 12 : last ? last.r : 10, warm, done: false };
+  // P0.1b.2: In der neutralen Aufzeichnung keine angenommenen Werte (keine 12/10 Wdh., keine Ziel-Wiederholung).
+  // P0.1b.3 (B10): Gate statt Flag – ohne Freigabe nie angenommene Werte.
+  const rel = SG.released(SG.gate(state, 'store.prefill'));
+  const set = e.neutral || !rel ? { w: null, r: null, warm, done: false } : { w: last ? last.w : null, r: warm ? 12 : last ? last.r : 10, warm, done: false };
   if (warm) {
     const firstWork = e.sets.findIndex((x) => !x.warm);
     e.sets.splice(firstWork < 0 ? e.sets.length : firstWork, 0, set);
-    if (set.w) set.w = round(set.w * 0.5);
+    // P0.1b.2: 50 % als Aufwärmgewicht ist ein Lastvorschlag → nur mit Freigabe, sonst leer.
+    if (set.w) set.w = SG.released(SG.gate(state, 'app.suggestWarmup')) ? round(set.w * 0.5) : null;
   } else {
     e.sets.push(set);
-    e.targets.push(e.targets[e.targets.length - 1] ?? last?.r ?? 10);
+    if (!e.neutral && rel && Array.isArray(e.targets)) e.targets.push(e.targets[e.targets.length - 1] ?? last?.r ?? 10);
   }
   save(); render();
 }
 
 function cardioBlock(e) {
   const c = e.cardio;
-  const upd = (fn) => { fn(); save(); render(); };
+  // P0.1b.4 (B14): Herkunft je Feld (min/hr). Die Geräteauswahl bestätigt weder Minuten noch Puls.
+  // P0.1b.4 (B16): verzögerte Dialoge ändern nichts, wenn Session/Eintrag/Cardio nicht mehr aktuell oder schon bestätigt.
+  const s0 = state.active;
+  const ok = (allowDone = false) => live(s0, e) && e.cardio === c && (allowDone || !c.done);
+  const upd = (field, fn, allowDone = false) => { if (!ok(allowDone)) return discardStale(); fn(); if (field) markManual(c, field); save(); render(); };
+  const rel = SG.released(SG.gate(state, 'app.newEntry.cardio'));
   return h('div', { class: 'stack' },
     h('div', { class: 'chips' }, DEVICES.map((d) =>
-      h('button', { class: `chip ${c.device === d ? 'sel' : ''}`, disabled: c.done, onclick: () => upd(() => { c.device = d; }) }, d))),
+      h('button', { class: `chip ${c.device === d ? 'sel' : ''}`, disabled: c.done, onclick: () => upd(null, () => { c.device = d; }) }, d))),
     h('div', { class: 'set' },
       h('div', { class: 'set-label' }, h('b', {}, '⏱')),
       h('div', { class: 'stepper' },
-        h('button', { class: 'sbtn', disabled: c.done, onclick: () => upd(() => { c.min = Math.max(0, c.min - 1); }) }, '−'),
-        h('button', { class: 'sval', disabled: c.done, onclick: () => askNumber('Minuten', c.min, (v) => upd(() => { if (v != null) c.min = Math.round(v); }), { decimals: false }) }, h('span', {}, c.min), h('small', {}, 'Min')),
-        h('button', { class: 'sbtn', disabled: c.done, onclick: () => upd(() => { c.min += 1; }) }, '+')),
-      h('button', { class: 'sval solo', disabled: c.done, onclick: () => askNumber('Puls (optional)', c.hr, (v) => upd(() => { c.hr = v == null ? null : Math.round(v); }), { decimals: false }) },
+        h('button', { class: 'sbtn', disabled: c.done, onclick: () => upd('min', () => { c.min = Math.max(0, (c.min || 0) - 1); }) }, '−'),
+        h('button', { class: 'sval', disabled: c.done, onclick: () => askNumber('Minuten', c.min, (v) => upd(v != null ? 'min' : null, () => { if (v != null) c.min = Math.round(v); }), { decimals: false }) }, h('span', {}, c.min ?? '–'), h('small', {}, 'Min')),
+        h('button', { class: 'sbtn', disabled: c.done, onclick: () => upd('min', () => { c.min = (c.min || 0) + 1; }) }, '+')),
+      h('button', { class: 'sval solo', disabled: c.done, onclick: () => askNumber('Puls (optional)', c.hr, (v) => upd('hr', () => { c.hr = v == null ? null : Math.round(v); }), { decimals: false }) },
         h('span', {}, c.hr ?? '–'), h('small', {}, 'Puls')),
-      h('button', { class: `check ${c.done ? 'on' : ''}`, onclick: () => upd(() => {
+      h('button', { class: `check ${c.done ? 'on' : ''}`, onclick: () => {
+        if (!c.done && c.min == null) return askNumber('Minuten', null, (v) => upd(v != null ? 'min' : null, () => { if (v != null) { c.min = Math.round(v); c.done = true; } }), { decimals: false });
+        upd(null, () => {
         c.done = !c.done;
         if (c.done) { const n = state.active.entries.findIndex((x) => !entryDone(x)); openIdx = n; }
-      }) }, '✓')),
-    h('p', { class: 'small muted' }, 'Plan: 20–30 Min. bei ca. 130 Puls. Bei Atemnot, Schwindel oder Schmerzen abbrechen.'));
+      }, true); } }, '✓')),
+    // P0.1b.2: Minuten-/Pulsvorgabe nur außerhalb der neutralen Aufzeichnung.
+    h('p', { class: 'small muted' }, e.neutral || !rel ? 'Bei Atemnot, Schwindel oder Schmerzen abbrechen.' : 'Plan: 20–30 Min. bei ca. 130 Puls. Bei Atemnot, Schwindel oder Schmerzen abbrechen.'));
 }
 
 // Feedback zu einer Übung: fließt in den nächsten KI-Plan ein.
@@ -730,6 +876,8 @@ function feedbackSheet(exo, after) {
     const drawWhy = () => why.replaceChildren(...AI.FB_REASONS.map(([k, w]) => h('button', { class: `chip ${reason === k ? 'sel' : ''}`, onclick: () => { reason = reason === k ? '' : k; drawWhy(); } }, w)));
     drawWhy();
     const done = (v) => {
+      // P0.1b.5 (B21): kein Schreiben in eine verwaiste Übung (Konto-/Zustandswechsel bei offenem Dialog).
+      if (!liveExo(exo)) { close(); return discardStale(); }
       if (v === 'up') exo.feedback = { v, why: '', at: Date.now() };
       else if (v === 'down') {
         const n = note.value.trim();
@@ -757,7 +905,10 @@ const fbLabel = (exo) => {
 
 function swapEntry(e, i) {
   const exo = ex(e.exId);
+  const s0 = state.active;
   pickExercise((n) => {
+    // P0.1b.4 (B16): veralteter Auswahldialog (Session gewechselt/beendet, Eintrag verschoben/entfernt) ändert nichts.
+    if (!live(s0, e) || s0.entries[i] !== e) return discardStale();
     const entries = state.active.entries;
     entries[i] = S.newEntry(n.id, n.type === exo.type ? e.targets : n.type === 'reps' ? ['15-20', '15-20', '15-20', '15-20'] : n.type === 'cardio' ? ['20-30 Min'] : [12, 10, 8, 6]);
     openIdx = i; save(); render(); toast(`${exo.name} → ${n.name} (nur heute)`);
@@ -765,38 +916,49 @@ function swapEntry(e, i) {
 }
 
 function entryMenu(e, i) {
-  const entries = state.active.entries;
+  const s0 = state.active;
+  if (!live(s0, e) || s0.entries[i] !== e) return discardStale();
   const exo = ex(e.exId);
-  const act = (fn) => () => { closeSheet(); fn(); save(); render(); };
+  // P0.1b.5 (B21): Reihenfolge beim Öffnen festhalten. Positionsgebundene Aktionen (Verschieben, Supersatz, Entfernen,
+  // Überspringen) laufen nur, wenn Session, entries-Array-Inhalt und Reihenfolge (also auch Nachbar/Partner) unverändert
+  // sind; sonst sichtbar verwerfen. Übungseinstellungen prüfen, dass die Übung noch zum aktuellen Zustand gehört.
+  const order = [...s0.entries];
+  const same = () => live(s0, e) && s0.entries.length === order.length && order.every((x, k) => s0.entries[k] === x);
+  const act = (fn) => () => { closeSheet(); if (!same()) return discardStale(); fn(s0.entries); save(); render(); };
+  const exoAct = (fn) => () => { closeSheet(); if (!liveExo(exo)) return discardStale(); fn(); };
+  const entries = order;
+  // P0.1b.5 (B22): ab S3 keine Supersatz-Empfehlung, keine Ausführungsanleitung, keine Aufforderung („Doch machen“).
+  const notice = !!SG.currentNotice(state);
   openSheet(exo.name, h('div', { class: 'stack' },
-    h('button', { class: 'btn block left', onclick: act(() => { e.skipped = !e.skipped; if (e.skipped) openIdx = entries.findIndex((x) => !entryDone(x)); else openIdx = i; }) }, e.skipped ? 'Doch machen' : 'Überspringen (Gerät besetzt)'),
-    i > 0 && h('button', { class: 'btn block left', onclick: act(() => { unlinkAround(i); unlinkAround(i - 1); entries.splice(i - 1, 0, entries.splice(i, 1)[0]); openIdx = i - 1; }) }, '↑ Nach oben schieben'),
-    i < entries.length - 1 && h('button', { class: 'btn block left', onclick: act(() => { unlinkAround(i); unlinkAround(i + 1); entries.splice(i + 1, 0, entries.splice(i, 1)[0]); openIdx = i + 1; }) }, '↓ Nach unten schieben'),
-    e.ss ? h('button', { class: 'btn block left', onclick: act(() => { setSuperset(i, false); }) }, '⛓ Supersatz lösen')
-      : i < entries.length - 1 && !(i > 0 && entries[i - 1].ss) && !entries[i + 1].cardio && !e.cardio
-        ? h('button', { class: 'btn block left', onclick: () => { closeSheet(); askSuperset(i); } }, `⛓ Supersatz mit „${ex(entries[i + 1].exId).name}“`) : null,
-    exo.type === 'weight' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); exo.barbell = true; save(); CO.plateSheet(exo, e); } }, '🏋️ Scheiben-Rechner'),
-    h('button', { class: 'btn block left', onclick: () => { closeSheet(); swapEntry(e, i); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
-    h('button', { class: 'btn block left', onclick: () => { closeSheet(); feedbackSheet(exo, render); } }, fbLabel(exo)),
-    h('button', { class: 'btn block left', onclick: () => { closeSheet(); editNote(exo); } }, '📝 Notiz'),
-    h('button', { class: 'btn block left', onclick: () => { closeSheet(); D.showDemo(exo, render); } }, '🎬 Ausführung / Animation'),
-    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Pausenzeit (Sekunden)', exo.rest, (v) => { if (v) { exo.rest = Math.round(v); save(); } }, { decimals: false }); } }, `⏱ Pause: ${exo.rest} s`),
-    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: () => { closeSheet(); askNumber('Gewichtsschritt für + / −', exo.step, (v) => { if (v) { exo.step = v; save(); render(); } }, { unit: 'kg' }); } }, `Gewichtsschritt: ${fmtKg(exo.step)} kg`),
-    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: act(() => { const k = e.sets.map((x) => !x.done).lastIndexOf(true); if (k >= 0) { const [rm] = e.sets.splice(k, 1); if (!rm.warm) e.targets.pop(); } }) }, '− Letzten offenen Satz entfernen'),
-    h('button', { class: 'btn danger block left', onclick: act(() => { entries.splice(i, 1); openIdx = Math.min(i, entries.length - 1); }) }, 'Aus diesem Training entfernen')));
+    h('button', { class: 'btn block left', onclick: act((en) => { e.skipped = !e.skipped; if (e.skipped) openIdx = en.findIndex((x) => !entryDone(x)); else openIdx = i; }) },
+      notice ? (e.skipped ? 'Markierung „übersprungen“ entfernen' : 'Als übersprungen markieren') : (e.skipped ? 'Doch machen' : 'Überspringen (Gerät besetzt)')),
+    i > 0 && h('button', { class: 'btn block left', onclick: act((en) => { unlinkAround(i); unlinkAround(i - 1); en.splice(i - 1, 0, en.splice(i, 1)[0]); openIdx = i - 1; }) }, '↑ Nach oben schieben'),
+    i < entries.length - 1 && h('button', { class: 'btn block left', onclick: act((en) => { unlinkAround(i); unlinkAround(i + 1); en.splice(i + 1, 0, en.splice(i, 1)[0]); openIdx = i + 1; }) }, '↓ Nach unten schieben'),
+    e.ss ? h('button', { class: 'btn block left', onclick: act(() => { setSuperset(i, false, false, s0); }) }, '⛓ Supersatz lösen')
+      : !notice && i < entries.length - 1 && !(i > 0 && entries[i - 1].ss) && !entries[i + 1].cardio && !e.cardio
+        ? h('button', { class: 'btn block left', onclick: () => { closeSheet(); if (!same()) return discardStale(); askSuperset(i); } }, `⛓ Supersatz mit „${ex(entries[i + 1].exId).name}“`) : null,
+    exo.type === 'weight' && h('button', { class: 'btn block left', onclick: exoAct(() => { exo.barbell = true; save(); CO.plateSheet(exo, e); }) }, '🏋️ Scheiben-Rechner'),
+    h('button', { class: 'btn block left', onclick: () => { closeSheet(); if (!same()) return discardStale(); swapEntry(e, i); } }, '⇄ Gegen andere Übung tauschen (nur heute)'),
+    h('button', { class: 'btn block left', onclick: exoAct(() => feedbackSheet(exo, render)) }, fbLabel(exo)),
+    h('button', { class: 'btn block left', onclick: exoAct(() => editNote(exo)) }, '📝 Notiz'),
+    notice ? null : h('button', { class: 'btn block left', onclick: () => { closeSheet(); D.showDemo(exo, render); } }, '🎬 Ausführung / Animation'),
+    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: exoAct(() => askNumber('Pausenzeit (Sekunden)', exo.rest, (v) => { if (!liveExo(exo)) return discardStale(); if (v) { exo.rest = Math.round(v); save(); } }, { decimals: false })) }, `⏱ Pause: ${exo.rest} s`),
+    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: exoAct(() => askNumber('Gewichtsschritt für + / −', exo.step, (v) => { if (!liveExo(exo)) return discardStale(); if (v) { exo.step = v; save(); render(); } }, { unit: 'kg' })) }, `Gewichtsschritt: ${fmtKg(exo.step)} kg`),
+    exo.type !== 'cardio' && h('button', { class: 'btn block left', onclick: act(() => { const k = e.sets.map((x) => !x.done).lastIndexOf(true); if (k >= 0) { const [rm] = e.sets.splice(k, 1); if (!rm.warm && Array.isArray(e.targets)) e.targets.pop(); } }) }, '− Letzten offenen Satz entfernen'),
+    h('button', { class: 'btn danger block left', onclick: act((en) => { en.splice(i, 1); openIdx = Math.min(i, en.length - 1); }) }, 'Aus diesem Training entfernen')));
 }
 
 function unlinkAround(i) {
-  const en = state.active.entries;
+  const en = state.active.entries; // nur nach Prüfung (act) aufgerufen: state.active === s0
   if (en[i]) en[i].ss = false;
   if (en[i - 1]) en[i - 1].ss = false;
 }
 
-function setSuperset(i, on, inPlan = false) {
-  const s = state.active;
+function setSuperset(i, on, inPlan = false, s = state.active) {
   const en = s.entries;
   en[i].ss = on;
-  const day = state.days.find((d) => d.id === s.dayId);
+  // P0.1b.5 (B22): ab S3 keine Planänderung aus der laufenden Aufzeichnung (weder neue noch geänderte Supersatz-Vorgabe).
+  const day = SG.currentNotice(state) ? null : state.days.find((d) => d.id === s.dayId);
   if (day && (inPlan || !on)) {
     const a = day.items.findIndex((it) => it.exId === en[i].exId);
     if (a >= 0) {
@@ -812,10 +974,24 @@ function setSuperset(i, on, inPlan = false) {
 }
 
 function askSuperset(i) {
-  const en = state.active.entries;
-  const a = ex(en[i].exId).name, b = ex(en[i + 1].exId).name;
-  const day = state.days.find((d) => d.id === state.active.dayId);
-  const done = (inPlan) => { closeSheet(); setSuperset(i, true, inPlan); openIdx = i; save(); render(); toast('⛓ Supersatz verbunden'); };
+  const s0 = state.active;
+  // P0.1b.5 (B22): ab S3 keine Supersatz-Empfehlung – auch nicht über einen vorher geöffneten Menüeintrag.
+  const n0 = SG.currentNotice(state);
+  if (n0) return SG.showSafety(n0);
+  const en = s0.entries;
+  const ea = en[i], eb = en[i + 1];
+  if (!ea || !eb) return discardStale();
+  const a = ex(ea.exId).name, b = ex(eb.exId).name;
+  const day = state.days.find((d) => d.id === s0.dayId);
+  const done = (inPlan) => {
+    closeSheet();
+    // P0.1b.5 (B21): Session, entries-Array (aktuell gelesen), Position und Partner prüfen.
+    if (!live(s0, ea) || s0.entries[i] !== ea || s0.entries[i + 1] !== eb) return discardStale();
+    // P0.1b.5 (B22): Meldung nach dem Öffnen eingetroffen → nichts ausführen, Sicherheitsinformation zeigen.
+    const n = SG.currentNotice(state);
+    if (n) return SG.showSafety(n);
+    setSuperset(i, true, inPlan, s0); openIdx = i; save(); render(); toast('⛓ Supersatz verbunden');
+  };
   openSheet('⛓ Supersatz', h('div', { class: 'stack' },
     h('p', { class: 'small' }, `${a} und ${b} im Wechsel: erst ein Satz ${a}, gleich danach ein Satz ${b}, dann Pause. Spart Zeit und passt gut zu Gegenspielern wie Bizeps und Trizeps.`),
     h('button', { class: 'btn primary block', onclick: () => done(false) }, 'Nur heute'),
@@ -823,7 +999,8 @@ function askSuperset(i) {
 }
 
 function editNote(exo) {
-  askText(`Notiz: ${exo.name}`, exo.note, (v) => { exo.note = v; save(); render(); }, { placeholder: 'z. B. Sitz Stufe 4, Polster 2', multiline: true });
+  // P0.1b.5 (B21): kein Schreiben in eine verwaiste Übung (Konto-/Zustandswechsel bei offenem Dialog).
+  askText(`Notiz: ${exo.name}`, exo.note, (v) => { if (!liveExo(exo)) return discardStale(); exo.note = v; save(); render(); }, { placeholder: 'z. B. Sitz Stufe 4, Polster 2', multiline: true });
 }
 
 function pickExercise(onPick, title = 'Übung wählen', current = null) {
@@ -833,7 +1010,11 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
   const curCat = current && azmNr(current) ? CAT.byNr(azmNr(current)) : null;
   let group = curCat ? curCat.group : 'brust';
   let sub = curCat ? curCat.sub : null;
+  // P0.1b.5 (B21): Auswahl nur im Zustand, in dem der Dialog geöffnet wurde (keine Übung im falschen Konto anlegen).
+  const st0 = state;
+  const stale = (close) => { if (state === st0) return false; close(); discardStale(); return true; };
   const pickCat = (c, close) => {
+    if (stale(close)) return;
     const e = mine.get(c.nr) || S.addExercise(c.name, c.type, c.step);
     if (azmNr(e) !== c.nr) { e.demo = `azm:${c.nr}`; save(); }
     close(); onPick(e);
@@ -846,7 +1027,7 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
     const input = h('input', { class: 'text-input', type: 'search', placeholder: 'Suchen oder neue Übung eingeben' });
     const catRow = (c) => h('button', { class: 'list-row plain left pick-row', onclick: () => pickCat(c, close) }, thumb(c.nr),
       h('span', { class: 'grow' }, h('div', {}, mine.get(c.nr) ? mine.get(c.nr).name : c.name), h('div', { class: 'small muted' }, `${c.sub}${current && azmNr(current) === c.nr ? ' · aktuell' : ''}`)));
-    const ownRow = (e) => h('button', { class: 'list-row plain left pick-row', onclick: () => { close(); onPick(e); } },
+    const ownRow = (e) => h('button', { class: 'list-row plain left pick-row', onclick: () => { if (stale(close)) return; close(); onPick(e); } },
       azmNr(e) ? thumb(azmNr(e)) : h('span', { class: 'pick-thumb none' }, '•'),
       h('span', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'small muted' }, TYPES[e.type])));
     const draw = () => {
@@ -860,6 +1041,7 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
           list.append(h('div', { class: 'stack new-ex' },
             h('div', { class: 'small muted' }, `Neue Übung „${input.value.trim()}“ anlegen als:`),
             h('div', { class: 'row gap' }, Object.entries(TYPES).map(([k, v]) => h('button', { class: 'btn small', onclick: () => {
+              if (stale(close)) return;
               const e = S.addExercise(input.value, k, 2.5); close(); onPick(e);
             } }, v)))));
         }
@@ -887,22 +1069,34 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
 
 function finish() {
   const s = state.active;
+  if (!s) return render();
   const open = s.entries.filter((e) => !entryDone(e)).length;
-  const post = state.supps.filter((x) => x.time === 'post' && S.suppDue(x));
+  // P0.1b.4: Supplement-Hinweise „Nach dem Training“ ab S3 nicht anzeigen.
+  const post = SG.currentNotice(state) ? [] : state.supps.filter((x) => x.time === 'post' && S.suppDue(x));
   openSheet('Training beenden?', (close) => {
     const wrap = h('div', { class: 'stack' });
     const draw = () => wrap.replaceChildren(
-      open ? h('p', { class: 'muted' }, `${open} Übung(en) noch offen. Offene Sätze werden nicht gespeichert.`) : h('p', {}, 'Stark! Alle Übungen erledigt. 💪'),
+      open ? h('p', { class: 'muted' }, `${open} Übung(en) noch offen. Offene Sätze werden nicht gespeichert.`)
+        : h('p', {}, SG.currentNotice(state) ? 'Alle Einträge sind erfasst.' : 'Stark! Alle Übungen erledigt. 💪'),
       post.length ? h('div', { class: 'group-label' }, 'Nach dem Training') : null,
       post.map((x) => suppRow(x, draw)),
       h('button', { class: 'btn primary block big', onclick: () => {
-        close(); stopTimer(); keepAwake(false);
-        const done = S.finishSession();
+        close();
+        // P0.1b.4 (B16): veralteter Dialog beendet nie eine andere (neuere) Session.
+        if (state.active !== s) return discardStale();
+        stopTimer(); keepAwake(false);
+        const done = S.finishSession(s);
+        // P0.1b.5 (B19): Prüfung vor dem Abschluss gescheitert → nichts ausgewertet, Aufzeichnung bleibt offen.
+        if (!done && state.active === s) { toast('Konnte nicht abgeschlossen werden. Die Aufzeichnung bleibt unverändert offen.'); return render(); }
         showSummary(done);
       } }, 'Speichern und beenden'),
       h('button', { class: 'btn danger block', onclick: () => {
         close();
-        confirmSheet('Training verwerfen?', 'Alle Einträge dieses Trainings werden gelöscht.', 'Verwerfen', () => { stopTimer(); keepAwake(false); S.discardSession(); go('#/'); }, true);
+        if (state.active !== s) return discardStale();
+        confirmSheet('Training verwerfen?', 'Alle Einträge dieses Trainings werden gelöscht.', 'Verwerfen', () => {
+          if (!S.discardSession(s)) return discardStale();
+          stopTimer(); keepAwake(false); go('#/');
+        }, true);
       } }, 'Training verwerfen'));
     draw();
     return wrap;
@@ -919,6 +1113,15 @@ function showSummary(s) {
   const mins = Math.round(S.activeMs(s) / 60000);
   const sets = s.entries.reduce((n, e) => n + workingSets(e).length, 0);
   const vol = sessionVolume(s);
+  // P0.1b.4: Bei aktueller Stop-/Dringend-/Notfallmeldung keine Motivation (Konfetti, „Stark“, Bestwerte, Abzeichen,
+  // Teilen), nur die Sicherheitsinformation und neutrale Zahlen des Gespeicherten.
+  const notice = SG.currentNotice(state);
+  if (notice) {
+    openSheet('Gespeichert', h('div', { class: 'stack', 'data-code': 'SUMMARY_SAFETY' }, SG.safetyBox(notice),
+      h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze')),
+      h('button', { class: 'btn primary block', onclick: closeSheet }, 'Schließen')));
+    return;
+  }
   const prev = state.sessions.slice(0, -1).filter((x) => x.dayId && x.dayId === s.dayId).pop();
   const prevVol = prev ? sessionVolume(prev) : 0;
   const prs = [];
@@ -987,6 +1190,8 @@ function startTimer(sec) {
 function stopTimer() { timer = null; timerEl.hidden = true; document.body.classList.remove('timer-on'); }
 function tickTimer() {
   if (!timer) return;
+  // P0.1b.3 (B06): Eine laufende Pausen-Uhr endet bei einer aktuellen Meldung (kein „Pause vorbei – los!“).
+  if (SG.currentNotice(state)) return stopTimer();
   const left = Math.ceil((timer.end - Date.now()) / 1000);
   if (left > 0 && left <= 5 && timer.lastCount !== left) { timer.lastCount = left; tick(left === 1); showCountdown(left); }
   if (left <= 0 && !timer.fired) { timer.fired = true; showCountdown(0); boxingBell(); }
@@ -1018,7 +1223,7 @@ function renderProgress(arg) {
   if (!used.length) card.append(h('p', { class: 'muted' }, 'Nach deinem ersten Training siehst du hier Verlauf, Kurven und Bestwerte.'));
   used.forEach(({ e, last }) => card.append(h('a', { class: 'list-row', href: `#/progress/${e.id}` },
     h('div', { class: 'grow' }, h('div', {}, e.name), h('div', { class: 'muted small' }, `${fmtDate(last.date)}: ${histLine(last.entry)}`)),
-    S.progressionDue(e.id) && e.type === 'weight' ? h('span', { class: 'pill up' }, '↑') : I.plateau(e.id) ? h('span', { class: 'pill' }, '⏸') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
+    S.progressionDue(e.id) && e.type === 'weight' && SG.released(SG.gate(state, 'app.progressionBadge')) ? h('span', { class: 'pill up' }, '↑') : I.plateau(e.id) ? h('span', { class: 'pill' }, '⏸') : null, D.demoButton(e, render), h('span', { class: 'muted' }, '›'))));
   page.append(card);
   page.append(I.weekReviewCard());
   page.append(CO.monthReportCard());
@@ -1191,7 +1396,7 @@ function showDay(date) {
         plannedDay.items.map((it) => h('div', { class: 'day-ex row' }, h('div', { class: 'grow' }, h('div', {}, ex(it.exId)?.name || '?'),
           h('div', { class: 'muted small' }, ex(it.exId)?.type === 'cardio' ? it.targets.join(' ') : `${it.targets.length} Sätze · ${it.targets.join(' / ')}`)),
           D.demoButton(ex(it.exId), () => {}))),
-        k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: () => { closeSheet(); start(plannedDay.id); } }, 'Jetzt starten') : null,
+        k === dayKey() && !state.active ? h('button', { class: 'btn primary block', onclick: fresh(() => { closeSheet(); start(plannedDay.id); }) }, 'Jetzt starten') : null,
         isFutureOrToday && !sessions.length ? h('button', { class: 'btn block', onclick: () => { closeSheet(); moveDialog(date); } }, '📅 Verschieben') : null));
     } else if (!sessions.length) {
       body.append(h('p', { class: 'muted' }, S.isMoved(date) ? 'Ruhetag (Training verschoben).' : 'Ruhetag laut Plan.'));
@@ -1202,7 +1407,7 @@ function showDay(date) {
     body.append(h('div', { class: 'card inner stack' }, h('div', { class: 'muted small' }, 'Extra geplant'),
       extras.map((x) => h('div', { class: 'row', style: 'gap:8px' },
         h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`),
-        k === dayKey() && !state.active ? h('button', { class: 'btn primary', onclick: () => { closeSheet(); S.removeExtra(date, x.id); x.t === 'cardio' ? startCardio() : start(x.dayId); } }, 'Start') : null,
+        k === dayKey() && !state.active ? h('button', { class: 'btn primary', onclick: fresh(() => { closeSheet(); startExtra(date, x); }) }, 'Start') : null,
         h('button', { class: 'btn icon', 'aria-label': 'Entfernen', onclick: () => { S.removeExtra(date, x.id); closeSheet(); showDay(date); render(); } }, '✕')))));
   }
   if (isFutureOrToday) {

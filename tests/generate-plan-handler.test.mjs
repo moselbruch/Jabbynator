@@ -3,25 +3,37 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { call, reset, anthropic, supa, mod } from './setup/edge.mjs';
-import { adult, legacyV165 } from './fixtures.mjs';
+import { blockViolations } from '../supabase/functions/generate-plan/azm-safety-core.generated.js';
+import { adult, legacyV165, meal } from './fixtures.mjs';
 
 beforeEach(reset);
 
-test('gültige Anfrage: genau ein KI-Aufruf, Sicherheitsprofil im Prompt, Nutzung gezählt', async () => {
+// GEÄNDERT in P0.1b.1 (Safety-Gate, Default-off). Alt: gültige v2-Anfrage → 200, genau 1 KI-Aufruf, Nutzung 1.
+// Neu: 409 LEGACY_REVIEW_REQUIRED, 0 KI-Aufrufe, Nutzung 0 (v2 ist kein vollständiges v3-Profil; Serverautorität,
+// Policy und Feature fehlen). Der Prompt-Aufbau (Sicherheitsprofil vollständig im Prompt) wird direkt geprüft.
+test('gültige v2-Anfrage: gesperrt vor der KI (P0.1b.1); Prompt-Aufbau enthält das Sicherheitsprofil weiterhin vollständig', async () => {
   const b = adult(); b.profile = { sex: 'f', ageGroup: 'u18', pregnancy: 'pregnant', pains: ['knee'] };
   const r = await call(b);
-  assert.equal(r.status, 200);
-  assert.equal(r.json.name, 'Testplan');
-  assert.equal(anthropic.calls.length, 1);
-  const p = anthropic.calls[0];
-  assert.equal(p.system, mod.SYSTEM);
-  assert.equal(p.output_config.effort, 'medium');
-  assert.deepEqual(Object.keys(p.output_config.format.schema.properties).sort(), ['days', 'name', 'summary', 'tips'], 'Antwortschema unverändert');
-  const content = p.messages[0].content;
+  // GEÄNDERT in P0.1b.2 (B03): v2 mit Scope-/Stop-Gründen ab S2 → 422 mit dem dringlichsten Grund statt pauschal 409.
+  assert.equal(r.status, 422);
+  assert.equal(r.json.code, r.json.safety.reasonCodes[0]);
+  for (const c of ['UNEXPLAINED_PAIN_OR_LIMIT', 'AGE_UNSUPPORTED', 'PREGNANCY_SCOPE', 'LEGACY_REVIEW_REQUIRED']) assert.ok(r.json.safety.reasonCodes.includes(c), c);
+  assert.equal(r.json.safety.blocked, true);
+  assert.equal(anthropic.calls.length, 0);
+  assert.equal(supa.usage, 0);
+  const v = mod.validateTrainingRequest(b); const s = mod.assessSafety(v.input);
+  const content = mod.buildTrainingPrompt(v.input, s);
   assert.ok(content.startsWith('Erstelle meinen Trainingsplan.'));
   assert.ok(content.includes(mod.SAFETY_TEXT.pregnant) && content.includes(mod.SAFETY_TEXT.minor) && content.includes('Knie'));
-  assert.equal(supa.usage, 1);
 });
+
+/** Bisherige v2-Eingabeprüfung (validateTrainingRequest, dann assessSafety) direkt – sie bleibt für die spätere Freigabe erhalten. */
+const gateViolations = (r) => blockViolations(r.status, r.json);
+function legacyCheck(b) {
+  const v = mod.validateTrainingRequest(b);
+  if (!v.ok) return v;
+  return mod.assessSafety(v.input);
+}
 
 const invalid = [
   ['ungültiger Typ', (b) => { b.training.minutes = 'sechzig'; }, 400, 'INVALID_INPUT'],
@@ -33,14 +45,23 @@ const invalid = [
   ['doppelter Wochentag', (b) => { b.training.days = ['Montag', 'Montag']; }, 400, 'INVALID_INPUT'],
   ['zu langer Wunsch', (b) => { b.wishes = 'x'.repeat(601); }, 400, 'INVALID_INPUT'],
 ];
+// GEÄNDERT in P0.1b.2 (B03): Über HTTP läuft zuerst das Safety-Gate, damit jede Trainingssperre denselben safety-Vertrag
+// hat (vorher: alte Formate ohne safety-Objekt). Die bisherigen Status/Codes der v2-Prüfung werden direkt an der
+// unveränderten Prüffunktion festgehalten; über HTTP gilt: gesperrt, strukturiert, 0 KI-Aufrufe, nichts gezählt.
 for (const [name, mut, status, code] of invalid) {
   test(`kein KI-Aufruf bei: ${name}`, async () => {
     const b = adult(); mut(b);
+    const old = legacyCheck(b);
+    assert.equal(old.ok, false);
+    assert.equal(old.status, status);
+    assert.equal(old.code, code);
+    assert.ok(typeof old.error === 'string' && old.error.length > 10, 'verständliche Meldung');
+    assert.ok(Array.isArray(old.details) && old.details.length >= 1, 'strukturierte Details');
     const r = await call(b);
-    assert.equal(r.status, status);
-    assert.equal(r.json.code, code);
+    assert.ok([409, 422].includes(r.status), String(r.status));
+    assert.equal(r.json.safety.blocked, true);
+    assert.deepEqual(gateViolations(r), []);
     assert.ok(typeof r.json.error === 'string' && r.json.error.length > 10, 'verständliche Meldung');
-    assert.ok(Array.isArray(r.json.details) && r.json.details.length >= 1, 'strukturierte Details');
     assert.equal(r.headers.get('access-control-allow-origin'), '*');
     assert.equal(anthropic.calls.length, 0);
     assert.equal(supa.usage, 0, 'nichts gezählt');
@@ -69,10 +90,14 @@ test('nicht angemeldet: 401, kein KI-Aufruf', async () => {
   assert.equal(anthropic.calls.length, 0);
 });
 
-test('Tageslimit: 429 ohne KI-Aufruf', async () => {
+// GEÄNDERT in P0.1b.1: Das Safety-Gate läuft VOR dem Tageslimit. Training → 409 (kein Lesen des Zählers nötig);
+// das Tageslimit selbst wird über den Ernährungspfad geprüft (unverändert 429 ohne KI-Aufruf).
+test('Tageslimit: 429 ohne KI-Aufruf (Ernährung); Training wird schon vorher gesperrt', async () => {
   supa.usage = 30;
-  const r = await call(adult());
+  let r = await call(meal());
   assert.equal(r.status, 429);
+  r = await call(adult());
+  assert.equal(r.status, 409);
   assert.equal(anthropic.calls.length, 0);
 });
 
@@ -96,13 +121,14 @@ test('alte App ohne Beschwerden-Feld: ebenfalls CLIENT_OUTDATED, kein KI-Aufruf'
   assert.equal(anthropic.calls.length, 0);
 });
 
+// GEÄNDERT in P0.1b.1: KI-Fehlerbehandlung über den Ernährungspfad (Training erreicht die KI nicht mehr).
 test('Fehler der KI werden weiter sauber gemeldet', async () => {
   const { default: Anthropic } = await import('npm:@anthropic-ai/sdk');
   anthropic.next = new Anthropic.RateLimitError(429, 'busy');
-  let r = await call(adult());
+  let r = await call(meal());
   assert.equal(r.status, 429);
   anthropic.next = { stop_reason: 'refusal', content: [] };
-  r = await call(adult());
+  r = await call(meal());
   assert.equal(r.status, 422);
   assert.equal(supa.usage, 0, 'fehlgeschlagene Anfragen werden wie bisher nicht gezählt');
 });
