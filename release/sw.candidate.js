@@ -41,6 +41,7 @@ const REQUIRED = [
   'js/cloud.js',
   'js/coach.js',
   'js/demos.js',
+  'js/engine-today.js',
   'js/exercise-db.js',
   'js/health-consistency.js',
   'js/insights.js',

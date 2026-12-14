@@ -88,6 +88,12 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     // Start
     await go('#/'); await page.waitForSelector('[data-code="N2_HOME"]', { timeout: 8000 });
     pages.home = await noSideScroll(page);
+    // Startkarte folgt dem Engine-Plan (Beta-Befund: zeigte den alten App-Wochenplan, Coach den Engine-Plan)
+    const heroTitle = (await page.locator('.hero h2').first().innerText()).trim();
+    const coachToday = await page.locator('[data-code="N2_HOME"] [data-n2-today]').innerText();
+    if (heroTitle !== 'Ruhetag 😴') assert.ok(coachToday.includes(heroTitle), `Start „${heroTitle}“ vs. Coach „${coachToday}“`);
+    else assert.match(coachToday, /Ruhetag|Ausdauer/);
+    assert.doesNotMatch(coachToday, /App-Plan/);
     // Essen: Ernährungsengine mit Zielen
     await go('#/food'); await page.waitForSelector('[data-code="N1_TARGETS"]', { timeout: 8000 });
     assert.equal(await page.locator('[data-code="N1_BANNER"]').count() >= 1, true);
