@@ -382,10 +382,33 @@ await appScenario(id(16, 'C-163 Beschwerden „ja“ im Start-Check-in: Hinweis 
   assert.equal(s.azmEngine.checkins[0].symptomStatus, 'reported');
 }, TEST);
 
+await appScenario(id(17, 'RIR Pflicht: Arbeitssatz abhaken fragt RIR ab (ohne Auswahl kein ✓), 5+ wird rir 5 + rirAtLeast; Aufwärmsatz ohne'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
+  await patchState(page, "s.active = { id: 'a9', dayId: null, dayName: 'Test', start: Date.now() - 600e3, supps: {}, mode: 'neutral', entries: [{ id: 'e1', exId: Object.keys(s.exercises).find((k) => s.exercises[k].type === 'weight'), targets: [10], optional: false, skipped: false, sets: [{ w: 40, r: 12, warm: true, done: false }, { w: 80, r: 10, warm: false, done: false }] }] };");
+  await reload();
+  // Neutrale Aufzeichnung: Gewicht und Wiederholungen werden abgefragt, danach (nur Arbeitssatz) RIR.
+  const answer = async (v) => { await sheet.locator('input.big-input').waitFor(); await sheet.locator('input.big-input').fill(v); await sheet.getByRole('button', { name: 'Übernehmen' }).click(); await page.waitForTimeout(150); };
+  const checks = page.locator('.set .check');
+  await checks.nth(0).click(); await answer('40'); await answer('12'); // Aufwärmsatz: keine RIR-Frage
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-dialog="set-rir"]').count(), 0);
+  assert.equal((await stored()).active.entries[0].sets[0].done, true);
+  await checks.nth(1).click(); await answer('80'); await answer('10');
+  await page.waitForSelector('[data-dialog="set-rir"]');
+  assert.equal((await stored()).active.entries[0].sets[1].done, false, 'ohne RIR nicht bestätigt');
+  await sheet.locator('[data-rir="5+"]').click();
+  await page.waitForTimeout(200);
+  const set = (await stored()).active.entries[0].sets[1];
+  assert.deepEqual([set.done, set.rir, set.rirAtLeast], [true, 5, true]);
+  assert.equal((await stored()).active.entries[0].sets[0].rir, undefined);
+}, TEST);
+
 await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expositionen (RIR unbekannt, nichts erfunden) → Post-Check-in (0–24 h) gespeichert'), baseState(), '#/training', async ({ page, view, sheet, stored, reload, go }) => {
   await generate(page, sheet, '1');
   await patchState(page, "s.exercises.hx = a.ex; s.active = { id: 'a7', dayId: null, dayName: 'Engine', start: Date.now() - 3600e3, supps: {}, mode: 'neutral', entries: [{ id: 'e1', exId: 'hx', targets: [10, 10], optional: false, skipped: false, sets: [{ w: 80, r: 10, warm: false, done: true }, { w: 80, r: 9, warm: false, done: true }] }] };", { ex: HACK });
   await reload();
+  // RIR je bestätigtem Satz (Beta-Wunsch): erster Satz nachträglich 2; zweiter (alter Stand ohne RIR) bleibt unbekannt
+  await page.locator('[data-code="SET_RIR"]').first().locator('[data-rir="2"]').click();
+  assert.equal(await page.locator('[data-code="SET_RIR"] .rir-chip.on').count(), 1);
   await view.getByRole('button', { name: 'Beenden', exact: true }).click();
   await sheet.getByRole('button', { name: 'Speichern und beenden' }).click();
   await page.waitForTimeout(300);
@@ -394,7 +417,8 @@ await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expo
   const x = st.exposures[0];
   assert.equal(x.sessionId, 'app-a7'); assert.equal(x.protocol.exerciseId, 'sim.hack_squat_machine'); assert.equal(x.source, 'app_session');
   // C-174: Muskelversagen erfasst die App nicht → null (unbekannt), nicht „nein“.
-  assert.deepEqual(x.sets.map((t) => [t.load, t.reps, t.rir, 'rirConfidence' in t, t.technique, t.pain, t.failure]), [[80, 10, null, false, 'unsure', 'unknown', null], [80, 9, null, false, 'unsure', 'unknown', null]]);
+  assert.deepEqual(x.sets.map((t) => [t.load, t.reps, t.rir, 'rirConfidence' in t, t.technique, t.pain, t.failure]), [[80, 10, 2, true, 'unsure', 'unknown', null], [80, 9, null, false, 'unsure', 'unknown', null]]);
+  assert.equal(x.sets[0].rirConfidence, 'medium');
   assert.ok(x.startedAt < x.endedAt);
   await page.evaluate(async () => (await import('/js/ui.js')).closeSheet()); // Zusammenfassung schließen
   await go('#/training');
