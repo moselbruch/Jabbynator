@@ -326,20 +326,60 @@ await appScenario(id(15, 'C-163 Ausschlüsse: 👎 „Schmerzen“ geht als excl
     assert.equal((await stored()).azmEngine.exclusionResolutions['meine spezialübung'].notInCatalog, true);
   }, TEST);
 
-await appScenario(id(16, 'C-163 Vorher-Check-in im Training: Angaben → Engine-Einschätzung (stark müde → keine Steigerung), gespeichert als phase pre'), baseState(), '#/training', async ({ page, sheet, stored }) => {
-  await page.waitForSelector('[data-code="AZM_PRE_CHECKIN"]');
-  await page.click('[data-action="azm-pre-open"]');
-  await page.waitForSelector('[data-dialog="azm-pre"]');
-  await sheet.locator('[data-field="fatigue"] [data-value="severe"]').click();
-  await sheet.locator('[data-field="symptomStatus"] [data-value="explicit_none"]').click();
-  await sheet.locator('[data-action="azm-pre-save"]').click();
+await appScenario(id(16, 'C-163 Vorher-Check-in beim Trainingsstart: Fragen einzeln, „keine Angabe“ bleibt unbekannt, stark müde → keine Steigerung; danach ohne Fragen'), baseState(), '#/', async ({ page, sheet, stored, go, reload }) => {
+  // Start › „Los geht's“ bzw. „Trainieren“ → erst die Fragen, eine nach der anderen
+  await page.locator('.hero .hero-btn').first().click();
+  await page.waitForSelector('[data-dialog="azm-pre-steps"]');
+  const answers = { sleepQuality: '', fatigue: 'severe', stress: '', readiness: '', userIntent: '', symptomStatus: 'explicit_none' };
+  let n = 0;
+  for (const [k, v] of Object.entries(answers)) {
+    await sheet.locator(`[data-field="${k}"]`).waitFor();
+    assert.ok((await sheet.locator('[data-step]').innerText()).includes(`Frage ${++n} von 6`));
+    await sheet.locator(`[data-field="${k}"] [data-value="${v}"]`).click();
+  }
+  await page.waitForFunction(() => !document.querySelector('[data-dialog="azm-pre-steps"]'));
+  const s1 = await stored();
+  assert.ok(s1.active, 'Training läuft nach dem letzten Schritt');
+  const c = s1.azmEngine.checkins;
+  assert.equal(c.length, 1); assert.equal(c[0].phase, 'pre'); assert.equal(c[0].fatigue, 'severe'); assert.equal(c[0].symptomStatus, 'explicit_none');
+  assert.ok(!('sleepQuality' in c[0]), 'keine Angabe bleibt unbekannt');
+  // Einschätzung im Training sichtbar, sobald keine Aufzeichnung läuft
+  await patchState(page, 's.active = null;');
+  await reload();
+  await go('#/training');
   await page.waitForSelector('[data-code="AZM_PRE_READINESS"]');
   const r = page.locator('[data-code="AZM_PRE_READINESS"]');
   assert.equal(await r.getAttribute('data-decision'), 'RECOVERY_REVIEW');
   assert.ok((await r.innerText()).includes('Steigerung heute: nicht vorgesehen'));
-  const c = (await stored()).azmEngine.checkins;
-  assert.equal(c.length, 1); assert.equal(c[0].phase, 'pre'); assert.equal(c[0].fatigue, 'severe'); assert.equal(c[0].symptomStatus, 'explicit_none');
-  assert.ok(!('sleepQuality' in c[0]), 'keine Angabe bleibt unbekannt');
+  // Heute schon eingeschätzt → nächster Start ohne Fragen
+  await go('#/');
+  await page.locator('.hero .hero-btn').first().click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-dialog="azm-pre-steps"]').count(), 0);
+  assert.ok((await stored()).active);
+}, TEST);
+
+await appScenario(id(16, 'C-163 Check-in beim Start überspringen: kein Check-in gespeichert, Training startet sofort'), baseState(), '#/', async ({ page, sheet, stored }) => {
+  await page.locator('.hero .hero-btn').first().click();
+  await page.waitForSelector('[data-dialog="azm-pre-steps"]');
+  await sheet.locator('[data-action="azm-pre-steps-skip"]').click();
+  await page.waitForTimeout(300);
+  const s = await stored();
+  assert.ok(s.active);
+  assert.equal(((s.azmEngine || {}).checkins || []).length, 0);
+}, TEST);
+
+await appScenario(id(16, 'C-163 Beschwerden „ja“ im Start-Check-in: Hinweis vor dem Start, „Verstanden“ startet nichts'), baseState(), '#/', async ({ page, sheet, stored }) => {
+  await page.locator('.hero .hero-btn').first().click();
+  await page.waitForSelector('[data-dialog="azm-pre-steps"]');
+  for (let i = 0; i < 5; i++) await sheet.locator('[data-field] [data-value=""]').click();
+  await sheet.locator('[data-field="symptomStatus"] [data-value="reported"]').click();
+  await page.waitForSelector('[data-code="AZM_PRE_STEPS_WARN"]');
+  await sheet.locator('[data-action="azm-pre-steps-close"]').click();
+  await page.waitForTimeout(300);
+  const s = await stored();
+  assert.ok(!s.active, 'kein Training gestartet');
+  assert.equal(s.azmEngine.checkins[0].symptomStatus, 'reported');
 }, TEST);
 
 await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expositionen (RIR unbekannt, nichts erfunden) → Post-Check-in (0–24 h) gespeichert'), baseState(), '#/training', async ({ page, view, sheet, stored, reload, go }) => {
