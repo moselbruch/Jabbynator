@@ -126,10 +126,10 @@ await appScenario(id(1, 'Schalter aus: Start/Fortschritt unverändert, keine Coa
 await appScenario(id(2, 'Start-Karte → Coach: Heute (Training aus App-Plan ohne Engine-Plan, Ernährungsziel mit Tagesart „geschätzt“, Check-in-Status), vorbelegtes Ziel'),
   nstate(), '', async ({ page, go }) => {
     await ready(page);
-    await go('#/home'); await go('#/'); await page.waitForSelector('[data-code="N2_HOME"]');
-    assert.match(await page.locator('[data-code="N2_HOME"]').innerText(), /AZM Coach/);
-    await page.click('[data-action="n2-open"]');
-    await page.waitForSelector('#view [data-n2="coach"]');
+    await go('#/home'); await go('#/'); await page.waitForSelector('[data-code="N2_ONBOARDING"]');
+    assert.match(await page.locator('[data-code="N2_ONBOARDING"]').innerText(), /Was ist dein Ziel\?/);
+    assert.equal(await page.locator('[data-code="N2_HOME"]').count(), 0, 'keine Coach-Karte mehr auf Start');
+    await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_BANNER"]').count(), 1);
     // Ziel aus gespeicherten Einstellungen (Training: Standardanfrage hypertrophy, Ernährung keep) → konsistent, keine Vorschau.
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-preview'), '0');
@@ -174,9 +174,9 @@ await appScenario(id(3, 'Woche: 7 Tage Training (Engine-Plan Mo/Mi/Fr) + Ernähr
 await appScenario(id(4, 'Gemeinsamer Fortschritt: Gewicht (dokumentiert/berechnet), Leistung, Umsetzung Training/Ernährung; Karte im Tab Fortschritt'),
   nstate({ azmEngine: engine({ exposures: DROP, checkins: FATIGUE }), bodyweight: weightsOf(0).map((w) => ({ date: w.date, kg: w.kg })) }, { log: logOf(2500, 5) }), '', async ({ page, go }) => {
     await ready(page);
-    await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]');
-    assert.equal(await page.locator('[data-code="N2_PROGRESS_CARD"] [data-n2-performance]').getAttribute('data-n2-performance'), 'dropping');
-    await page.click('[data-action="n2-open-progress"]');
+    await go('#/progress'); await page.waitForSelector('#view .page, #view h1');
+    assert.equal(await page.locator('[data-code="N2_PROGRESS_CARD"]').count(), 0, 'keine Coach-Karte mehr unter Fortschritt');
+    await coach(page, go);
     await page.waitForSelector('[data-code="N2_PROGRESS"]');
     const p = page.locator('[data-code="N2_PROGRESS"]');
     // App-Wiegungen sind dokumentiert; die Rate ist daraus berechnet (Engine-Trend), Ziele/Bedarf bleiben geschätzt.
@@ -325,7 +325,7 @@ await appScenario(id(7, 'Tagesziele übernehmen: Vorschlag nur nach Bestätigung
 await appScenario(id(10, 'Safety dominiert: Ernährungs-Sicherheitssperre → nur der Sicherheitshinweis, alle anderen Vorschläge zurückgestellt; bestehende Safety-Anzeige'),
   nstate({ azmEngine: engine({ exposures: DROP, checkins: FATIGUE }) }), '', async ({ page, go }) => {
     await ready(page); await seedProfile(page, { ...ALL_NO, 'nutritionAnswers.breastfeeding': 'yes' });
-    await go('#/'); await page.waitForSelector('[data-code="N2_HOME_SAFETY"]');
+    await go('#/food'); await page.waitForSelector('[data-code="N2_FOOD_PROPOSALS"] [data-proposal="safety_review"]');
     await coach(page, go);
     assert.deepEqual(await proposals(page), ['safety_review']);
     assert.equal(await attr(page, '[data-code="N2_PROPOSALS"]', 'data-dominant'), 'safety');
@@ -345,11 +345,11 @@ await appScenario(id(10, 'Safety dominiert: Ernährungs-Sicherheitssperre → nu
 await appScenario(id(11, 'Kombinierbar mit P7/N1: Engine-Bereiche bleiben, Coach-Karte zusätzlich; Essen-Tab zeigt weiter die Ernährungsengine; keine Seitenfehler'),
   nstate({ azmEngine: engine() }), '', async ({ page, go }) => {
     await ready(page);
-    await go('#/home'); await go('#/'); await page.waitForSelector('[data-code="N2_HOME"]');
+    await go('#/home'); await go('#/'); await page.waitForSelector('.hero');
     await page.waitForSelector('.hero');
     await go('#/food'); await page.waitForSelector('#view [data-n1="food"]');
-    await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]');
-    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0);
+    await go('#/progress'); await page.waitForSelector('#view h1');
+    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"], [data-code="N2_PROGRESS_CARD"]').count(), 0);
     await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
     await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_RULES"] [data-rule]').count(), 6);
@@ -433,10 +433,11 @@ const patchState = (page, src, arg) => page.evaluate(async ([c, a]) => { const S
     }, ON(TEST_CATALOG));
 }
 
-await appScenario(id(16, 'Eine Quelle: Ziel aus dem Bedarfsrechner in Essen-Tab, Training und Coach gleich; Änderung nur im Coach („ändern“); Gewichtsgrundlage sichtbar'),
+await appScenario(id(16, 'Eine Quelle: Ziel aus dem Bedarfsrechner in Essen-Tab, Training und Coach gleich; Änderung im Profil („ändern“); Gewichtsgrundlage sichtbar'),
   nstate({ bodyweight: [{ date: localDay(0), kg: 93.4 }] }, { profile: { ...PROF, goal: 'keep', safety: NONE, rules: 1, at: NOW - 10 * 864e5 } }), '', async ({ page, go, sheet, stored }) => {
     await ready(page);
-    await go('#/food'); await page.waitForSelector('#view [data-n1="food"] [data-code="N1_TARGETS"]');
+    await go('#/food'); await page.waitForSelector('#view [data-n1="food"] [data-code="N1_SUMMARY"]');
+    await page.click('[data-action="n1-details"]'); await page.waitForSelector('#view [data-n1="food"] [data-code="N1_TARGETS"]');
     assert.equal(await attr(page, '[data-n1-goal]', 'data-n1-goal'), 'keep');
     assert.equal(await attr(page, '[data-n1-goal]', 'data-goal-source'), 'profile');
     assert.equal(await page.locator('[data-code="N1_TARGETS"] [data-goal]').count(), 0, 'keine zweite Zieleingabe');
@@ -444,7 +445,9 @@ await appScenario(id(16, 'Eine Quelle: Ziel aus dem Bedarfsrechner in Essen-Tab,
     assert.deepEqual(await page.locator('[data-meals]').evaluateAll((e) => e.map((x) => x.dataset.meals)), ['3', '4', '5']);
     await go('#/training'); await page.waitForSelector('[data-code="AZM_REQUEST"]');
     assert.equal(await page.locator('[data-code="AZM_REQUEST"] [data-goal]').count(), 0);
-    assert.equal(await page.locator('[data-action="azm-goal-change"]').getAttribute('href'), '#/coach');
+    assert.equal(await page.locator('[data-action="azm-goal-change"]').getAttribute('href'), '#/settings');
+    // Ziel ändern im Profil (Beta 14.12.), gleiche Zielkarte wie im Coach
+    await go('#/settings'); await page.waitForSelector('[data-code="N2_PROFILE_GOAL"]');
     await coach(page, go);
     assert.equal(await attr(page, '[data-n2-ngoal]', 'data-n2-ngoal'), 'keep');
     assert.equal(await attr(page, '[data-n2-weight-basis]', 'data-n2-weight-basis'), 'differs');

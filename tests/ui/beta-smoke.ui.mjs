@@ -86,14 +86,16 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     const pages = { training: await noSideScroll(page) };
 
     // Start
-    await go('#/'); await page.waitForSelector('[data-code="N2_HOME"]', { timeout: 8000 });
+    await go('#/'); await page.waitForSelector('.hero', { timeout: 8000 });
+    // Coach fragt einmal nach dem Ziel (Beta 14.12.), danach keine Coach-Karte auf Start
+    await page.waitForSelector('[data-code="N2_ONBOARDING"]', { timeout: 8000 });
+    await page.click('[data-action="n2-goal-later"]'); await page.waitForTimeout(200);
+    assert.equal(await page.locator('[data-code="N2_ONBOARDING"]').count(), 0);
+    assert.equal((await stored()).settings.coachAsked, true);
     pages.home = await noSideScroll(page);
     // Startkarte folgt dem Engine-Plan (Beta-Befund: zeigte den alten App-Wochenplan, Coach den Engine-Plan)
     const heroTitle = (await page.locator('.hero h2').first().innerText()).trim();
-    const coachToday = await page.locator('[data-code="N2_HOME"] [data-n2-today]').innerText();
-    if (heroTitle !== 'Ruhetag 😴') assert.ok(coachToday.includes(heroTitle), `Start „${heroTitle}“ vs. Coach „${coachToday}“`);
-    else assert.match(coachToday, /Ruhetag|Ausdauer/);
-    assert.doesNotMatch(coachToday, /App-Plan/);
+    assert.doesNotMatch(heroTitle, /Brust|Rücken|Schultern|Arme/, 'Startkarte zeigt nicht den alten App-Plan');
     // Beta-Wünsche: Startknopf → Fragen (überspringen) → Aufzeichnung mit den Übungen der Engine-Einheit; Steigerung an der Übung
     const heroK = await page.locator('.hero .k').first().innerText();
     if (!/erledigt/.test(heroK)) {
@@ -112,7 +114,8 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
       await go('#/');
     }
     // Essen: Ernährungsengine mit Zielen
-    await go('#/food'); await page.waitForSelector('[data-code="N1_TARGETS"]', { timeout: 8000 });
+    await go('#/food'); await page.waitForSelector('[data-code="N1_SUMMARY"]', { timeout: 8000 });
+    await page.click('[data-action="n1-details"]'); await page.waitForSelector('[data-code="N1_TARGETS"]', { timeout: 8000 });
     assert.equal(await page.locator('[data-code="N1_BANNER"]').count() >= 1, true);
     assert.notEqual(await page.locator('[data-code="N1_TARGETS"]').getAttribute('data-n1-state'), null);
     pages.food = await noSideScroll(page);
@@ -120,7 +123,7 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]', { timeout: 8000 });
     const decisions = await page.locator('[data-azm-prog]').evaluateAll((els) => els.map((e) => e.getAttribute('data-decision')));
     assert.ok(decisions.length >= 5 && decisions.includes('PROPOSE_LOAD_INCREASE'), decisions.join());
-    await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]', { timeout: 8000 });
+    await go('#/progress'); await page.waitForSelector('[data-code="MONTH_REPORT"]', { timeout: 8000 });
     assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Progression nicht mehr unter Fortschritt');
     assert.ok(await page.locator('[data-action="more-exercises"]').count() <= 1);
     pages.progress = await noSideScroll(page);

@@ -63,7 +63,12 @@ const seedProfile = (page, over = {}, user = USER) => page.evaluate(async ([u, o
   return { adopted: r.adopted, errors: r.errors };
 }, [user, over]);
 /** Essen-Tab neu zeichnen und warten, bis der Engine-Abschnitt da ist. */
-const food = async (page, go) => { await go('#/home'); await go('#/food'); await page.waitForSelector('#view [data-n1="food"]', { timeout: 5000 }); };
+const food = async (page, go) => {
+  await go('#/home'); await go('#/food'); await page.waitForSelector('#view [data-n1="food"]', { timeout: 5000 });
+  // Kurzansicht (Beta 14.12.): Details aufklappen, sofern vorhanden und noch zu
+  const d = page.locator('[data-action="n1-details"][data-open="0"]');
+  if (await d.count()) { await d.first().click(); await page.waitForSelector('[data-action="n1-details"][data-open="1"]', { timeout: 5000 }); }
+};
 const attr = (page, sel, a) => page.locator(sel).first().getAttribute(a);
 const click = async (page, sel) => { await page.locator(sel).first().click(); await page.waitForTimeout(150); };
 const resources = (page) => page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
