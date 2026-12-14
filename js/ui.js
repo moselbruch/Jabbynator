@@ -66,15 +66,19 @@ export function askNumber(title, value, onOk, { decimals = true, unit = '' } = {
   });
 }
 
-export function askText(title, value, onOk, { placeholder = '', multiline = false } = {}) {
+/**
+ * Texteingabe im Sheet. Beta (E-P8): type (z. B. 'password'), okLabel, autocomplete, hint (Text über dem Feld); bei
+ * type 'password' wird der Wert nicht getrimmt. Schriftgröße der .text-input ≥ 16 px (kein Zoom auf dem iPhone).
+ */
+export function askText(title, value, onOk, { placeholder = '', multiline = false, type = 'text', okLabel = 'Speichern', autocomplete = '', hint = '' } = {}) {
   openSheet(title, (close) => {
     const input = multiline
       ? h('textarea', { class: 'text-input', rows: 3, placeholder }, value || '')
-      : h('input', { class: 'text-input', type: 'text', value: value || '', placeholder });
+      : h('input', { class: 'text-input', type, value: value || '', placeholder, ...(autocomplete ? { autocomplete } : {}) });
     setTimeout(() => input.focus(), 50);
-    const ok = () => { onOk(input.value.trim()); close(); };
+    const ok = () => { onOk(type === 'password' ? input.value : input.value.trim()); close(); };
     if (!multiline) input.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
-    return h('div', { class: 'stack' }, input, h('button', { class: 'btn primary block', onclick: ok }, 'Speichern'));
+    return h('div', { class: 'stack' }, hint ? h('p', { class: 'small muted' }, hint) : null, input, h('button', { class: 'btn primary block', onclick: ok }, okLabel));
   });
 }
 

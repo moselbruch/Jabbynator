@@ -33,13 +33,13 @@ test('N2-TR-01 Sperren: Kern-Schalter, Umgebungs-Schalter und Schlüssel – jed
     assert.deepEqual(realTransportGate(env({ AI_COACH_REAL_TRANSPORT: v }), true), { ok: false, code: 'REAL_TRANSPORT_NOT_ENABLED' }, String(v));
   }
   for (const v of [undefined, '', '   ']) assert.deepEqual(realTransportGate(env({ ANTHROPIC_API_KEY: v }), true), { ok: false, code: 'API_KEY_MISSING' });
-  // Release: Modell nur aus AZM_AI_MODEL mit Allowlist – kein stiller Standard.
-  for (const v of [undefined, '', '  ']) assert.deepEqual(realTransportGate(env({ AZM_AI_MODEL: v }), true), { ok: false, code: 'AI_MODEL_NOT_CONFIGURED' });
+  // E-K2: ohne AZM_AI_MODEL gilt das Standardmodell claude-sonnet-5-5; unbekannte Werte bleiben ein Fehler.
+  for (const v of [undefined, '', '  ']) assert.equal(realTransportGate(env({ AZM_AI_MODEL: v }), true).cfg.model, 'claude-sonnet-5-5');
   for (const v of ['claude-erfunden', 'gpt-x', 'claude-opus-5-5-20260101']) assert.deepEqual(realTransportGate(env({ AZM_AI_MODEL: v }), true), { ok: false, code: 'AI_MODEL_NOT_ALLOWED' });
   assert.equal(realTransportGate(env(), true).ok, true);
   assert.equal(realTransportGate(env({ AZM_AI_MODEL: 'claude-haiku-5-5' }), true).cfg.model, 'claude-haiku-5-5');
   const f = fakeFetch();
-  for (const [e, on] of [[env(), false], [env({ AI_COACH_REAL_TRANSPORT: undefined }), true], [env({ ANTHROPIC_API_KEY: undefined }), true], [env({ AZM_AI_MODEL: undefined }), true]]) {
+  for (const [e, on] of [[env(), false], [env({ AI_COACH_REAL_TRANSPORT: undefined }), true], [env({ ANTHROPIC_API_KEY: undefined }), true], [env({ AZM_AI_MODEL: 'claude-erfunden' }), true]]) {
     assert.equal(createAnthropicCoachTransport({ env: e, aiCallsEnabled: on, fetchImpl: f }).ok, false);
     const t = selectCoachTransport({ env: e, aiCallsEnabled: on, simulated: () => createSimulatedCoachTransport(), fetchImpl: f });
     assert.equal(t.kind, 'simulated');
@@ -130,7 +130,14 @@ test('N2-TR-05 Kern weist den echten Transport ab (AI_CALLS_ENABLED=false): REAL
 test('REL-AI-01 Zentrale KI-Konfiguration: Allowlist, Zweckgrenzen, Kostenschätzung, Fehlerabbildung, Protokoll ohne Inhalte', async () => {
   const { AI_MODEL_ALLOWLIST, estimateAiCost, mapAiError, aiErrorFromStatus, apiKeyFrom, AI_ENV_VARS } = await import('../supabase/functions/_shared/ai-config.ts');
   const e = (o) => ({ get: (k) => o[k] });
-  assert.deepEqual(readAiConfig(e({}), 'food'), { ok: false, code: 'AI_MODEL_NOT_CONFIGURED' });
+  // E-K2: fehlende/leere Variable → Standardmodell (Allowlist-Preis), unbekannter Wert → Fehler
+  const { AI_DEFAULT_MODEL } = await import('../supabase/functions/_shared/ai-config.ts');
+  assert.equal(AI_DEFAULT_MODEL, 'claude-sonnet-5-5'); assert.ok(AI_MODEL_ALLOWLIST[AI_DEFAULT_MODEL]);
+  for (const o of [{}, { AZM_AI_MODEL: '' }, { AZM_AI_MODEL: '   ' }]) {
+    const d = readAiConfig(e(o), 'food');
+    assert.equal(d.ok, true); assert.equal(d.model, 'claude-sonnet-5-5'); assert.deepEqual(d.price, AI_MODEL_ALLOWLIST['claude-sonnet-5-5']);
+  }
+  assert.deepEqual(readAiConfig(e({ AZM_AI_MODEL: 'claude-erfunden' }), 'food'), { ok: false, code: 'AI_MODEL_NOT_ALLOWED' });
   assert.deepEqual(readAiConfig(e({ AZM_AI_MODEL: 'claude-opus-5-5' }), 'nix'), { ok: false, code: 'AI_PURPOSE_UNKNOWN' });
   assert.deepEqual(readAiConfig(e({ AZM_AI_MODEL: 'claude-opus-5-5', AZM_AI_PRICE_INPUT_USD_PER_MTOK: 'x' }), 'food'), { ok: false, code: 'AI_PRICE_INVALID' });
   const c = readAiConfig(e({ AZM_AI_MODEL: 'claude-opus-5-5' }), 'plan_training');

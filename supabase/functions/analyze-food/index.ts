@@ -3,11 +3,14 @@ const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g,
 
 // Supabase Edge Function "analyze-food":
 // Schätzt Nährwerte aus einem Foto oder einer Textbeschreibung mit Claude.
-// Benötigt das Secret ANTHROPIC_API_KEY und die Variable AZM_AI_MODEL (Modell aus der Allowlist in ../_shared/ai-config.ts;
-// ohne sie kein KI-Aufruf). SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
+// Benötigt das Secret ANTHROPIC_API_KEY; Modell aus AZM_AI_MODEL (Allowlist in ../_shared/ai-config.ts; fehlt die Variable,
+// gilt claude-sonnet-5-5, E-K2; unbekannter Wert → kein KI-Aufruf). SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
 import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { AI_ERROR_STATUS, AI_SDK_MAX_RETRIES, aiLogEntry, apiKeyFrom, mapAiError, readAiConfig } from "../_shared/ai-config.ts";
+import { AI_BUDGET_MESSAGE, AI_BUDGET_STATUS, aiBudgetGate, recordAiCost } from "../_shared/ai-budget.ts";
+// Beta: AZM_AI_TRANSPORT=simulated → nie Anthropic, feste Testantwort (siehe ../_shared/ai-simulated.ts). Standard: anthropic.
+import { readAiTransport, simulatedClient, simulatedFood, simulatedLabel } from "../_shared/ai-simulated.ts";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -125,10 +128,13 @@ Deno.serve(async (req) => {
       : "Was ist auf diesem Foto zu essen oder zu trinken? Schätze Mengen und Nährwerte.",
   });
 
-  // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
+  const transport = readAiTransport(Deno.env);
+  if (!transport.ok) { console.error("analyze-food: AZM_AI_TRANSPORT ungültig"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: transport.code }, 503); }
+  const sim = transport.mode === "simulated";
+  // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht (simuliert: kein Schlüssel nötig).
   const apiKey = apiKeyFrom(Deno.env);
-  if (!apiKey) return json({ error: "KI-Schlüssel fehlt (Secret ANTHROPIC_API_KEY)." }, 500);
-  // Release: Modell, Max-Tokens, Timeout und Effort zentral; ohne AZM_AI_MODEL (Allowlist) kein Aufruf, kein Kontingent.
+  if (!apiKey && !sim) return json({ error: "KI-Schlüssel fehlt (Secret ANTHROPIC_API_KEY)." }, 500);
+  // Release: Modell, Max-Tokens, Timeout und Effort zentral; unbekanntes Modell (Allowlist) → kein Aufruf, kein Kontingent.
   const cfg = readAiConfig(Deno.env, isLabel ? "label" : "food");
   if (!cfg.ok) { console.error("analyze-food: KI nicht konfiguriert:", cfg.code); return json({ error: "Die KI ist noch nicht eingerichtet.", code: cfg.code }, 503); }
 
@@ -143,12 +149,16 @@ Deno.serve(async (req) => {
   if (slot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
   if (slot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen." }, 503);
   let committed = false;
-  const client = new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
+  const client = sim ? simulatedClient(() => (isLabel ? simulatedLabel() : simulatedFood()))
+    : new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
   const t0 = Date.now();
   let logCode = "INTERNAL";
   // deno-lint-ignore no-explicit-any
   let usage: any = null;
   try {
+    // Beta (E-K3): Monatsbudget VOR dem Aufruf prüfen (fail closed). Kein Aufruf → Kontingent wird im finally zurückgegeben.
+    const budget = await aiBudgetGate(admin, Deno.env, { fn: "analyze-food" });
+    if (!budget.ok) { logCode = budget.code; return json({ error: AI_BUDGET_MESSAGE[budget.code], code: budget.code }, AI_BUDGET_STATUS[budget.code]); }
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
       model: cfg.model,
@@ -161,7 +171,9 @@ Deno.serve(async (req) => {
     } as any);
 
     usage = response?.usage ?? null;
-    logCode = response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK";
+    logCode = sim ? "SIMULATED" : response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK";
+    // Beta (E-K3): Kosteneintrag aus der Kostenschätzung (jede Antwort mit usage kostet, auch Ablehnung/Abbruch). Simuliert: kein Eintrag.
+    if (!sim) await recordAiCost(admin, userId, aiLogEntry({ fn: "analyze-food", cfg, usage, code: logCode, ms: Date.now() - t0 }));
     if (response.stop_reason === "refusal") return json({ error: "Die KI konnte dieses Bild nicht auswerten." }, 422);
     if (response.stop_reason === "max_tokens") return json({ error: "Die Antwort der KI war zu lang. Bitte nochmal versuchen." }, 502);
     const textBlock = response.content.find((b: { type: string }) => b.type === "text");
@@ -169,7 +181,7 @@ Deno.serve(async (req) => {
     const result = JSON.parse(textBlock.text);
 
     committed = true;
-    return json(result);
+    return json(sim ? { ...result, simulated: true } : result);
   } catch (e) {
     // Zentrale Fehlerabbildung (429 / 5xx / Timeout / Netzwerk / Auth). Öffentliche Texte ohne interne Details.
     const code = mapAiError(e);

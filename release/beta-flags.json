@@ -1,0 +1,66 @@
+{
+  "js/p02-dev-config.js": {
+    "SERVER_SYNC_V2": true,
+    "SAFETY_SERVER_SYNC": false,
+    "NUTRITION_CHECK_TRANSMIT": false,
+    "PROFILE_DIGEST_TRANSMIT": false,
+    "_why": {
+      "SERVER_SYNC_V2": "Staging hat alle Migrationen (M1 entzieht upsert) – ohne Revisionssync würde der Sync brechen; nötig für Testdaten-Upload, Export und Kontolöschung.",
+      "SAFETY_SERVER_SYNC": "Übermittlung von Warnungen an den Server ist separat freizugeben (noch nicht entschieden) – bleibt aus; Warnungen wirken lokal.",
+      "NUTRITION_CHECK_TRANSMIT": "Übermittlung der Ernährungs-Warnantworten an den Server ist eine offene Datenschutzentscheidung (C-100/C-109) – bleibt aus; der Warncheck wirkt im Browser.",
+      "PROFILE_DIGEST_TRANSMIT": "Profil-Prüfsumme wäre ein umkehrbares Gesundheitsdatum (C-110) – bleibt aus."
+    }
+  },
+  "js/safety-dev-config.js": {
+    "SAFETY_STORE_INTEGRATION": true,
+    "_why": {
+      "SAFETY_STORE_INTEGRATION": "Trainings- und Ernährungsengine brauchen den lokalen Safety-Store, sonst immer SAFETY_BLOCKED (C-184). Gibt nichts frei: das Browser-Gate erlaubt nie automatische Trainingsfunktionen."
+    }
+  },
+  "js/p7-dev-config.js": {
+    "AZM_ENGINE_UI": true,
+    "AZM_TEST_CATALOG": true,
+    "PLAN_SERVER_V1": true,
+    "AI_COACH_CLIENT": true,
+    "_why": {
+      "AZM_ENGINE_UI": "Trainingsengine (Plan, Check-in, Progression) in den Tabs zeigen – Kern der Demo.",
+      "AZM_TEST_CATALOG": "Echte Übungen sind Entwurf (allowed=false, C-177); nur der simulierte Katalog ermöglicht einen Plan. Sichtbar gekennzeichnet: „Testbetrieb · simulierter Katalog · keine Freigabe“.",
+      "PLAN_SERVER_V1": "Planversionen über plan_get/plan_commit auf Staging; dort ist azm_server_flags.plan_commit_allow_simulated_catalog gesetzt (release/staging-setup.sql), nie produktiv.",
+      "AI_COACH_CLIENT": "Client ruft die Function ai-coach; auf Staging nur simulierter Transport und gesperrte Policy → sichtbar „KI-Unterstützung ist noch nicht freigegeben – es gilt das Engine-Ergebnis.“"
+    }
+  },
+  "js/n1-dev-config.js": {
+    "NUTRITION_ENGINE_UI": true,
+    "NUTRITION_TEST_FOODS": true,
+    "NUTRITION_AI_CLIENT": true,
+    "_why": {
+      "NUTRITION_ENGINE_UI": "Ernährungsengine im Essen-Tab zeigen – Kern der Demo; Banner „intern · nicht freigegeben · Schätzung“.",
+      "NUTRITION_TEST_FOODS": "Keine freigegebenen Lebensmitteldaten (NO_RELEASED_FOODS); synthetischer Testkatalog, gekennzeichnet „Testbetrieb · Lebensmitteldaten nicht freigegeben“.",
+      "NUTRITION_AI_CLIENT": "KI-Zusätze der Ernährung über den Server-Coach; Transport simuliert, Policy gesperrt – maßgeblich bleibt der Engine-Text."
+    }
+  },
+  "js/n2-dev-config.js": {
+    "AZM_COACH_UI": true,
+    "_why": {
+      "AZM_COACH_UI": "Gemeinsamer Coach (Training + Ernährung) auf Start/Fortschritt und unter #/coach; nutzt nur Engine-Ergebnisse, Vorschläge erst nach Bestätigung."
+    }
+  },
+  "js/p1-dev-config.js": {
+    "EXERCISE_DB_V2_PICKER": true,
+    "_why": {
+      "EXERCISE_DB_V2_PICKER": "Neue Übungen nur manuell wählbar und als „Entwurf, fachlich ungeprüft“ markiert – macht die Exercise DB 2.0 sichtbar, ohne Freigabe."
+    }
+  },
+  "js/p6-dev-config.js": {
+    "P6_PREVIEW": true,
+    "_why": {
+      "P6_PREVIEW": "Interne Vorschau (#/azm-preview, Profil › „Interne Vorschau (synthetisch)“) mit synthetischen Daten und simulierten KI-Antworten – reine Demonstration."
+    }
+  },
+  "js/beta-config.js": {
+    "BETA_TOOLS": true,
+    "_why": {
+      "BETA_TOOLS": "Profil-Karte „Testversion“ mit „Testdaten laden/entfernen“ (synthetisch, keine Sicherheitsangaben)."
+    }
+  }
+}

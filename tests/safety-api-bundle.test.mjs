@@ -39,7 +39,14 @@ test(bn(3, 'Produktiver Importgraph: index.ts importiert nur die beiden npm-Pake
   // ohne I/O – unten mitgeprüft; Safety Core und Katalog werden injiziert).
   // GEÄNDERT im Release (C-194): npm-Pakete auf konkrete Versionen gepinnt; zentrale KI-Konfiguration ../_shared/ai-config.ts
   // (rein, ohne I/O – unten mitgeprüft).
-  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk@1.20.0', 'npm:@supabase/supabase-js@2.120.0', './azm-safety-core.generated.js', './azm-exercise-db.generated.js', './azm-server-gate.generated.js', '../_shared/ai-config.ts']);
+  // GEÄNDERT in Beta (E-K3): zusätzlich die Kostenbegrenzung ../_shared/ai-budget.ts (ohne Importe; I/O nur über den
+  // injizierten Datenbank-Client – unten mitgeprüft).
+  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk@1.20.0', 'npm:@supabase/supabase-js@2.120.0', './azm-safety-core.generated.js', './azm-exercise-db.generated.js', './azm-server-gate.generated.js', '../_shared/ai-config.ts', '../_shared/ai-budget.ts', '../_shared/ai-simulated.ts']);
+  const aibud = read('supabase/functions/_shared/ai-budget.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/, /createClient/]) assert.equal(n.test(aibud), false, `ai-budget ${n}`);
+  // Beta: simulierter KI-Transport ../_shared/ai-simulated.ts (rein: ohne Importe, Netz, Uhr, Zufall).
+  const aisim = read('supabase/functions/_shared/ai-simulated.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/, /createClient/]) assert.equal(n.test(aisim), false, `ai-simulated ${n}`);
   const aicfg = read('supabase/functions/_shared/ai-config.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/]) assert.equal(n.test(aicfg), false, `ai-config ${n}`);
   const sgate = read('supabase/functions/generate-plan/azm-server-gate.generated.js').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');

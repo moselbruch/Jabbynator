@@ -2,8 +2,10 @@
 // (Ordner mit „_“ werden von Supabase nicht als Function bereitgestellt). Rein: keine Uhr, kein Netz; Umgebung wird injiziert.
 //
 // Grundsätze
-//  * Modell NUR aus der Umgebungsvariable AZM_AI_MODEL und nur aus der Allowlist unten. Fehlt sie oder ist sie unbekannt,
-//    findet KEIN echter Aufruf statt (AI_MODEL_NOT_CONFIGURED / AI_MODEL_NOT_ALLOWED) – es gibt keinen stillen Standard.
+//  * Modell aus der Umgebungsvariable AZM_AI_MODEL, nur aus der Allowlist unten. Fehlt sie (oder ist leer), gilt der
+//    Standard AI_DEFAULT_MODEL (claude-sonnet-5-5, Entscheidung E-K2). Ein unbekannter Wert ist weiter ein Fehler: KEIN
+//    echter Aufruf (AI_MODEL_NOT_ALLOWED). Echte Aufrufe brauchen unverändert ANTHROPIC_API_KEY; die Coach-Sperren
+//    (AI_CALLS_ENABLED, Server-Schalter, Policy) bleiben davon unberührt.
 //  * Max-Tokens, Timeouts und Effort je Zweck zentral hier (technische H-Werte, keine fachlichen Grenzwerte).
 //  * Kostenschätzung je Anfrage aus den usage-Angaben der API × Preis (Tabelle unten, per Env überschreibbar) – nur als
 //    Protokollwert (Function-Log), nie an die App, nie verbindlich (Abrechnung macht der Anbieter).
@@ -26,6 +28,9 @@ export const AI_MODEL_ALLOWLIST: Readonly<Record<string, AiPrice>> = Object.free
   "claude-sonnet-5-5": { inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
   "claude-haiku-5-5": { inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 },
 });
+
+/** Standardmodell, wenn AZM_AI_MODEL fehlt oder leer ist (E-K2). Muss in der Allowlist stehen. */
+export const AI_DEFAULT_MODEL = "claude-sonnet-5-5";
 
 /** Technische Grenzen je Zweck (H-Werte). Timeouts so gewählt, dass zwei Aufrufe (Plan + Korrektur) unter 150 s bleiben. */
 export const AI_PURPOSES: Readonly<Record<AiPurpose, { maxTokens: number; timeoutMs: number; effort: "low" | "medium" | "high" }>> = Object.freeze({
@@ -53,8 +58,8 @@ const num = (v: string | undefined): number | null => {
 export function readAiConfig(env: EnvLike, purpose: AiPurpose): AiConfig | AiConfigError {
   const p = Object.prototype.hasOwnProperty.call(AI_PURPOSES, purpose) ? AI_PURPOSES[purpose] : null;
   if (!p) return { ok: false, code: "AI_PURPOSE_UNKNOWN" };
-  const model = (env.get("AZM_AI_MODEL") ?? "").trim();
-  if (!model) return { ok: false, code: "AI_MODEL_NOT_CONFIGURED" };
+  // E-K2: fehlende/leere Variable → Standardmodell; AI_MODEL_NOT_CONFIGURED bleibt im Typ nur für Abwärtskompatibilität.
+  const model = (env.get("AZM_AI_MODEL") ?? "").trim() || AI_DEFAULT_MODEL;
   if (!Object.prototype.hasOwnProperty.call(AI_MODEL_ALLOWLIST, model)) return { ok: false, code: "AI_MODEL_NOT_ALLOWED" };
   const base = AI_MODEL_ALLOWLIST[model];
   const pi = num(env.get("AZM_AI_PRICE_INPUT_USD_PER_MTOK")), po = num(env.get("AZM_AI_PRICE_OUTPUT_USD_PER_MTOK"));

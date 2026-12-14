@@ -8,6 +8,9 @@
 //     wird aber nur gewählt, wenn AI_CALLS_ENABLED (Kern, heute false) UND AI_COACH_REAL_TRANSPORT="true" UND
 //     ANTHROPIC_API_KEY gesetzt sind und AZM_AI_MODEL ein Modell der Allowlist nennt (../_shared/ai-config.ts); zusätzlich weist der Kern jeden echten Transport ab, solange AI_CALLS_ENABLED=false.
 //   * Tageslimit 30, Admin-Limit ausdrücklich 100 (kein unendlicher Pfad).
+//   * Beta (E-K3): nur auf dem echten Transportpfad Monatsbudget (../_shared/ai-budget.ts) vor der Reservierung prüfen
+//     (erschöpft → 503 AI_BUDGET_EXHAUSTED, Lesefehler → 503 AI_BUDGET_UNAVAILABLE, nichts reserviert) und erneut unmittelbar
+//     vor jedem Versand; Kosteneintrag nach jeder Antwort. Der simulierte Transport kostet nichts und wird nicht begrenzt.
 //   * N1 (C-165): gemeinsames Server-Gate wie generate-plan (Safety Core aus dessen Server-Bündel, Exercise Database 2.0):
 //     akute Warnmeldung im Request, Policy-Gate je Aufgabe (nur Entwurfs-Policy des Servers, Vertrauenskontext aus dem
 //     Auth-Pfad → derzeit immer gesperrt, AI_POLICY_BLOCKED), Kandidaten-IDs gegen den Serverkatalog. Kein Bypass,
@@ -18,6 +21,7 @@ import * as COACH from "./azm-ai-coach.generated.js";
 import * as AZM from "../generate-plan/azm-safety-core.generated.js";
 import * as EXDB from "../generate-plan/azm-exercise-db.generated.js";
 import { selectCoachTransport } from "./anthropic-transport.ts";
+import { AI_BUDGET_STATUS, aiBudgetGate, recordAiCost } from "../_shared/ai-budget.ts";
 
 const DAILY_LIMIT = 30;
 const ADMIN_LIMIT = 100;
@@ -111,7 +115,8 @@ async function handle(req: Request): Promise<Response> {
     readPlanHead: async () => ({ version: (await gateState()).planVersion }),
     // Standard simuliert; echter Transport nur bei offener Doppelsperre (siehe anthropic-transport.ts).
     transport: selectCoachTransport({ env: Deno.env, aiCallsEnabled: (COACH.AI_CALLS_ENABLED as boolean) === true, simulated: () => COACH.createSimulatedCoachTransport(),
-      log: (e: unknown) => console.log("ai-coach ki:", JSON.stringify(e)) }),
+      log: (e: unknown) => console.log("ai-coach ki:", JSON.stringify(e)),
+      budget: { gate: async () => (await aiBudgetGate(admin, Deno.env, { fn: "ai-coach" })).ok, record: (e) => recordAiCost(admin, userId, e) } }),
     // Gemeinsames Server-Gate: Policy = Entwurfs-Policy des Core (Standard), Vertrauenskontext aus dem Auth-Pfad.
     serverGate: {
       core: AZM,
@@ -124,6 +129,11 @@ async function handle(req: Request): Promise<Response> {
     limits: { dailyLimit: DAILY_LIMIT, adminLimit: ADMIN_LIMIT, maxBodyBytes: BODY_BYTES },
     log: (e: unknown) => console.warn("ai-coach:", JSON.stringify(e)),
   };
+  // E-K3: echter Transport → Monatsbudget VOR jeder Reservierung (fail closed; das Kontingent bleibt unberührt).
+  if (deps.transport.kind !== "simulated") {
+    const b = await aiBudgetGate(admin, Deno.env, { fn: "ai-coach" });
+    if (!b.ok) return json({ ok: false, code: b.code, engineResultStands: true }, AI_BUDGET_STATUS[b.code]);
+  }
   const r = await COACH.handleCoachRequest({ userId, isAdmin: profile.is_admin === true, body }, deps);
   // Telemetrie: nur Codes, Zeiten, Bytezahlen (kein Prompt, keine Antwort).
   console.log("ai-coach:", JSON.stringify({ code: r.code, attemptsCounted: r.attemptsCounted, accountingPending: r.accountingPending === true, telemetry: r.telemetry }));

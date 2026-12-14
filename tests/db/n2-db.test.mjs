@@ -22,7 +22,7 @@ const base = ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-h', HOST, '-p',
 const LEGACY = ['supabase/setup.sql', 'supabase/buddies.sql', 'supabase/photos.sql', 'supabase/nutrition.sql', 'supabase/reminders.sql',
   'supabase/update-security-backup.sql'];
 const EXPECTED_MIGRATIONS = ['20261213_p02_data_integrity.sql', '20261214_p7_integration.sql', '20261215_n1_server.sql', '20261216_n2_privacy.sql',
-  '20261217_release.sql'];
+  '20261217_release.sql', '20261218_beta.sql'];
 const MIGRATIONS = readdirSync(path.join(ROOT, 'supabase/migrations')).filter((f) => f.endsWith('.sql')).sort();
 const CATALOG = 'supabase/catalog/azm-exercise-catalog.generated.sql';
 const CHAIN = [...LEGACY, ...MIGRATIONS.map((f) => `supabase/migrations/${f}`), CATALOG];
@@ -139,7 +139,7 @@ test('N2-DB-03 Gefahr: Altskript NACH den Migrationen dreht Schutz zurück → S
 // Erlaubte Schreib-Policies (alles andere ist Nur-RPC oder Nur-Server).
 const WRITE_POLICY_ALLOW = ['buddy_messages:INSERT', 'buddy_messages:UPDATE', 'buddy_shares:INSERT', 'buddy_shares:UPDATE', 'push_subscriptions:ALL'];
 // Client-RPCs (authenticated, nie anon).
-const CLIENT_RPC = ['accept_buddy(text)', 'admin_ai_usage()', 'create_invite()', 'delete_my_data(text)', 'export_my_data()', 'list_users()',
+const CLIENT_RPC = ['accept_buddy(text)', 'admin_ai_month_cost()', 'admin_ai_usage()', 'create_invite()', 'delete_my_data(text)', 'export_my_data()', 'list_users()',
   'my_buddies()', 'my_buddy_code(boolean)', 'my_buddy_messages()', 'plan_commit(integer,uuid,text,jsonb,bigint)', 'plan_get()', 'remove_buddy(uuid)',
   'restore_backup(date,bigint)', 'safety_confirm_profile(bigint,integer,text)', 'safety_my_state()', 'safety_report_warning(uuid,text[],text,timestamp with time zone)',
   'set_blocked(uuid,boolean)', 'sync_get()', 'sync_put(bigint,integer,jsonb,text)'];
@@ -287,7 +287,7 @@ const EXPORT_MAP = {
   'public.buddy_codes.owner': 'buddy.code', 'public.buddies.user_id': 'buddy.links', 'public.buddies.buddy_id': 'buddy.links (Gegenrichtung = Verbindung des anderen)',
   'public.buddy_shares.user_id': 'buddy.share', 'public.buddy_messages.from_id': 'buddy.messagesSent', 'public.buddy_messages.to_id': 'buddy.messagesReceived',
   'public.buddy_attempts.user_id': 'buddy.failedCodeAttempts', 'public.push_subscriptions.user_id': 'pushSubscriptions', 'public.reminder_log.user_id': 'reminderLog',
-  'public.invites.created_by': 'invites.created', 'public.invites.used_by': 'invites.redeemedAt',
+  'public.invites.created_by': 'invites.created', 'public.invites.used_by': 'invites.redeemedAt', 'public.ai_cost_log.user_id': 'aiCosts',
 };
 
 test('N2-DB-07 export_my_data: vollständig (jede Nutzer-Tabelle abgebildet), maschinenlesbar, ohne Fremddaten und ohne Schlüssel', { skip }, () => {

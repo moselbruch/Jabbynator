@@ -34,6 +34,8 @@ const REQUIRED = [
   'js/azm-integration.js',
   'js/azm-safety-core.browser.generated.js',
   'js/barcode.js',
+  'js/beta-config.js',
+  'js/beta-seed.js',
   'js/buddy.js',
   'js/catalog.js',
   'js/cloud.js',

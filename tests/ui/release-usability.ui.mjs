@@ -95,4 +95,46 @@ await appScenario(id(7, 'Profil: „Meine Daten auf dem Server“ – Export ruf
   assert.ok((await page.evaluate(() => window.__rpcCalls || [])).includes('export_my_data'));
 }, { ...phone(375, 812), rpcMock: () => { window.__rpcMock = { export_my_data: { data: { format: 'azm-export-2' }, error: null } }; } });
 
+await appScenario(id(8, 'E-P8: Kontolöschung erst nach erneuter Anmeldung mit Passwort (16-px-Feld); falsches Passwort löscht nichts'), baseState(), '#/settings', async ({ page, view, sheet }) => {
+  // Attrappen nur im Test: E-Mail des Kontos, Passwort-Anmeldung, Löschfunktionen (kein Netz, keine Supabase).
+  await page.evaluate(async () => {
+    const C = await import('/js/cloud.js');
+    C.user.email = 'ui@test.invalid';
+    // Mitschrift in sessionStorage: nach erfolgreicher Löschung meldet die App ab und lädt neu.
+    const log = (k, v) => { const o = JSON.parse(sessionStorage.getItem('rel8') || '{"signIns":[],"rpcs":[],"invokes":[]}'); o[k].push(v); (o.seq = o.seq || []).push(k === 'signIns' ? `signIn:${v[1]}` : `${k}:${v}`); sessionStorage.setItem('rel8', JSON.stringify(o)); };
+    const rpc = C.client.rpc;
+    C.client.rpc = (n, a) => { log('rpcs', n); return rpc(n, a); };
+    C.client.auth.signInWithPassword = async ({ email, password }) => { log('signIns', [email, password]);
+      return password === 'richtig' ? { data: { user: { id: C.user.id }, session: { access_token: 't' } }, error: null }
+        : { data: { user: null, session: null }, error: { message: 'Invalid login credentials', status: 400, code: 'invalid_credentials' } }; };
+    C.client.functions.invoke = async (name) => { log('invokes', name); return { data: { ok: true, code: 'OK' }, error: null }; };
+  });
+  const card = view.locator('[data-code="PRIVACY_CARD"]');
+  const openPassword = async () => {
+    await card.locator('[data-code="ACCOUNT_DELETE"]').click(); await page.waitForTimeout(300);
+    await sheet.getByText('Weiter: Passwort bestätigen').click(); await page.waitForTimeout(400);
+  };
+  await openPassword();
+  const input = page.locator('#sheet input.text-input');
+  assert.equal(await input.getAttribute('type'), 'password'); assert.equal(await input.getAttribute('autocomplete'), 'current-password');
+  assert.ok(parseFloat(await input.evaluate((e) => getComputedStyle(e).fontSize)) >= 16, 'keine Zoom-Schrift');
+  await input.fill('falsch'); await sheet.getByText('Konto endgültig löschen').click(); await page.waitForTimeout(400);
+  assert.match(await page.locator('.toast').last().innerText(), /Das Passwort stimmt nicht\. Es wurde nichts gelöscht\./);
+  const rec = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('rel8') || '{"signIns":[],"rpcs":[],"invokes":[]}'));
+  let s = await rec();
+  assert.deepEqual(s.signIns, [['ui@test.invalid', 'falsch']]);
+  assert.equal(s.rpcs.includes('delete_my_data'), false, 'nichts gelöscht'); assert.deepEqual(s.invokes, []);
+  // leeres Passwort: keine Anmeldung, nichts gelöscht
+  await openPassword(); await sheet.getByText('Konto endgültig löschen').click(); await page.waitForTimeout(300);
+  assert.equal((await rec()).signIns.length, 1);
+  // richtiges Passwort: Anmeldung, dann Serverdaten ('all'), dann Konto
+  await openPassword();
+  await page.locator('#sheet input.text-input').fill('richtig'); await page.locator('#sheet input.text-input').press('Enter'); await page.waitForTimeout(800);
+  s = await rec();
+  assert.deepEqual(s.signIns.at(-1), ['ui@test.invalid', 'richtig']);
+  assert.ok(s.rpcs.includes('delete_my_data'), 'Serverdaten gelöscht'); assert.deepEqual(s.invokes, ['delete-account']);
+  const seq = s.seq.filter((x) => /^signIn:richtig$|^rpcs:delete_my_data$|^invokes:delete-account$/.test(x));
+  assert.deepEqual(seq, ['signIn:richtig', 'rpcs:delete_my_data', 'invokes:delete-account'], 'Reihenfolge: Anmeldung, Serverdaten, Konto');
+}, { ...phone(375, 812), p02: { SERVER_SYNC_V2: true }, rpcMock: () => { window.__rpcMock = { delete_my_data: { data: { ok: true, epoch: 1, scope: 'all', photos: { pending: [] } }, error: null } }; } });
+
 process.exitCode = await finish();

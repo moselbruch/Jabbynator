@@ -39,5 +39,43 @@ for (const [name, base, extra, status, code] of cases) {
   if (status === 200 && good) { const sent = JSON.stringify(A.calls[0]); if (/emergencySigns|urgentSigns|newPainOrAcuteIllness|newRestrictionOrHealthChange/.test(sent)) { bad++; console.log("FAIL Datenweitergabe", name); continue; } }
   if (good) ok++; else { bad++; console.log("FAIL", name, r.status, r.json && r.json.code, A.calls.length); }
 }
+// Beta (E-K3): Monatsbudget erschöpft bzw. nicht lesbar → kein KI-Aufruf, Kontingent zurückgegeben; frei → Kosteneintrag.
+for (const [name, setup, status, code] of [["Budget erschöpft", () => { S.budget.spentUsd = 20; }, 503, "AI_BUDGET_EXHAUSTED"],
+  ["Budget nicht lesbar", () => { S.budget.fail = "error"; }, 503, "AI_BUDGET_UNAVAILABLE"], ["Budget frei", () => {}, 200, null]] as const) {
+  reset(); Object.assign(S.budget, { spentUsd: 0, warned: false, fail: null }); S.budget.records.length = 0; setup();
+  A.next = { stop_reason: "end_turn", content: [{ type: "text", text: '{"name":"E","summary":"","days":[]}' }], usage: { input_tokens: 10, output_tokens: 5 } };
+  const r = await call({ ...meal(), check: NO4 });
+  const good = r.status === status && (code === null || r.json.code === code) && A.calls.length === (status === 200 ? 1 : 0) && S.usage === (status === 200 ? 1 : 0)
+    && S.budget.records.length === (status === 200 ? 1 : 0);
+  if (good) ok++; else { bad++; console.log("FAIL", name, r.status, r.json && r.json.code, A.calls.length, S.usage); }
+}
+// Beta: AZM_AI_TRANSPORT=simulated → nie Anthropic, ohne Schlüssel, Gates bleiben, kein Kosteneintrag (auch analyze-food).
+{
+  const genHandler = (globalThis as any).__handler;
+  await import("../../supabase/functions/analyze-food/index.ts");
+  const foodHandler = (globalThis as any).__handler;
+  (globalThis as any).__handler = genHandler;
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  Deno.env.delete("ANTHROPIC_API_KEY"); Deno.env.set("AZM_AI_TRANSPORT", "simulated");
+  const food = async (body: unknown) => { const res = await foodHandler(new Request("http://x/analyze-food", { method: "POST", headers: { Authorization: "Bearer test-token" }, body: JSON.stringify(body) })); return { status: res.status, json: await res.json() }; };
+  const simCases: [string, () => Promise<{ status: number; json: any }>, number, (j: any) => boolean][] = [
+    ["sim Ernährungsplan", () => call({ ...meal(), check: NO4 }), 200, (j) => j.simulated === true && j.days.length === 7],
+    ["sim Rezept", () => call(recipe()), 200, (j) => j.simulated === true && j.steps.length >= 4],
+    ["sim Notfall gesperrt", () => call({ ...meal(), check: { ...NO4, emergencySigns: "yes" } }), 422, (j) => j.code === "EMERGENCY_REPORTED"],
+    ["sim Foto", () => food({ image: "AAAA" }), 200, (j) => j.simulated === true && j.is_food === true],
+    ["sim Text", () => food({ text: "Reis" }), 200, (j) => j.simulated === true && j.items.length === 2],
+    ["sim Etikett", () => food({ image: "AAAA", mode: "label" }), 200, (j) => j.simulated === true && j.is_label === true],
+  ];
+  for (const [name, run, status, check] of simCases) {
+    reset(); Object.assign(S.budget, { spentUsd: 0, warned: false, fail: null }); S.budget.records.length = 0;
+    const r = await run();
+    const good = r.status === status && check(r.json) && A.calls.length === 0 && S.budget.records.length === 0 && S.usage === (status === 200 ? 1 : 0);
+    if (good) ok++; else { bad++; console.log("FAIL", name, r.status, JSON.stringify(r.json).slice(0, 200), A.calls.length); }
+  }
+  Deno.env.set("AZM_AI_TRANSPORT", "kaputt");
+  reset();
+  { const r = await call({ ...meal(), check: NO4 }); if (r.status === 503 && r.json.code === "AI_TRANSPORT_INVALID" && A.calls.length === 0 && S.usage === 0) ok++; else { bad++; console.log("FAIL sim ungültig", r.status, r.json?.code); } }
+  Deno.env.delete("AZM_AI_TRANSPORT"); if (key) Deno.env.set("ANTHROPIC_API_KEY", key);
+}
 console.log(`generate-plan unter deno ${Deno.version.deno}: ${ok} ok, ${bad} fehlgeschlagen`);
 if (bad) Deno.exit(1);

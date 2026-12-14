@@ -19,8 +19,15 @@ async function withEnv(over, fn) {
 }
 beforeEach(reset);
 
-test('REL-AI-03 ohne AZM_AI_MODEL bzw. mit unbekanntem Modell: kein KI-Aufruf, kein Kontingent, 503 mit Code', async () => {
-  for (const [v, code] of [[undefined, 'AI_MODEL_NOT_CONFIGURED'], ['claude-erfunden', 'AI_MODEL_NOT_ALLOWED']]) {
+test('REL-AI-03 unbekanntes Modell: kein KI-Aufruf, kein Kontingent, 503 mit Code; ohne AZM_AI_MODEL Standard claude-sonnet-5-5 (E-K2)', async () => {
+  await withEnv({ AZM_AI_MODEL: undefined }, async () => {
+    reset();
+    const r = await call(meal());
+    assert.equal(r.status, 200); assert.equal(anthropic.calls[0].model, 'claude-sonnet-5-5');
+    const f = await food({ text: 'Apfel' });
+    assert.equal(f.status, 200); assert.equal(anthropic.calls[1].model, 'claude-sonnet-5-5');
+  });
+  for (const [v, code] of [['claude-erfunden', 'AI_MODEL_NOT_ALLOWED']]) {
     await withEnv({ AZM_AI_MODEL: v }, async () => {
       reset();
       const r = await call(meal());

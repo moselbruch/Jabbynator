@@ -24,8 +24,11 @@ import * as EXDB from "./azm-exercise-db.generated.js";
 // N1 (C-165): gemeinsames Server-Gate (erzeugt aus js/server-gate-core.js, auch im KI-Coach). Für Trainingsanfragen ist es
 // exakt das bisherige Safety-Gate des Core (gleiche Eingabe, gleiches Ergebnis) – Verhalten von generate-plan unverändert.
 import * as GATE from "./azm-server-gate.generated.js";
-// Release: zentrale KI-Konfiguration (Modell nur aus AZM_AI_MODEL mit Allowlist, Max-Tokens/Timeouts, Kosten, Fehlercodes).
+// Release: zentrale KI-Konfiguration (Modell aus AZM_AI_MODEL mit Allowlist, Standard claude-sonnet-5-5, Max-Tokens/Timeouts, Kosten, Fehlercodes).
 import { AI_ERROR_STATUS, AI_SDK_MAX_RETRIES, aiLogEntry, apiKeyFrom, mapAiError, readAiConfig } from "../_shared/ai-config.ts";
+import { AI_BUDGET_MESSAGE, AI_BUDGET_STATUS, aiBudgetGate, recordAiCost } from "../_shared/ai-budget.ts";
+// Beta: AZM_AI_TRANSPORT=simulated → nie Anthropic, feste schema-/validatorkonforme Testantworten. Standard: anthropic.
+import { readAiTransport, simulatedClient, simulatedMealPlan, simulatedRecipe, simulatedTrainingPlan } from "../_shared/ai-simulated.ts";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -1210,6 +1213,7 @@ async function handle(req: Request): Promise<Response> {
   // ---- Prompt bauen (Trainingsplan: erst prüfen, dann Sicherheitsfunktion – alles vor dem kostenpflichtigen KI-Aufruf) ----
   let prompt = "";
   let trainingInput: TrainingInput | null = null;
+  let mealInput: MealInput | null = null;
   if (!isMeal && !isRecipe) {
     // P0.1b.2 (B03): Das Safety-Gate läuft ZUERST, damit jede Sperre einer Trainingsanfrage denselben safety-Vertrag
     // hat (kind, route, severity, reasonCodes, emergency). Anmeldung, Kontosperre, Body-Größe und JSON-Prüfung bleiben
@@ -1233,6 +1237,7 @@ async function handle(req: Request): Promise<Response> {
     const m = validateMealRequest(b);
     if (!m.ok) return json({ error: m.error, code: m.code, details: m.details, alternatives: m.alternatives }, m.status);
     prompt = buildMealPrompt(m.input);
+    mealInput = m.input;
   } else {
     const warn = AZM.nutritionWarningBlock(b, "recipe");
     if (warn) return json(warn.response, warn.status);
@@ -1253,10 +1258,13 @@ async function handle(req: Request): Promise<Response> {
     return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Anfragen erreicht. Morgen geht es weiter.`, code: "DAILY_LIMIT" }, 429);
   }
 
-  // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
+  const transport = readAiTransport(Deno.env);
+  if (!transport.ok) { console.error("generate-plan: AZM_AI_TRANSPORT ungültig"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: transport.code }, 503); }
+  const sim = transport.mode === "simulated";
+  // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht (simuliert: kein Schlüssel nötig).
   const apiKey = apiKeyFrom(Deno.env);
-  if (!apiKey) { console.error("generate-plan: Secret ANTHROPIC_API_KEY fehlt"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: "AI_CONFIG" }, 500); }
-  // Release: ohne AZM_AI_MODEL (Allowlist) kein Aufruf und keine Reservierung (kein stiller Modell-Standard).
+  if (!apiKey && !sim) { console.error("generate-plan: Secret ANTHROPIC_API_KEY fehlt"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: "AI_CONFIG" }, 500); }
+  // Release: Modell aus AZM_AI_MODEL (Allowlist; fehlt sie: Standard claude-sonnet-5-5, E-K2). Unbekanntes Modell → kein Aufruf, keine Reservierung.
   const cfg = readAiConfig(Deno.env, isRecipe ? "recipe" : isMeal ? "plan_meal" : "plan_training");
   if (!cfg.ok) { console.error("generate-plan: KI nicht konfiguriert:", cfg.code); return json({ error: "Die KI ist noch nicht eingerichtet.", code: cfg.code }, 503); }
   // P0.2: Kontingent atomar reservieren (ersetzt Lesen + späteres Überschreiben; parallele Anfragen können das
@@ -1265,10 +1273,16 @@ async function handle(req: Request): Promise<Response> {
   if (firstSlot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Anfragen erreicht. Morgen geht es weiter.`, code: "DAILY_LIMIT" }, 429);
   if (firstSlot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen.", code: "QUOTA_UNAVAILABLE" }, 503);
   let reserved = 1, committed = false;
-  const client = new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
+  const client = sim
+    ? simulatedClient(() => (isRecipe ? simulatedRecipe() : isMeal && mealInput ? simulatedMealPlan(mealInput) : simulatedTrainingPlan(trainingContext(trainingInput as TrainingInput))))
+    : new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
   const started = Date.now();
   // Ein KI-Aufruf; Ergebnis: geparstes JSON oder eine fertige Fehlerantwort.
   const ask = async (content: string): Promise<{ ok: true; result: unknown } | { ok: false; res: Response }> => {
+    // Beta (E-K3): Monatsbudget VOR JEDEM Aufruf (auch vor der Korrektur) prüfen, fail closed. Kein Aufruf → die Reservierung
+    // wird im finally des Handlers zurückgegeben (Fehlversuche zählen nicht).
+    const budget = await aiBudgetGate(admin, Deno.env, { fn: "generate-plan" });
+    if (!budget.ok) return { ok: false, res: json({ error: AI_BUDGET_MESSAGE[budget.code], code: budget.code }, AI_BUDGET_STATUS[budget.code]) };
     const t0 = Date.now();
     // deno-lint-ignore no-explicit-any
     let response: any;
@@ -1287,9 +1301,11 @@ async function handle(req: Request): Promise<Response> {
       console.log("generate-plan ki:", JSON.stringify(aiLogEntry({ fn: "generate-plan", cfg, code: mapAiError(e), ms: Date.now() - t0 })));
       throw e;
     }
-    // Protokollwert je Aufruf (nur Metadaten: Zweck, Modell, Tokens, Kostenschätzung, Code, Dauer).
-    console.log("generate-plan ki:", JSON.stringify(aiLogEntry({ fn: "generate-plan", cfg, usage: response?.usage,
-      code: response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK", ms: Date.now() - t0 })));
+    // Protokollwert je Aufruf (nur Metadaten: Zweck, Modell, Tokens, Kostenschätzung, Code, Dauer) und Kosteneintrag (E-K3).
+    const entry = aiLogEntry({ fn: "generate-plan", cfg, usage: response?.usage,
+      code: sim ? "SIMULATED" : response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK", ms: Date.now() - t0 });
+    console.log("generate-plan ki:", JSON.stringify(entry));
+    if (!sim) await recordAiCost(admin, userId, entry); // simuliert: kein Kosteneintrag (0 USD)
     if (response.stop_reason === "refusal") return { ok: false, res: json({ error: "Die KI konnte keinen Plan erstellen." }, 422) };
     if (response.stop_reason === "max_tokens") return { ok: false, res: json({ error: "Der Plan wurde zu lang. Bitte nochmal versuchen." }, 502) };
     const textBlock = response.content.find((x: { type: string }) => x.type === "text");
@@ -1315,11 +1331,11 @@ async function handle(req: Request): Promise<Response> {
       }
       // Erfolgreich: genutzte Reservierungen bleiben gezählt; eine reservierte, aber nicht ausgeführte Korrektur wird freigegeben.
       reserved -= calls; committed = true;
-      return json({ ...(out.result as TObj), validation: { ok: true, errors: [], warnings: out.check.warnings, metrics: out.check.metrics, validatorVersion: out.check.validatorVersion }, repaired: out.repaired });
+      return json({ ...(out.result as TObj), ...(sim ? { simulated: true } : {}), validation: { ok: true, errors: [], warnings: out.check.warnings, metrics: out.check.metrics, validatorVersion: out.check.validatorVersion }, repaired: out.repaired });
     }
 
     reserved -= calls; committed = true;
-    return json(result);
+    return json(sim ? { ...(result as TObj), simulated: true } : result);
   } catch (e) {
     // Öffentliche Meldungen ohne interne Details; Einzelheiten (ohne Schlüssel) nur ins Function-Log.
     console.error("generate-plan KI:", clean((e as Error)?.message ?? e));

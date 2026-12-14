@@ -70,13 +70,14 @@ export async function appScenario(name, state, hash, fn, opts = {}) {
   const ctx = await browser.newContext({ serviceWorkers: 'block', ...(opts.ctxOptions || {}) }); // ctxOptions nur für Screenshots (Viewport, Skalierung)
   const errors = [];
   const consoleLines = [];
+  const consoleErrors = []; // Beta-Smoke: nur Meldungen vom Typ error
   // P0.1c.3a: optionale, klar getrennte Testkonfiguration (Standard wie bisher: Integration aus, angemeldetes Testkonto).
   //  integration: true → Testseite erhält eine eigene safety-dev-config.js mit true (die App-Datei bleibt false)
   //  user: Konto-ID der Supabase-Attrappe (null = Gast, ohne Sitzung); noLocks: navigator.locks entfernen;
   //  seed: zusätzliche localStorage-Einträge beim ersten Laden; key: Schlüssel des Startzustands
   const preparePage = async (page, o, seedNow) => {
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => consoleLines.push(m.text()));
+    page.on('console', (m) => { consoleLines.push(m.text()); if (m.type() === 'error') consoleErrors.push(m.text()); });
     await page.route(/^(?!http:\/\/127\.0\.0\.1)/, (r) => r.abort());
     if (o.integration) await page.route('**/js/safety-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const SAFETY_STORE_INTEGRATION = true;\n' }));
     // P0.2: p02 → Testfassung von js/p02-dev-config.js (App-Datei bleibt bei allen Schaltern false).
@@ -96,6 +97,9 @@ export async function appScenario(name, state, hash, fn, opts = {}) {
     // N2: n2 → Testfassung von js/n2-dev-config.js (gemeinsamer Coach; App-Datei bleibt false). Kombinierbar mit p7/n1.
     if (o.n2) await page.route('**/js/n2-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
       body: ['AZM_COACH_UI'].map((k) => `export const ${k} = ${o.n2[k] === true};`).join('\n') }));
+    // Beta: beta → Testfassung von js/beta-config.js (Karte „Testversion“; App-Datei bleibt false).
+    if (o.beta) await page.route('**/js/beta-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['BETA_TOOLS'].map((k) => `export const ${k} = ${o.beta[k] === true};`).join('\n') }));
     if (o.rpcMock) await page.addInitScript(o.rpcMock);
     if (o.p02) await page.route('**/js/p02-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
       body: ['SERVER_SYNC_V2', 'SAFETY_SERVER_SYNC', 'NUTRITION_CHECK_TRANSMIT', 'PROFILE_DIGEST_TRANSMIT'].map((k) => `export const ${k} = ${o.p02[k] === true};`).join('\n') }));
@@ -163,7 +167,7 @@ export function createSafetyLocalStore(c, d) {
     return p2;
   };
   try {
-    await fn({ page, view, sheet, stored, reload, go, app, newTab, consoleLines, ctx });
+    await fn({ page, view, sheet, stored, reload, go, app, newTab, consoleLines, consoleErrors, ctx });
     if (errors.length) throw new Error(`Seitenfehler: ${errors.join(' | ')}`);
     results.push(['ok', name]);
   } catch (e) { results.push(['FEHLER', name, e.message]); }

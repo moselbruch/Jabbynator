@@ -9,6 +9,7 @@ import { EXERCISE_DB_V2_PICKER } from './p1-dev-config.js';
 import { P6_PREVIEW } from './p6-dev-config.js';
 import { AZM_ENGINE_UI } from './p7-dev-config.js';
 import { AZM_COACH_UI } from './n2-dev-config.js';
+import { BETA_TOOLS } from './beta-config.js';
 import * as AI from './aiplan.js';
 import * as B from './buddy.js';
 import * as M from './mealplan.js';
@@ -1637,6 +1638,7 @@ function renderSettings() {
     h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'),
     h('button', { class: 'btn danger block', 'data-code': 'RESET_CONTEXT', onclick: openResetDialog }, 'Lokale App-Daten zurücksetzen')));
   if (C.user) page.append(privacyCard());
+  if (BETA_TOOLS) page.append(betaCard());
   page.append(installHint());
   page.append(aboutCard());
   // Release 2.0: technische Anzeige (Viewport-Maße) entfernt; nur noch die Version.
@@ -1655,22 +1657,63 @@ function privacyCard() {
     const r = await C.exportServerData();
     if (!r.ok) return toast(r.code === 'NOT_DEPLOYED' ? 'Der Export wird mit dem nächsten Server-Update freigeschaltet. Bis dahin: „Backup speichern“.' : 'Export nicht möglich. Bist du online?');
     await shareFile(`azm-serverdaten-${dayKey()}.json`, JSON.stringify(r.data, null, 2), 'application/json');
+    // E-D5: Fotos sind als Dateien enthalten; nicht geladene Fotos werden genannt (nie stilles Weglassen).
+    const miss = (r.data.photoFilesFailed || []).length + (r.data.photoFilesSkipped || []).length;
+    if (miss) toast(`${miss} Foto${miss === 1 ? '' : 's'} nicht als Datei im Export (Details in der Datei unter photoFilesFailed/photoFilesSkipped).`);
+  });
+  // E-P8: vor der Kontolöschung erneut mit Passwort anmelden (der Server verlangt eine frische Passwort-Anmeldung).
+  // Falsches Passwort oder fehlgeschlagene Anmeldung → nichts löschen. Erst danach Serverdaten ('all') und Konto.
+  const deleteWithPassword = guarded(async (pw) => {
+    if (!pw) return toast('Bitte gib dein Passwort ein. Es wurde nichts gelöscht.');
+    const t = S.contextToken();
+    const re = await C.reauthWithPassword(pw);
+    if (!re.ok) return toast(re.code === 'WRONG_PASSWORD' ? 'Das Passwort stimmt nicht. Es wurde nichts gelöscht.'
+      : re.code === 'NO_EMAIL' ? 'Für dieses Konto ist keine E-Mail-Adresse hinterlegt. Bitte schreib dem Admin. Es wurde nichts gelöscht.'
+      : 'Die Anmeldung hat nicht geklappt. Bist du online? Es wurde nichts gelöscht.');
+    if (!S.contextIsCurrent(t)) return toast('Die Anmeldung hat sich geändert. Es wurde nichts gelöscht.');
+    const r = await C.deleteServerData('all');
+    if (!r.ok) return toast(r.code === 'PHOTOS_FAILED' ? 'Fotos konnten nicht vollständig gelöscht werden. Es wurde nichts weiter gelöscht. Bitte später erneut versuchen.' : 'Löschen nicht möglich. Bist du online?');
+    const a = await C.deleteAccount();
+    toast(a.ok ? 'Konto und Daten gelöscht.' : a.code === 'REAUTH_REQUIRED' ? 'Deine Daten sind gelöscht. Für die Kontolöschung melde dich bitte neu an und versuche es noch einmal.'
+      : 'Deine Daten sind gelöscht. Das Konto selbst entfernt der Admin auf Anfrage.');
+    await resetBoundContext(t);
   });
   const deleteAll = () => confirmSheet('Konto und alle Daten löschen?',
     'Gelöscht werden deine Serverdaten (Training, Ernährung, Fotos, Sicherheitsangaben, Buddy-Verbindungen und Nachrichten, KI-Protokoll) und danach dein Konto. Das lässt sich nicht rückgängig machen. Speichere vorher bei Bedarf den Export.',
-    'Endgültig löschen', guarded(async () => {
-      const t = S.contextToken();
-      const r = await C.deleteServerData('all');
-      if (!r.ok) return toast(r.code === 'PHOTOS_FAILED' ? 'Fotos konnten nicht vollständig gelöscht werden. Es wurde nichts weiter gelöscht. Bitte später erneut versuchen.' : 'Löschen nicht möglich. Bist du online?');
-      const a = await C.deleteAccount();
-      toast(a.ok ? 'Konto und Daten gelöscht.' : 'Deine Daten sind gelöscht. Das Konto selbst entfernt der Admin auf Anfrage.');
-      await resetBoundContext(t);
-    }), true);
+    'Weiter: Passwort bestätigen', () => askText('Passwort bestätigen', '', deleteWithPassword,
+      { type: 'password', okLabel: 'Konto endgültig löschen', autocomplete: 'current-password', hint: 'Zur Sicherheit meldest du dich noch einmal an. Erst danach wird gelöscht.' }), true);
   return h('div', { class: 'card stack', 'data-code': 'PRIVACY_CARD' }, h('h2', {}, 'Meine Daten auf dem Server'),
     h('p', { class: 'small muted' }, 'Hier bekommst du eine Kopie aller Daten, die zu deinem Konto auf dem Server gespeichert sind, oder löschst sie.'),
     h('button', { class: 'btn block', 'data-code': 'SERVER_EXPORT', onclick: exportIt }, '📄 Serverdaten exportieren (JSON)'),
     canDelete ? h('button', { class: 'btn danger block', 'data-code': 'ACCOUNT_DELETE', onclick: deleteAll }, 'Konto und alle Daten löschen')
       : h('p', { class: 'small muted', 'data-code': 'ACCOUNT_DELETE_PENDING' }, 'Konto löschen: bitte schreib dem Admin. Die Löschung direkt in der App wird mit dem nächsten Server-Update freigeschaltet.'));
+}
+
+/**
+ * Beta (nur BETA_TOOLS, js/beta-config.js): synthetische Testdaten laden/entfernen. Das Modul js/beta-seed.js wird erst
+ * beim Antippen per import() geladen. Gespeichert wird über den bestehenden Weg (replaceStateFromBackup → save → Sync);
+ * Sicherheitsangaben bleiben unverändert und werden nie vorausgefüllt.
+ */
+function betaCard() {
+  const apply = guarded(async (/** @type {'load'|'clear'} */ what) => {
+    let m;
+    try { m = await import('./beta-seed.js'); } catch (e) { return toast('Testdaten konnten nicht geladen werden.'); }
+    const next = what === 'load' ? m.buildBetaState({ current: state }) : m.buildCleanState({ current: state });
+    const r = S.replaceStateFromBackup(next);
+    if (!r.ok) return toast('Nicht übernommen: aktuelle Sicherheitsangaben sind nicht sicher lesbar.');
+    if (C.user) { try { await C.push(); } catch (e) { /* Sync holt es nach */ } }
+    toast(what === 'load' ? 'Testdaten geladen' : 'Testdaten entfernt');
+    location.hash = ''; location.reload();
+  });
+  return h('div', { class: 'card stack', 'data-code': 'BETA_TOOLS' }, h('h2', {}, 'Testversion'),
+    h('p', { class: 'small' }, 'Synthetische Testdaten, keine echten Empfehlungen.'),
+    h('p', { class: 'small muted' }, 'Lädt einen erfundenen Stand (ca. 8 Wochen Training, Körpergewicht, Ernährungsprotokoll, Supplemente, Engine- und Coach-Einstellungen). Deine Sicherheitsangaben werden nicht vorausgefüllt – beantworte sie selbst, sonst bleiben Vorschläge gesperrt.'),
+    h('button', { class: 'btn block', 'data-action': 'beta-seed-load', onclick: () => confirmSheet('Testdaten laden?',
+      'Der lokale Stand dieses Kontos (Training, Körpergewicht, Ernährung, Supplemente, Engine) wird durch synthetische Testdaten ersetzt und synchronisiert. Sicherheitsangaben bleiben unverändert.',
+      'Testdaten laden', () => apply('load'), true) }, 'Testdaten laden'),
+    h('button', { class: 'btn danger block', 'data-action': 'beta-seed-clear', onclick: () => confirmSheet('Testdaten entfernen?',
+      'Der lokale Stand wird auf einen leeren Standardplan ohne Verlauf zurückgesetzt und synchronisiert. Sicherheitsangaben bleiben unverändert.',
+      'Testdaten entfernen', () => apply('clear'), true) }, 'Testdaten entfernen'));
 }
 
 /** C-185: Namensnennung der Datenquellen (Lizenzen). Externe Links öffnen in einem neuen Fenster. */
@@ -1742,6 +1785,19 @@ function adminCard() {
 
 function aiUsageBlock() {
   const box = h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Lade …'));
+  // E-K3: Monatssumme der KI-Kosten und Budget (nur wenn die Server-Funktion admin_ai_month_cost existiert; sonst nichts).
+  const cost = h('div', { class: 'stack' });
+  Promise.resolve(C.client.rpc('admin_ai_month_cost')).then(({ data, error }) => {
+    const spent = data && typeof data === 'object' ? Number(data.spentUsd) : NaN;
+    if (error || !Number.isFinite(spent)) return;
+    const budget = data.budgetUsd == null ? NaN : Number(data.budgetUsd);
+    const usd = (v) => `${v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
+    const m = /^(\d{4})-(\d{2})$/.exec(String(data.month || ''));
+    cost.replaceChildren(h('p', { class: 'small', 'data-code': 'AI_MONTH_COST' },
+      `KI-Kosten ${m ? `${m[2]}/${m[1]}` : 'diesen Monat'} (geschätzt, UTC): ${usd(spent)}`,
+      Number.isFinite(budget) && budget > 0 ? ` von ${usd(budget)} Budget (${Math.round((spent / budget) * 100)} %)` : '',
+      Number.isFinite(budget) && budget > 0 && spent >= budget ? ' – Budget ausgeschöpft, KI-Aufrufe pausieren bis zum Monatsende.' : data.warnedAt ? ' – Warnschwelle erreicht.' : ''));
+  }).catch(() => {});
   C.client.rpc('admin_ai_usage').then(({ data, error }) => {
     if (error) return box.replaceChildren(h('p', { class: 'small muted' }, /admin_ai_usage|function/i.test(error.message) ? 'Bitte update-security-backup.sql in Supabase ausführen.' : error.message));
     const rows = data || [];
@@ -1752,7 +1808,7 @@ function aiUsageBlock() {
         h('span', { class: 'grow' }, r.name || r.email || '–'), h('span', { class: 'small muted' }, `${r.today} · ${r.week} · ${r.month}`))),
       h('p', { class: 'small muted' }, 'Zählt Foto-/Text-Erkennung, Etiketten, Pläne und Kochanleitungen (heute · 7 Tage · 30 Tage). Limit pro Nutzer: 30 am Tag, du als Admin unbegrenzt. Die genauen Kosten siehst du in der Anthropic Console unter Usage.'));
   });
-  return box;
+  return h('div', { class: 'stack' }, cost, box);
 }
 
 /** P0.2 (P2-09): abgesonderte Daten sichtbar machen und als Datei sichern (keine Wiederherstellung in den Verlauf). */

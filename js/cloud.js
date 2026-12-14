@@ -247,7 +247,8 @@ export async function deleteServerDataVia(cl, uid, scope) {
 
 /**
  * Art. 17: eigenes Konto vollständig löschen (VORBEREITET; Edge Function delete-account, serverseitig standardmäßig aus →
- * {ok:false, code:'FEATURE_NOT_RELEASED'}). Nicht in der Oberfläche verdrahtet. Nach Erfolg abmelden und lokale Daten entfernen.
+ * {ok:false, code:'FEATURE_NOT_RELEASED'}). In privacyCard (js/app.js) erst nach reauthWithPassword (E-P8; sonst antwortet der
+ * Server 401 REAUTH_REQUIRED). Nach Erfolg abmelden und lokale Daten entfernen.
  * @returns {Promise<{ ok: boolean, code: string }>}
  */
 export async function deleteAccount() {
@@ -261,13 +262,96 @@ export async function deleteAccount() {
 }
 /** Löschung in der App nur mit Revisionssync (sonst lädt der Upsert-Weg den lokalen Stand wieder hoch). */
 export const serverDeletionAvailable = () => !!engine && !!user;
-/** Eigene Serverdaten als JSON (Auskunft/Export); unabhängig vom Sync-Weg. */
+/** Eigene Serverdaten als JSON (Auskunft/Export); unabhängig vom Sync-Weg. E-D5: inklusive Bilddateien der Fortschrittsfotos. */
 export async function exportServerData() {
   if (!client || !user) return { ok: false, code: 'DISABLED' };
-  const { data, error } = await client.rpc('export_my_data');
+  return exportServerDataVia(client);
+}
+
+/** E-D5: Obergrenzen für Bilddateien im Export (danach Hinweis statt Datei; Größe des JSON bleibt handhabbar). */
+export const PHOTO_EXPORT_LIMITS = Object.freeze({ maxFiles: 60, maxBytes: 50 * 1024 * 1024 });
+
+/** Kern von exportServerData mit injiziertem Client (für Tests). @param {any} cl @param {{maxFiles: number, maxBytes: number}} [limits] */
+export async function exportServerDataVia(cl, limits = PHOTO_EXPORT_LIMITS) {
+  const { data, error } = await cl.rpc('export_my_data');
   // Vor Migration 20261216 fehlt die Funktion auf dem Server (PostgREST PGRST202 bzw. Postgres 42883).
   if (error && /PGRST202|42883/.test(String(error.code || ''))) return { ok: false, code: 'NOT_DEPLOYED' };
-  return error || !data ? { ok: false, code: 'RPC_ERROR' } : { ok: true, data };
+  if (error || !data || typeof data !== 'object') return { ok: false, code: 'RPC_ERROR' };
+  await attachPhotoFiles(cl, data, limits);
+  return { ok: true, data };
+}
+
+/** ArrayBuffer → base64 (blockweise, auch für große Dateien). @param {ArrayBuffer} buf */
+function toBase64(buf) {
+  const u = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, /** @type {any} */ (u.subarray(i, i + 0x8000)));
+  return btoa(s);
+}
+
+/**
+ * E-D5: Bilddateien der Fortschrittsfotos (Pfade aus data.photos) über die Storage-API laden und als data:-URL (base64) in
+ * data.photoFiles [{path, mimetype, dataUrl}] ablegen. Fehler je Datei → data.photoFilesFailed [{path, code}] (nie stilles
+ * Scheitern). Ab der Obergrenze (Anzahl bzw. Gesamtgröße) werden weitere Fotos nicht geladen: Pfade in data.photoFilesSkipped,
+ * Hinweis in data.photoFilesNote. Verändert data (Ergebnis der Server-Funktion export_my_data).
+ * @param {any} cl @param {any} data @param {{maxFiles: number, maxBytes: number}} limits
+ */
+export async function attachPhotoFiles(cl, data, limits = PHOTO_EXPORT_LIMITS) {
+  const photos = Array.isArray(data.photos) ? data.photos : [];
+  /** @type {{path: string, mimetype: string, dataUrl: string}[]} */ const files = [];
+  /** @type {{path: string, code: string}[]} */ const failed = [];
+  /** @type {string[]} */ const skipped = [];
+  data.photoFiles = files; data.photoFilesFailed = failed;
+  if (!photos.length) return data;
+  const bucket = cl && cl.storage && typeof cl.storage.from === 'function' ? cl.storage.from(PHOTO_BUCKET) : null;
+  let bytes = 0;
+  for (const p of photos) {
+    const path = p && typeof p.path === 'string' && p.path ? p.path : null;
+    if (!path) { failed.push({ path: String(p && p.path), code: 'INVALID_PATH' }); continue; }
+    if (!bucket) { failed.push({ path, code: 'NO_STORAGE' }); continue; }
+    const declared = Number(p.size);
+    if (files.length >= limits.maxFiles || (Number.isFinite(declared) && declared > 0 && bytes + declared > limits.maxBytes)) { skipped.push(path); continue; }
+    /** @type {any} */ let res;
+    try { res = await bucket.download(path); } catch (e) { res = { error: e }; }
+    if (!res || res.error || !res.data || typeof res.data.arrayBuffer !== 'function') { failed.push({ path, code: 'DOWNLOAD_FAILED' }); continue; }
+    try {
+      const buf = await res.data.arrayBuffer();
+      if (bytes + buf.byteLength > limits.maxBytes) { skipped.push(path); continue; }
+      const mimetype = (typeof res.data.type === 'string' && res.data.type) || (typeof p.mimetype === 'string' && p.mimetype) || 'application/octet-stream';
+      files.push({ path, mimetype, dataUrl: `data:${mimetype};base64,${toBase64(buf)}` });
+      bytes += buf.byteLength;
+    } catch { failed.push({ path, code: 'READ_FAILED' }); }
+  }
+  if (skipped.length) {
+    data.photoFilesSkipped = skipped;
+    data.photoFilesNote = `Obergrenze erreicht (${limits.maxFiles} Dateien bzw. ${Math.round(limits.maxBytes / 1048576)} MB je Export): ${skipped.length} Foto${skipped.length === 1 ? '' : 's'} nicht als Datei enthalten (Pfade unter photoFilesSkipped). Bitte diese Fotos in der App einzeln sichern.`;
+  }
+  return data;
+}
+
+/**
+ * E-P8: erneute Anmeldung mit Passwort vor der Kontolöschung (der Server verlangt eine höchstens 5 Minuten alte
+ * Passwort-Anmeldung). Nur mit der E-Mail des angemeldeten Kontos. Falsches Passwort → {ok:false, code:'WRONG_PASSWORD'}.
+ * @param {string} password @returns {Promise<{ ok: boolean, code: string }>}
+ */
+export async function reauthWithPassword(password) {
+  if (!client || !user) return { ok: false, code: 'DISABLED' };
+  return reauthWithPasswordVia(client, user, password);
+}
+/** Kern mit injiziertem Client (für Tests). @param {any} cl @param {any} u angemeldeter Nutzer @param {string} password */
+export async function reauthWithPasswordVia(cl, u, password) {
+  if (typeof password !== 'string' || password === '') return { ok: false, code: 'PASSWORD_MISSING' };
+  if (!u || typeof u.email !== 'string' || !u.email) return { ok: false, code: 'NO_EMAIL' };
+  /** @type {any} */ let r;
+  try { r = await cl.auth.signInWithPassword({ email: u.email, password }); } catch { return { ok: false, code: 'REAUTH_FAILED' }; }
+  const err = r && r.error;
+  if (err) {
+    const wrong = err.code === 'invalid_credentials' || err.status === 400 || /invalid login credentials/i.test(String(err.message || ''));
+    return { ok: false, code: wrong ? 'WRONG_PASSWORD' : 'REAUTH_FAILED' };
+  }
+  const nu = r && r.data && r.data.user;
+  if (!nu || nu.id !== u.id || !r.data.session) return { ok: false, code: 'REAUTH_FAILED' };
+  return { ok: true, code: 'OK' };
 }
 
 export async function push() {

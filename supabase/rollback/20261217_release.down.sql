@@ -4,6 +4,10 @@
 -- Wirkung: Export/Löschung wieder nur für aktive Konten (C-192 zurück), Kontolöschung (azm_account_delete_prepare) entfällt –
 -- vorher Edge Function delete-account abschalten/entfernen (AZM_ACCOUNT_DELETE_ENABLED nicht "true").
 begin;
+do $$ begin
+  if to_regclass('public.ai_cost_log') is not null then raise exception 'ROLLBACK_ORDER: zuerst supabase/rollback/20261218_beta.down.sql ausführen'; end if;
+end $$;
+
 -- wörtlich aus supabase/migrations/20261216_n2_privacy.sql
 create or replace function public.delete_my_data(p_scope text) returns jsonb
 language plpgsql security definer set search_path = public as $$

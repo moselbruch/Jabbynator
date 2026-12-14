@@ -4,7 +4,26 @@
 // Kontingent-Schreibzugriffe zusätzlich als upserts der Tabelle ai_usage, damit „Quota unverändert“-Prüfungen greifen).
 const db = (globalThis.__supabase ??= { usage: 0, upserts: [], admin: false, blocked: false, usageReads: 0, rpcs: [], rpcFail: false });
 db.rpcs ??= [];
+// Beta (E-K3): Monatsbudget (ai_budget_check) und Kostenprotokoll (ai_cost_record) – eigenes Protokoll db.budget.calls, damit
+// die Kontingent-Prüfungen (db.rpcs) unverändert bleiben. fail: 'error' | 'throw' | 'shape' simuliert Lesefehler.
+db.budget ??= { spentUsd: 0, warned: false, fail: null, calls: [], records: [] };
+export function resetBudget() { Object.assign(db.budget, { spentUsd: 0, warned: false, fail: null }); db.budget.calls.length = 0; db.budget.records.length = 0; }
+function budgetRpc(name, args) {
+  const b = db.budget;
+  b.calls.push({ name, args });
+  if (name === 'ai_budget_check') {
+    if (b.fail === 'throw') throw new Error('netz');
+    if (b.fail === 'error') return { data: null, error: { message: 'function ai_budget_check does not exist' } };
+    if (b.fail === 'shape') return { data: { ok: true }, error: null };
+    const warn = b.spentUsd >= args.p_budget_usd * args.p_warn_ratio;
+    const warnFirst = warn && !b.warned; if (warn) b.warned = true;
+    return { data: { ok: true, month: '2026-12', spentUsd: b.spentUsd, budgetUsd: args.p_budget_usd, warnRatio: args.p_warn_ratio, exhausted: b.spentUsd >= args.p_budget_usd, warn, warnFirst }, error: null };
+  }
+  b.records.push(args); b.spentUsd += args.p_est_usd;
+  return { data: { ok: true, id: b.records.length }, error: null };
+}
 async function rpc(name, args) {
+  if (name === 'ai_budget_check' || name === 'ai_cost_record') return budgetRpc(name, args);
   db.rpcs.push({ name, args });
   if (db.rpcFail) return { data: null, error: { message: 'rpc unavailable' } };
   if (name === 'ai_quota_reserve') {

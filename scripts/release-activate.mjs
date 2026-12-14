@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { buildProposal, currentSwFiles } from './sw-manifest.mjs';
 import { renderCandidate, candidateVersion, versionNumber } from './build-sw-release.mjs';
 
-const APP_VERSION_RE = /^\d+\.\d+(\.\d+)?$/;
+const APP_VERSION_RE = /^\d+\.\d+(\.\d+)?(-beta\.\d+)?$/; // Beta-Build: z. B. 2.0-beta.1
 
 /** Aktivierung berechnen und (wenn write) schreiben. @param {{root:string, appVersion:string, swVersion:string, write?:boolean}} o */
 export function activate({ root, appVersion, swVersion, write = true }) {

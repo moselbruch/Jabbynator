@@ -1,6 +1,7 @@
 // Supabase Edge Function "delete-account" (AZM 2.0 Release, VORBEREITET – nicht freigegeben, nicht deployt).
 // Art. 17 DSGVO: vollständige Löschung des EIGENEN Kontos (Daten, Fotos, Auth-Konto). Logik in ./core.ts.
 // Standardmäßig AUS: ohne AZM_ACCOUNT_DELETE_ENABLED="true" antwortet die Function mit 503 FEATURE_NOT_RELEASED.
+// Beta (E-P8): nur mit frischer Passwort-Anmeldung (JWT-Claim amr, höchstens 300 s alt), sonst 401 REAUTH_REQUIRED.
 // Voraussetzung in der Datenbank: supabase/migrations/20261217_release.sql (azm_account_delete_prepare, nur service_role).
 // SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
@@ -37,6 +38,7 @@ Deno.serve(async (req) => {
     rpc: (name, args) => admin!.rpc(name, args),
     deleteUser: (uid) => admin!.auth.admin.deleteUser(uid),
     log: (e) => console.log("delete-account:", JSON.stringify(e)),
+    now: () => Date.now(),
   });
   return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...cors, "Content-Type": "application/json" } });
 });
