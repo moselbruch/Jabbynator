@@ -91,6 +91,10 @@ export function validateTrainingPlan(plan, ctx) {
   const have = Array.isArray(c.have) ? c.have : null;
   const excl = (Array.isArray(c.exclusions) ? c.exclusions : []).map(normName).filter(Boolean);
   const disliked = new Set((Array.isArray(c.disliked) ? c.disliked : []).map(normName).filter(Boolean));
+  // P2 (C-121): verbindliche Ausschlüsse zusätzlich über exerciseId/familyId (aus resolveExclusions), unabhängig vom Namen.
+  const refs = isTObj(c.exclusionRefs) ? c.exclusionRefs : {};
+  const exclIds = new Set((Array.isArray(refs.exerciseIds) ? refs.exerciseIds : []).filter((/** @type {any} */ x) => typeof x === 'string'));
+  const exclFams = new Set((Array.isArray(refs.familyIds) ? refs.familyIds : []).filter((/** @type {any} */ x) => typeof x === 'string'));
   const metrics = {
     trainingDays: 0, restDays: 0, exercisesPerDay: {}, workSetsPerDay: {}, workSetsPerWeek: 0,
     repRange: null, secondsRange: null, cardioMinutesPerWeek: { min: 0, max: 0 }, restSeconds: null,
@@ -184,6 +188,16 @@ export function validateTrainingPlan(plan, ctx) {
       for (const e of excl) {
         if (e === key) add('error', 'EXCLUDED_EXERCISE', wd, name, `${wd}: „${name}“ ist für dich verbindlich ausgeschlossen.`);
         else if (e.length >= 4 && key.length >= 4 && (key.includes(e) || e.includes(key))) add('error', 'EXCLUDED_POSSIBLE_MATCH', wd, name, `${wd}: „${name}“ ist möglicherweise eine für dich ausgeschlossene Übung.`);
+      }
+      // P2 (C-121): ID-/Familienabgleich über Katalogeintrag (exakter Name) oder ausdrückliche exercise_id der Antwort.
+      {
+        const hit = index.get(key);
+        const xid = typeof x.exercise_id === 'string' ? x.exercise_id : (hit && typeof hit.exerciseId === 'string' ? hit.exerciseId : null);
+        const byId = xid ? (c.catalog || []).find((/** @type {any} */ k) => k && k.exerciseId === xid) : null;
+        const fam = byId && typeof byId.familyId === 'string' ? byId.familyId : (hit && typeof hit.familyId === 'string' ? hit.familyId : null);
+        if (xid && exclIds.has(xid)) add('error', 'EXCLUDED_EXERCISE', wd, name, `${wd}: „${name}“ ist für dich verbindlich ausgeschlossen.`);
+        else if (fam && exclFams.has(fam)) add('error', 'EXCLUDED_POSSIBLE_MATCH', wd, name, `${wd}: „${name}“ gehört zur selben Übungsfamilie wie eine für dich ausgeschlossene Übung.`);
+        if (typeof x.exercise_id === 'string' && Array.isArray(c.catalog) && !byId) add('warning', 'EXERCISE_ID_UNKNOWN', wd, name, `${wd}: Übungs-ID „${short(x.exercise_id)}“ ist im AZM-Katalog unbekannt.`);
       }
       if (disliked.has(key)) add('warning', 'DISLIKED_EXERCISE', wd, name, `${wd}: „${name}“ hast du mit 👎 bewertet.`);
 

@@ -8,7 +8,7 @@
 //   b7f6e62b436f21a2401541f3f605793fe793ad141af3bd62e361b7a5a1634b41  js/core/safety.js
 //   f850899bc63a0096b94a8cd5cd22858cc398f41795876200a59307440be86eb0  js/core/legacy.js
 //   704cefaf799b6b3bbfa4afedac52a0f347a43df031d914da5fe78585444a019f  js/core/safety-display.js
-//   17debf2760391fa588400bd523e7e75a29f8d4347e6c50124d187fd81f77a331  js/core/server-adapter.js
+//   9c91ca6915dfb9c1e3a1652468d462878e939c2921b8af404438ef3ff127ccc3  js/core/server-adapter.js
 // @ts-nocheck
 // deno-lint-ignore-file
 
@@ -1514,7 +1514,7 @@ const __azm_safety = (() => {
    * einen automatischen Ersatz aus. Präferenzen dürfen später über geprüfte Ersatzkanten verarbeitet werden.
    * P0.1a.1 (HC-07): Ein Statusfeld 'withdrawn' hebt einen Schmerz-, medizinischen oder ungeklärten Ausschluss nur mit
    * gesondertem, injiziertem Rücknahmenachweis auf. Eigene Präferenzen darf die Person ohne Nachweis zurücknehmen.
-   * @param {import('./contracts.js').ParsedExclusion} x
+   * @param {ParsedExclusion} x
    * @param {boolean} [withdrawalVerified]
    */
   function classifyExclusion(x, withdrawalVerified = false) {
@@ -1614,7 +1614,7 @@ const __azm_safety = (() => {
   /**
    * Prüfstufe einer Übungs-/Familien-ID über den injizierten Resolver (HC-08). Ohne Resolver oder ohne Autorität bleibt
    * es bei 'syntax_valid'. Ungültige Resolver-Antworten oder Ausnahmen gelten als 'syntax_valid'.
-   * @param {import('./contracts.js').ParsedExclusion} x
+   * @param {ParsedExclusion} x
    * @param {ReturnType<typeof resolveTrustedContext>} trust
    * @param {string|null} catalogVersion
    * @param {Set<string>} limitations
@@ -1710,7 +1710,7 @@ const __azm_safety = (() => {
     if (!prof.ok) { addErrors(prof.errors); reasons.add('SCHEMA_INVALID'); }
     if (prof.clientConflictCodesIgnored) limitations.add('CLIENT_CONFLICT_CODES_IGNORED');
 
-    /** Bestätigung in der Zukunft → nicht bestätigt (HC-06). @param {import('./contracts.js').ParsedAnswer} a */
+    /** Bestätigung in der Zukunft → nicht bestätigt (HC-06). @param {ParsedAnswer} a */
     const confirmedNow = (a) => {
       if (!a.confirmed) return false;
       if (nowMs === null) return false;
@@ -1726,7 +1726,7 @@ const __azm_safety = (() => {
 
     // INT-01: answerRevision verweist auf die Safety-Revision der letzten inhaltlichen Änderung (ANSWER_REVISION_SEMANTICS).
     // Ein Verweis über profile.revision hinaus ist inkonsistent; die Richtigkeit belegt nur ein autoritativer Schnappschuss.
-    /** @param {string} key @returns {import('./contracts.js').ParsedAnswer|null} */
+    /** @param {string} key @returns {ParsedAnswer|null} */
     const answerOf = (key) => (key === 'ageBand' ? prof.ageBand : hasOwn(prof.answers, key) ? prof.answers[key] : null);
     /** @type {Set<string>} */
     const provenUnchanged = new Set();
@@ -2385,7 +2385,7 @@ const __azm_safety_display = (() => {
 
 // ---- js/core/server-adapter.js ----
 const __azm_server_adapter = (() => {
-  const { SCHEMA_VERSION, PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, hasOwn, isPlainObject, isValidTimeMs, CHECK_WARNING_FIELDS } = __azm_contracts;
+  const { SCHEMA_VERSION, PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, hasOwn, isPlainObject, isValidTimeMs, CHECK_WARNING_FIELDS, ANSWER_VALUES } = __azm_contracts;
   const { REASONS, ROUTE_SEVERITY, sortReasonCodes, routeFor, emergencyNoticeFor } = __azm_reason_codes;
   const { DRAFT_POLICY, SERVER_AUTHORITY_AVAILABLE, createTrustedContext, resolveTrustedContext, authorityCanGrant, featureState, policyOrigin } = __azm_policy;
   const { assessSafety, routeFromCurrentWarnings } = __azm_safety;
@@ -2603,11 +2603,19 @@ const __azm_server_adapter = (() => {
    * Aufrufer und synthetische Prüfungen. Wirft nie. @param {unknown} body @returns {{codes: string[], broken: boolean}}
    */
   function currentWarningsOf(body) {
+    // P0.2 (C-98): jedes Warnfeld einzeln lesen. Ein werfender Getter macht das Ergebnis „broken“, verdeckt aber die
+    // lesbaren akuten Meldungen der übrigen Felder nicht mehr (vorher: alle Codes verloren).
+    let broken = false;
+    /** @type {Record<string, unknown>} */
+    const clean = {};
     try {
       if (!isPlainObject(body)) return { codes: [], broken: false };
       const check = own(body, 'check');
       if (!isPlainObject(check)) return { codes: [], broken: false };
-      return { codes: routeFromCurrentWarnings(check).reasonCodes.filter((c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity >= 3), broken: false };
+      for (const f of CHECK_WARNING_FIELDS) { try { const v = own(check, f); if (v !== undefined) clean[f] = v; } catch { broken = true; } }
+    } catch { broken = true; }
+    try {
+      return { codes: routeFromCurrentWarnings(clean).reasonCodes.filter((c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity >= 3), broken };
     } catch { return { codes: [], broken: true }; }
   }
 
@@ -2632,13 +2640,104 @@ const __azm_server_adapter = (() => {
   /**
    * Domänenübergreifende Warnmeldungen (P0.1b.2 §14): Eine Ernährungs- oder Rezeptanfrage mit einer bekannten AKUTEN
    * Warnmeldung (strukturiert unter check.* oder als gleichnamiges Feld der Anfrage, Wert genau 'yes', ab S3) wird
-   * gesperrt, damit die Meldung nicht durch die Anfrageart bedeutungslos wird. Fehlende, unklare oder fremde Felder
-   * sperren hier NICHT (keine neue Ernährungssperre); bestehende Ernährungssperren bleiben unverändert.
-   * Rückgabe null = keine akute Warnmeldung bekannt.
+   * gesperrt, damit die Meldung nicht durch die Anfrageart bedeutungslos wird.
+   *
+   * P0.1d.1: Ernährungs-Warnmeldungsvertrag (SPEC_V2 §7, U11/U12/U14; NUTRITION_SPEC_V1). Gilt für meal UND recipe.
+   * Unabhängig vom aktionsgebundenen Trainingscheck: kein purpose, keine boundAction, keine Session, keine Revision.
+   * Ausgewertet werden nur die vier CHECK_WARNING_FIELDS mit den Werten aus ANSWER_VALUES; die Einstufung der Werte
+   * kommt ausschließlich aus dem Core (routeFromCurrentWarnings), keine eigene medizinische Logik.
+   * Reihenfolge: (1) lesbare akute Warnung → 422 Safety-Route; (2) interner Lesefehler → 503 CORE_INTERNAL_ERROR;
+   * (3) ausdrücklich übermittelter, formal ungültiger/unvollständiger check → 400 SCHEMA_INVALID (Client-Eingabefehler);
+   * unklare Angaben (unknown/declined) bzw. gemeldete Änderung → 422 Klärungsbedarf; (4) fehlt der Schlüssel check
+   * ganz oder sind alle vier Angaben gültig ohne Grund → null, die bestehenden Ernährungsprüfungen laufen unverändert.
+   * null ist nie eine Freigabe. Rückgabe null = diese zusätzliche Prüfung sperrt nicht.
    * @param {unknown} body @param {'meal'|'recipe'} kind
    */
   function nutritionWarningBlock(body, kind) {
-    return acuteWarningBlock(body, 'nutrition', kind === 'recipe' ? 'nutrition_recipe' : 'nutrition_meal', ['NUTRITION_REQUEST_WITH_ACUTE_WARNING']);
+    const action = kind === 'recipe' ? 'nutrition_recipe' : 'nutrition_meal';
+    /** @type {string[]} */
+    let acute = [];
+    try {
+      const st = classifyNutritionCheck(body);
+      acute = st.acuteCodes.slice();
+      /** @type {string[]} */
+      const contractDetails = st.state === 'invalid' ? ['NUTRITION_CHECK_INVALID'] : st.state === 'incomplete' ? ['NUTRITION_CHECK_INCOMPLETE'] : [];
+      if (acute.length) {
+        return blocked(acute[0], GATE_STATUS.SAFETY_ROUTE, 'nutrition', action, null, st.broken ? [...acute, 'CORE_INTERNAL_ERROR'] : acute,
+          ['NUTRITION_REQUEST_WITH_ACUTE_WARNING', ...(st.outsideCheck ? ['WARNING_FIELD_OUTSIDE_CHECK'] : []), ...contractDetails, ...(st.broken ? ['WARNING_CHECK_EXCEPTION'] : [])], 'safety');
+      }
+      if (st.broken) return blocked('CORE_INTERNAL_ERROR', GATE_STATUS.CORE_INTERNAL_ERROR, 'nutrition', action, null, ['CORE_INTERNAL_ERROR'], ['WARNING_CHECK_EXCEPTION'], 'technical');
+      if (st.state === 'invalid' || st.state === 'incomplete') {
+        return blocked('SCHEMA_INVALID', NUTRITION_STATUS.CHECK_INPUT_INVALID, 'nutrition', action, null, ['SCHEMA_INVALID', ...st.clarificationCodes], contractDetails, 'protocol');
+      }
+      if (st.clarificationCodes.length) {
+        return blocked(st.clarificationCodes[0], GATE_STATUS.SAFETY_ROUTE, 'nutrition', action, null, st.clarificationCodes, [], 'safety');
+      }
+      return null;
+    } catch {
+      // Interner Prüfungsfehler ist KEIN „keine Warnung“: technische Sperre; bereits gelesene Akutcodes bleiben erhalten.
+      return technicalWarningBlock(body, 'nutrition', action, acute);
+    }
+  }
+
+  /** HTTP-Status des Ernährungs-Warnmeldungsvertrags (P0.1d.1). Klärungsbedarf und Akutroute nutzen GATE_STATUS.SAFETY_ROUTE. */
+  const NUTRITION_STATUS = Object.freeze({ CHECK_INPUT_INVALID: 400 });
+
+  /**
+   * P0.1d.1: Zustand der übermittelten Warnangaben einer Ernährungs-/Rezeptanfrage. Wirft nie (Lesefehler → broken).
+   * Jede Quelle (jedes Feld der obersten Ebene, jedes Warnfeld in check) wird einzeln gelesen; ein Lesefehler in einer
+   * Quelle verdeckt die lesbaren akuten Meldungen der anderen nicht. Negative Werte heben positive nie auf (Vereinigung).
+   * state: 'absent' (kein Schlüssel check) | 'invalid' (check kein Objekt, auch null/undefined, oder ein Wert außerhalb
+   * ANSWER_VALUES) | 'incomplete' (mindestens ein Warnfeld fehlt) | 'complete' (vier gültige Werte) | 'unreadable'.
+   * acuteCodes: Core-Gründe ab S3 aus check UND oberster Ebene. clarificationCodes: Core-Gründe unter S3 aus check
+   * (CHECK_WARNING_UNCLEAR für unknown/declined/fehlend/ungültig, SAFETY_CHANGED für eine gemeldete Änderung).
+   * Werte werden nie umgewandelt ('YES', true, 1 → ungültig) und nie als 'no' ergänzt.
+   * @param {unknown} body
+   * @returns {{state: 'absent'|'invalid'|'incomplete'|'complete'|'unreadable', acuteCodes: string[], clarificationCodes: string[], outsideCheck: boolean, broken: boolean}}
+   */
+  function classifyNutritionCheck(body) {
+    let broken = false;
+    /** @type {Record<string, string>} */
+    const top = {};
+    /** @type {Record<string, string>} */
+    const clean = {};
+    /** @type {'absent'|'invalid'|'incomplete'|'complete'|'unreadable'} */
+    let state = 'absent';
+    let plain = false;
+    try { plain = isPlainObject(body); } catch { broken = true; }
+    if (plain) {
+      for (const f of CHECK_WARNING_FIELDS) { try { if (own(body, f) === 'yes') top[f] = 'yes'; } catch { broken = true; } }
+      /** @type {boolean} */
+      let present = false;
+      /** @type {unknown} */
+      let check;
+      try { present = hasOwn(body, 'check'); check = present ? own(body, 'check') : undefined; } catch { broken = true; present = true; check = undefined; state = 'unreadable'; }
+      if (present && state !== 'unreadable') {
+        let isObj = false;
+        try { isObj = isPlainObject(check); } catch { broken = true; state = 'unreadable'; }
+        if (state !== 'unreadable') {
+          if (!isObj) state = 'invalid';
+          else {
+            let missing = false;
+            let invalid = false;
+            for (const f of CHECK_WARNING_FIELDS) {
+              try {
+                if (!hasOwn(check, f)) { missing = true; continue; }
+                const v = own(check, f);
+                if (typeof v === 'string' && ANSWER_VALUES.includes(v)) clean[f] = v; else invalid = true;
+              } catch { broken = true; }
+            }
+            state = invalid ? 'invalid' : missing ? 'incomplete' : 'complete';
+          }
+        }
+      }
+    }
+    const sev = (/** @type {string} */ c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity;
+    const fromCheck = state === 'absent' || state === 'unreadable' ? [] : [...routeFromCurrentWarnings(clean).reasonCodes];
+    const fromTop = Object.keys(top).length ? [...routeFromCurrentWarnings(top).reasonCodes.filter((c) => sev(c) >= 3)] : [];
+    const acuteCodes = sortReasonCodes([...new Set([...fromCheck.filter((c) => sev(c) >= 3), ...fromTop])]);
+    const clarificationCodes = sortReasonCodes([...new Set(fromCheck.filter((c) => sev(c) < 3))]);
+    return { state, acuteCodes, clarificationCodes, outsideCheck: fromTop.length > 0, broken };
   }
 
   /**
@@ -2776,7 +2875,7 @@ const __azm_server_adapter = (() => {
     }
   }
 
-  return Object.freeze({ TRAINING_HANDLER_ACTIONS, CLIENT_AUTHORITY_FIELDS, GATE_STATUS, GATE_TEXT, classifyTrainingProtocol, isProductiveRelease, BLOCK_KINDS, blockViolations, featureNotReleasedBlock, knownCurrentWarnings, serverTrustedContext, nutritionWarningBlock, acuteWarningBlock, evaluateTrainingGate });
+  return Object.freeze({ TRAINING_HANDLER_ACTIONS, CLIENT_AUTHORITY_FIELDS, GATE_STATUS, GATE_TEXT, classifyTrainingProtocol, isProductiveRelease, BLOCK_KINDS, blockViolations, featureNotReleasedBlock, knownCurrentWarnings, serverTrustedContext, nutritionWarningBlock, NUTRITION_STATUS, classifyNutritionCheck, acuteWarningBlock, evaluateTrainingGate });
 })();
 
 export const SCHEMA_VERSION = __azm_contracts.SCHEMA_VERSION;
@@ -2906,5 +3005,7 @@ export const featureNotReleasedBlock = __azm_server_adapter.featureNotReleasedBl
 export const knownCurrentWarnings = __azm_server_adapter.knownCurrentWarnings;
 export const serverTrustedContext = __azm_server_adapter.serverTrustedContext;
 export const nutritionWarningBlock = __azm_server_adapter.nutritionWarningBlock;
+export const NUTRITION_STATUS = __azm_server_adapter.NUTRITION_STATUS;
+export const classifyNutritionCheck = __azm_server_adapter.classifyNutritionCheck;
 export const acuteWarningBlock = __azm_server_adapter.acuteWarningBlock;
 export const evaluateTrainingGate = __azm_server_adapter.evaluateTrainingGate;

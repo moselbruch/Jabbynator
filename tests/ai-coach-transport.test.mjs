@@ -1,0 +1,121 @@
+// N2 – vorbereiteter Anthropic-Transport der Edge Function ai-coach (supabase/functions/ai-coach/anthropic-transport.ts).
+// Nur mit gefälschtem fetch: kein Netz, kein Schlüssel, keine echten KI-Aufrufe.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  ANTHROPIC_MODEL, ANTHROPIC_URL, ANTHROPIC_VERSION, ANTHROPIC_TRANSPORT_LIMITS, realTransportGate, buildAnthropicRequest, extractAnthropicText,
+  createAnthropicCoachTransport, selectCoachTransport,
+} from '../supabase/functions/ai-coach/anthropic-transport.ts';
+import { buildCoachPrompt, handleCoachRequest, createSimulatedCoachTransport } from '../js/ai-coach-server-core.js';
+import { AI_CALLS_ENABLED, buildAiContext, validateAiResponse } from '../js/training-engine/ai-interface.js';
+import * as P from '../js/core/policy.js';
+import * as SA from '../js/core/server-adapter.js';
+
+const KEY = 'test-key-not-real';
+const env = (o = {}) => { const m = { AI_COACH_REAL_TRANSPORT: 'true', ANTHROPIC_API_KEY: KEY, ...o }; return { get: (k) => m[k] }; };
+function fakeFetch(respond = () => okMsg('{"text":"x","referencedCodes":[]}')) {
+  const calls = [];
+  const f = async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return respond(url, init); };
+  f.calls = calls;
+  return f;
+}
+const okMsg = (text, o = {}) => new Response(JSON.stringify({ id: 'msg_x', type: 'message', role: 'assistant', model: ANTHROPIC_MODEL,
+  content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }], stop_reason: 'end_turn', ...o }), { status: 200, headers: { 'content-type': 'application/json' } });
+const explainCtx = () => buildAiContext('explanation', { decision: 'LOAD_INCREASE', codes: ['TOP_OF_RANGE_HIT'], numbers: [] }, { safetyRevision: '3', planVersion: '2', locale: 'de' });
+const sig = () => new AbortController().signal;
+
+test('N2-TR-01 Sperren: Kern-Schalter, Umgebungs-Schalter und Schlüssel – jede einzeln schließt; Standard simuliert', async () => {
+  assert.equal(AI_CALLS_ENABLED, false, 'Kern bleibt in dieser Phase gesperrt');
+  assert.deepEqual(realTransportGate(env(), false), { ok: false, code: 'AI_CALLS_DISABLED' });
+  for (const v of [undefined, '', 'TRUE', '1', 'yes', 'false']) {
+    assert.deepEqual(realTransportGate(env({ AI_COACH_REAL_TRANSPORT: v }), true), { ok: false, code: 'REAL_TRANSPORT_NOT_ENABLED' }, String(v));
+  }
+  for (const v of [undefined, '', '   ']) assert.deepEqual(realTransportGate(env({ ANTHROPIC_API_KEY: v }), true), { ok: false, code: 'API_KEY_MISSING' });
+  assert.equal(realTransportGate(env(), true).ok, true);
+  const f = fakeFetch();
+  for (const [e, on] of [[env(), false], [env({ AI_COACH_REAL_TRANSPORT: undefined }), true], [env({ ANTHROPIC_API_KEY: undefined }), true]]) {
+    assert.equal(createAnthropicCoachTransport({ env: e, aiCallsEnabled: on, fetchImpl: f }).ok, false);
+    const t = selectCoachTransport({ env: e, aiCallsEnabled: on, simulated: () => createSimulatedCoachTransport(), fetchImpl: f });
+    assert.equal(t.kind, 'simulated');
+  }
+  // Produktive Verdrahtung: index.ts reicht den Kern-Schalter durch (heute false) → immer simuliert
+  const idx = readFileSync(new URL('../supabase/functions/ai-coach/index.ts', import.meta.url), 'utf8');
+  assert.match(idx, /selectCoachTransport\(\{ env: Deno\.env, aiCallsEnabled: \(COACH\.AI_CALLS_ENABLED as boolean\) === true,/);
+  assert.equal(selectCoachTransport({ env: env(), aiCallsEnabled: AI_CALLS_ENABLED, simulated: () => createSimulatedCoachTransport(), fetchImpl: f }).kind, 'simulated');
+  assert.equal(f.calls.length, 0, 'nie ein Aufruf');
+});
+
+test('N2-TR-02 Anfrage: Messages API, Modell, Header, Systemprompt aus buildCoachPrompt, minimaler Body, Signal durchgereicht', async () => {
+  const f = fakeFetch();
+  const t = createAnthropicCoachTransport({ env: env(), aiCallsEnabled: true, fetchImpl: f });
+  assert.equal(t.ok, true); assert.equal(t.transport.kind, 'anthropic');
+  const prompt = buildCoachPrompt(explainCtx());
+  const s = sig();
+  const out = await t.transport.send({ requestKey: 'req-0001-abcdef', prompt, signal: s });
+  assert.equal(out, '{"text":"x","referencedCodes":[]}');
+  assert.equal(f.calls.length, 1);
+  const c = f.calls[0];
+  assert.equal(c.url, ANTHROPIC_URL); assert.equal(c.init.method, 'POST'); assert.equal(c.init.signal, s);
+  assert.deepEqual(c.init.headers, { 'content-type': 'application/json', 'x-api-key': KEY, 'anthropic-version': ANTHROPIC_VERSION });
+  assert.deepEqual(Object.keys(c.body).sort(), ['max_tokens', 'messages', 'model', 'output_config', 'system']);
+  assert.equal(c.body.model, 'claude-opus-5-5'); assert.equal(c.body.max_tokens, ANTHROPIC_TRANSPORT_LIMITS.maxTokens);
+  assert.equal(c.body.system, prompt.system); assert.deepEqual(c.body.output_config, { effort: 'low' });
+  assert.equal(c.body.messages.length, 1); assert.equal(c.body.messages[0].role, 'user');
+  const user = JSON.parse(c.body.messages[0].content);
+  assert.deepEqual(Object.keys(user).sort(), ['immutableRules', 'locale', 'outputContract', 'payload', 'repair', 'task']);
+  assert.equal(user.task, 'explanation'); assert.equal('system' in user, false);
+  assert.equal(c.init.body.includes(KEY), false, 'Schlüssel nie im Body');
+  assert.deepEqual(buildAnthropicRequest(buildCoachPrompt(explainCtx(), 'AI_RESPONSE_SCHEMA_INVALID')).messages[0].content.includes('previousErrorCode'), true);
+});
+
+test('N2-TR-03 Antwort: Textblöcke, Codezaun, thinking ignoriert → Kern-Validator; Fehler nur als Codes', async () => {
+  const ctx = explainCtx();
+  const text = extractAnthropicText(JSON.parse(await okMsg('```json\n{"text":"Die Engine hat entschieden.","referencedCodes":["TOP_OF_RANGE_HIT"]}\n```').text()));
+  assert.equal(validateAiResponse(ctx, JSON.parse(text)).ok, true, 'Ausgabe passt zum bestehenden Validator');
+  assert.throws(() => extractAnthropicText({ content: [], stop_reason: 'refusal' }), (e) => e.code === 'REFUSAL');
+  assert.throws(() => extractAnthropicText({ nope: 1 }), (e) => e.code === 'RESPONSE_SHAPE');
+  const run = async (respond) => {
+    const f = fakeFetch(respond);
+    const t = createAnthropicCoachTransport({ env: env(), aiCallsEnabled: true, fetchImpl: f }).transport;
+    try { return { v: await t.send({ requestKey: 'k-12345678', prompt: buildCoachPrompt(ctx), signal: sig() }) }; } catch (e) { return { code: e.code, msg: String(e.message) }; }
+  };
+  assert.deepEqual(await run(() => new Response('{"type":"error"}', { status: 429 })), { code: 'HTTP_429', msg: 'HTTP_429' });
+  assert.deepEqual(await run(() => new Response('x', { status: 401 })), { code: 'HTTP_401', msg: 'HTTP_401' });
+  assert.equal((await run(() => { throw new TypeError(`fetch failed ${KEY}`); })).code, 'NETWORK');
+  assert.equal((await run(() => new Response('kein json', { status: 200 }))).code, 'RESPONSE_SHAPE');
+  assert.equal((await run(() => okMsg('', { stop_reason: 'refusal', content: [] }))).code, 'REFUSAL');
+  assert.equal((await run(() => new Response('{}', { status: 200, headers: { 'content-length': String(10 ** 7) } }))).code, 'RESPONSE_TOO_LARGE');
+  assert.equal((await run(() => new Response('"' + 'x'.repeat(ANTHROPIC_TRANSPORT_LIMITS.maxResponseBytes) + '"', { status: 200 }))).code, 'RESPONSE_TOO_LARGE');
+  for (const r of [await run(() => { throw new Error(KEY); })]) assert.equal(JSON.stringify(r).includes(KEY), false, 'Schlüssel nie in Fehlern');
+});
+
+test('N2-TR-04 Deadline: abgebrochenes Signal → TIMEOUT bzw. NOT_SENT vor dem Versand; Umschalten zur Laufzeit → NOT_SENT', async () => {
+  const ac = new AbortController();
+  const f = fakeFetch((_, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })));
+  const t = createAnthropicCoachTransport({ env: env(), aiCallsEnabled: true, fetchImpl: f }).transport;
+  const p = t.send({ requestKey: 'k-12345678', prompt: buildCoachPrompt(explainCtx()), signal: ac.signal });
+  ac.abort();
+  await assert.rejects(p, (e) => e.code === 'TIMEOUT');
+  await assert.rejects(t.send({ requestKey: 'k-12345678', prompt: buildCoachPrompt(explainCtx()), signal: ac.signal }), (e) => e.code === 'NOT_SENT');
+  assert.equal(f.calls.length, 1);
+  const m = { AI_COACH_REAL_TRANSPORT: 'true', ANTHROPIC_API_KEY: KEY };
+  const f2 = fakeFetch();
+  const t2 = createAnthropicCoachTransport({ env: { get: (k) => m[k] }, aiCallsEnabled: true, fetchImpl: f2 }).transport;
+  m.AI_COACH_REAL_TRANSPORT = 'false';
+  await assert.rejects(t2.send({ requestKey: 'k-12345678', prompt: buildCoachPrompt(explainCtx()), signal: sig() }), (e) => e.code === 'NOT_SENT');
+  assert.equal(f2.calls.length, 0, 'Sperre bei jedem Versand');
+});
+
+test('N2-TR-05 Kern weist den echten Transport ab (AI_CALLS_ENABLED=false): REAL_CALLS_DISABLED, keine Reservierung, kein fetch', async () => {
+  const f = fakeFetch();
+  const t = createAnthropicCoachTransport({ env: env(), aiCallsEnabled: true, fetchImpl: f }).transport; // Sperre absichtlich umgangen
+  const rpcs = [];
+  const catalog = { exercises: () => [], byId: () => null, recommendable: () => false };
+  const r = await handleCoachRequest({ userId: 'u1', body: { task: 'explanation', requestKey: 'req-0001-abcdef', binding: { safetyRevision: 3, planVersion: 2 },
+    input: { decision: 'LOAD_INCREASE', codes: ['TOP_OF_RANGE_HIT'], numbers: [] } } }, {
+    rpc: async (n) => { rpcs.push(n); return {}; }, readAccount: async () => ({ active: true }), readSafety: async () => ({ revision: 3, openWarnings: 0, blocked: false }),
+    readPlanHead: async () => ({ version: 2 }), transport: t, now: () => 0, serverGate: { core: { ...P, ...SA }, catalog },
+  });
+  assert.equal(r.code, 'REAL_CALLS_DISABLED'); assert.deepEqual(rpcs, []); assert.equal(f.calls.length, 0);
+});

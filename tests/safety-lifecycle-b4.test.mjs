@@ -312,7 +312,8 @@ test(pn(24, 'B15: Beenden ohne gültige Einträge parkt Sicherungen getrennt; Ve
   const parked = S.state.quarantinedSessions[1];
   assert.equal(parked.reason, 'DISCARDED'); assert.equal(JSON.stringify(parked).includes('"w":70'), false, 'verworfene Ist-Werte nicht aufbewahrt');
   // P0.1b.5 (B18, geänderte Erwartung): Satzsicherungen mit ursprünglichem Satzindex statt flacher Liste.
-  assert.deepEqual(parked.session.entries[0].sets, [{ index: 1, warm: false, legacyPrefill: { w: 41, r: 9, up: false } }]);
+  // GEÄNDERT in P0.2 (P2-05): Absonderungen/Sicherungen nennen zusätzlich die ursprüngliche Position (origIndex) und Eintrags-ID.
+  assert.deepEqual(parked.session.entries[0].sets, [{ index: 1, origIndex: 1, warm: false, legacyPrefill: { w: 41, r: 9, up: false } }]);
   assert.equal(parked.session.entries[0].index, 0);
 });
 

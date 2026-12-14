@@ -5,6 +5,10 @@ import * as C from './cloud.js';
 import * as F from './nutrition.js';
 import * as NR from './nutrition-rules.js';
 import * as HC from './health-consistency.js';
+import * as SG from './safety-gate.js';
+import * as NC from './nutrition-check.js';
+import * as RG from './request-guard.js';
+import { NUTRITION_CHECK_TRANSMIT } from './p02-dev-config.js';
 import { h, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
 
 let rerender = () => {};
@@ -156,32 +160,119 @@ function recipeBlock(m, di, close) {
     h('button', { class: 'btn block', onclick: () => { close(); loadRecipe(m, di); } }, '📖 Genaue Kochanleitung'));
 }
 
+/** P0.1d: Ernährungs-Safety vor jeder automatisierten Empfehlung (nur mit Integration; sonst unverändert). true = gesperrt. */
+/** @param {string} purpose */
+function nutritionBlocked(purpose) {
+  const r = SG.nutritionAccess(state, purpose);
+  if (!r.blocked) return false;
+  /** @type {[string, () => void][]} */
+  const extra = r.category === 'clarification' || r.category === 'restricted' ? [['Sicherheitsangaben öffnen', () => { import('./safety-profile-ui.js').then((m) => m.openProfile()).catch(() => {}); }]] : [];
+  SG.showNutritionBlock(r, extra);
+  return true;
+}
+
+// P0.2: asynchrone KI-Ergebnisse nur im unveränderten Kontext, bei unveränderter Safety-Lage und ohne Doppelanfragen.
+const guards = RG.createRequestGuards({
+  context: () => S.contextToken(), isCurrent: (c) => S.contextIsCurrent(c),
+  userId: () => (C.user ? C.user.id : null), safetySig: () => SG.safetySignature(state),
+});
+/** Ergebnis verwerfen, wenn sich etwas geändert hat; true = verworfen (Hinweis gezeigt). @param {any} g */
+function discarded(g) {
+  const v = g.check();
+  if (v.ok) return false;
+  closeSheet(); toast(RG.discardText(v.reason));
+  return true;
+}
+
+/**
+ * P0.2 (C-99/C-100): Ernährungs-Warncheck für genau diese Anfrage. Nur mit NUTRITION_CHECK_TRANSMIT (Standard aus).
+ * Vier Fragen ohne Vorauswahl; ein „Ja“ bei Notfall/Dringend/Stop wirkt sofort (lokal aufbewahrt, Anzeige mit Vorrang).
+ * Rückgabe {ok:true, check} nur bei vier „Nein“. Wirft nie. @param {'meal_plan'|'recipe'} purpose
+ */
+export function askNutritionCheck(purpose) {
+  return new Promise((resolve) => {
+    const c = NC.newNutritionCheck(purpose, Date.now());
+    const checkId = `nc-${S.uid()}`;
+    let done = false;
+    const finish = (/** @type {any} */ r) => { if (!done) { done = true; resolve(r); } };
+    const stop = (/** @type {{state: string, codes: string[]}} */ ev) => {
+      SG.retainNutritionCheck(state, NC.retentionSource(c, checkId)); save({ silent: true });
+      finish({ ok: false, reason: ev.state });
+      const d = SG.currentNotice(state);
+      if (ev.state === 'acute' && d) return SG.showSafety(d, null, [], { 'data-nutrition-code': ev.codes[0], 'data-nutrition-category': 'check' });
+      openSheet('Erst klären', h('div', { class: 'stack', 'data-code': 'NUTRITION_CHECK_STOP', 'data-nutrition-code': ev.codes[0] || '' },
+        h('p', {}, ev.state === 'changed' ? 'Du hast eine neue Einschränkung oder Änderung deiner Gesundheit angegeben. Bitte aktualisiere zuerst deine Sicherheitsangaben.' : 'Ohne klare Antworten erstellt AZM keine KI-Ernährungsempfehlung. Du kannst dein Essen weiterhin selbst eintragen.'),
+        h('p', { class: 'small muted' }, 'Das ist keine medizinische Bewertung.')));
+    };
+    openSheet('Kurzer Sicherheitscheck', (/** @type {() => void} */ close) => {
+      const submit = h('button', { class: 'btn primary block', disabled: true, 'data-code': 'NUTRITION_CHECK_SUBMIT', onclick: () => {
+        const ev = NC.evaluate(c);
+        if (ev.state === 'clear') { finish({ ok: true, check: c }); close(); return; }
+        if (ev.state === 'incomplete') return;
+        stop(ev);
+      } }, 'Weiter');
+      return h('div', { class: 'stack', 'data-code': 'NUTRITION_CHECK' },
+        h('p', { class: 'small muted' }, 'Gilt nur für diese eine Anfrage. Es gibt keine Vorauswahl.'),
+        ...NC.NUTRITION_CHECK_FIELDS.map((f) => {
+          const row = h('div', { class: 'chips', 'data-field': f });
+          for (const v of NC.NUTRITION_CHECK_ANSWERS) row.append(h('button', { class: 'chip', 'data-value': v, onclick: (/** @type {any} */ e) => {
+            NC.answer(c, f, v);
+            for (const b of row.children) b.classList.toggle('sel', b === e.currentTarget);
+            const ev = NC.evaluate(c);
+            if (ev.state === 'acute') { stop(ev); return; }
+            submit.disabled = ev.state === 'incomplete';
+          } }, SG.ANSWER_TEXTS[/** @type {keyof typeof SG.ANSWER_TEXTS} */ (v)]));
+          return h('div', { class: 'stack' }, h('strong', {}, SG.CHECK_FIELD_TEXTS[/** @type {keyof typeof SG.CHECK_FIELD_TEXTS} */ (f)]), row);
+        }),
+        submit);
+    }, { onClose: () => finish({ ok: false, reason: 'cancelled' }) });
+  });
+}
+
 async function loadRecipe(m, di, force = false) {
   if (!C.enabled || !C.user) return toast('Dafür musst du angemeldet sein.');
   const p = plan();
   const key = (m.title || '').trim().toLowerCase();
-  // Gleiches Gericht woanders im Plan schon mit Anleitung? Dann übernehmen.
+  // Gleiches Gericht woanders im Plan schon mit Anleitung? Dann übernehmen (vorhandene Anleitung, keine neue Empfehlung).
   if (!force) {
     const same = p.days.flatMap((d) => d.meals).find((x) => x !== m && x.recipe && (x.title || '').trim().toLowerCase() === key);
     if (same) { m.recipe = JSON.parse(JSON.stringify(same.recipe)); save(); return showMeal(m, di); }
   }
+  if (nutritionBlocked('recipe')) return;
+  let chk = null;
+  if (NUTRITION_CHECK_TRANSMIT) {
+    const r = await askNutritionCheck('recipe');
+    if (!r.ok) return;
+    chk = r.check;
+    if (nutritionBlocked('recipe')) return;
+  }
+  const g = guards.begin(`recipe:${m.id || key}`);
+  if (!g) return toast('Die Anleitung wird schon erstellt, oder die Sicherheitslage ist gerade nicht lesbar.');
   openSheet('KI schreibt die Anleitung …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }), h('p', { class: 'muted small' }, 'Dauert meist 10 bis 30 Sekunden.')));
   try {
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: { kind: 'recipe', title: m.title, prep: m.prep, items: (m.items || []).map((x) => ({ name: x.name, grams: x.grams })) } });
+    const body = NC.attachCheck({ kind: 'recipe', title: m.title, prep: m.prep, items: (m.items || []).map((x) => ({ name: x.name, grams: x.grams })) }, chk, NUTRITION_CHECK_TRANSMIT);
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body });
+    // P0.2: Kontext, Konto und Safety-Lage vor jeder Anzeige/Speicherung erneut prüfen (auch für Fehlerantworten).
+    if (discarded(g)) return;
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
-      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      let j = null;
+      try { j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      if (j && j.safety && j.safety.blocked === true) { closeSheet(); SG.showServerNutritionBlock(j, msg); return; }
       throw new Error(msg);
     }
     if (!data || !Array.isArray(data.steps) || !data.steps.length) throw new Error('Die KI hat keine Anleitung geliefert. Ist die Funktion „generate-plan“ schon neu deployed?');
     const recipe = { minutes: Number(data.minutes) || 0, tools: (data.tools || []).map(String).slice(0, 8), steps: data.steps.map(String).slice(0, 12), tips: String(data.tips || '') };
+    // P0.2: unmittelbar vor dem Speichern: Safety erneut prüfen; Plan und Gericht müssen noch dieselben sein.
+    if (nutritionBlocked('recipe')) return;
+    if (plan() !== p || !p.days.some((/** @type {any} */ d) => d.meals.includes(m))) { closeSheet(); return toast('Der Plan hat sich inzwischen geändert. Die Anleitung wurde nicht übernommen.'); }
     for (const x of p.days.flatMap((d) => d.meals)) if ((x.title || '').trim().toLowerCase() === key) x.recipe = recipe;
     m.recipe = recipe;
     save(); closeSheet(); showMeal(m, di);
   } catch (e) {
     closeSheet();
     openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler'));
-  }
+  } finally { g.end(); }
 }
 
 // ---------- Nachträglich ändern ----------
@@ -374,6 +465,7 @@ export function buildMealRequest(a, prof, calc = null) {
 
 export function runWizard() {
   if (!C.enabled || !C.user) return toast('Bitte zuerst anmelden.');
+  if (nutritionBlocked('meal_plan')) return;
   const n = F.N();
   const prof = n.profile;
   if (!prof || !prof.safety) {
@@ -467,17 +559,32 @@ async function generate(a, prof, calc) {
   const { confirmed, ...keep } = a; // Bestätigung gilt nur für diesen Durchgang
   // Frühere Antworten (z. B. die alte Schlauchmagen-Angabe) bleiben erhalten, nur die neuen Antworten werden ergänzt.
   state.mealPlanAnswers = { ...(state.mealPlanAnswers || {}), ...keep, foodAllergyAt: Date.now() }; save({ silent: true });
+  // P0.1d: unmittelbar vor dem Aufruf erneut prüfen (Lage kann sich während des Fragebogens geändert haben).
+  if (nutritionBlocked('meal_plan')) return;
+  let chk = null;
+  if (NUTRITION_CHECK_TRANSMIT) {
+    const r = await askNutritionCheck('meal_plan');
+    if (!r.ok) return;
+    chk = r.check;
+    if (nutritionBlocked('meal_plan')) return;
+  }
+  const g = guards.begin('meal_plan');
+  if (!g) return toast('Ein Ernährungsplan wird schon erstellt, oder die Sicherheitslage ist gerade nicht lesbar.');
   openSheet('KI erstellt deinen Ernährungsplan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 1 bis 2 Minuten. Lass die App dabei offen.')));
   try {
-    const { data, error } = await C.client.functions.invoke('generate-plan', { body: buildMealRequest(a, prof, calc) });
+    const { data, error } = await C.client.functions.invoke('generate-plan', { body: NC.attachCheck(buildMealRequest(a, prof, calc), chk, NUTRITION_CHECK_TRANSMIT) });
+    if (discarded(g)) return;
     if (error) {
       let msg = 'Die KI ist gerade nicht erreichbar.';
+      let jb = null;
       try {
         const j = await error.context.json();
+        jb = j;
         if (j.error) msg = j.error;
         if (j.details && j.details.length && j.code !== 'CLIENT_OUTDATED') msg += ` ${j.details[0].message}`;
       } catch (e) { /* ignorieren */ }
+      if (jb && jb.safety && jb.safety.blocked === true) { closeSheet(); SG.showServerNutritionBlock(jb, msg); return; }
       throw new Error(msg);
     }
     if (!data || !Array.isArray(data.days)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
@@ -489,15 +596,26 @@ async function generate(a, prof, calc) {
       p.days[i].meals = (d.meals || []).map((m) => ({ id: S.uid(), meal: MEAL_ORDER.includes(m.meal) ? m.meal : 'snack', title: String(m.title || 'Mahlzeit'), prep: String(m.prep || ''), items: (m.items || []).filter((x) => x && x.name) }));
     }
     if (!p.days.some((d) => d.meals.length)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
+    if (nutritionBlocked('meal_plan')) return;
     closeSheet();
-    const apply = () => { state.mealPlan = p; selDay = S.weekdayIndex(); tab = 'week'; save(); location.hash = '#/mealplan'; rerender(); toast('Ernährungsplan erstellt'); };
+    const before = state.mealPlan;
+    // P0.2: auch ein später bestätigter Dialog prüft Kontext, Safety-Lage und den zu ersetzenden Plan erneut.
+    const apply = () => {
+      if (discarded(g) || nutritionBlocked('meal_plan')) return;
+      if (state.mealPlan !== before) return toast('Dein Ernährungsplan hat sich inzwischen geändert. Der neue Plan wurde nicht übernommen.');
+      state.mealPlan = p; selDay = S.weekdayIndex(); tab = 'week'; save(); location.hash = '#/mealplan'; rerender(); toast('Ernährungsplan erstellt');
+    };
     if (state.mealPlan && state.mealPlan.days.some((d) => d.meals.length)) confirmSheet('Plan ersetzen?', 'Dein bisheriger Ernährungsplan wird durch den neuen ersetzt.', 'Ersetzen', apply);
     else apply();
   } catch (e) {
     closeSheet();
     openSheet('Hat nicht geklappt', h('p', {}, e.message || 'Fehler beim Erstellen'));
-  }
+  } finally { g.end(); }
 }
+
+// Für Tests (P0.2): Ernährungsplan und Rezept direkt anfordern (gleicher Ablauf wie aus Assistent bzw. Gericht).
+export const _generate = (/** @type {any} */ a, /** @type {any} */ prof, /** @type {any} */ calc) => generate(a, prof, calc);
+export const _loadRecipe = (/** @type {any} */ m, /** @type {number} */ di, /** @type {boolean} */ force) => loadRecipe(m, di, force);
 
 // Für Tests
 export const _applyData = (data) => { const p = emptyPlan(data.name); p.summary = data.summary || ''; if (data.sleeve) p.sleeve = data.sleeve; for (const d of data.days) { const i = S.WEEKDAYS.indexOf(d.weekday); if (i >= 0) p.days[i].meals = d.meals.map((m) => ({ id: S.uid(), ...m })); } state.mealPlan = p; save(); };

@@ -1,0 +1,1826 @@
+{
+ "note": "Eingefrorener Altstand js/catalog.js vor P1 (95 Einträge). Nicht ändern.",
+ "catalog": [
+  {
+   "nr": "01",
+   "name": "Butterfly / Pec-Deck",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "02",
+   "name": "Brustpresse gerade",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "03",
+   "name": "Brustpresse schräg (obere Brust)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Obere Brust"
+  },
+  {
+   "nr": "04",
+   "name": "Kabelzug obere Brust (unten → oben)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Obere Brust"
+  },
+  {
+   "nr": "05",
+   "name": "Hammer Curls",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "06",
+   "name": "Preacher Curls (Scott-Curls)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "07",
+   "name": "Rudern am Gerät, breiter Griff",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "08",
+   "name": "Latzug, breiter Griff",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)"
+  },
+  {
+   "nr": "09",
+   "name": "Rückenstrecker",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Unterer Rücken"
+  },
+  {
+   "nr": "10",
+   "name": "Einarmiges Kurzhantelrudern",
+   "type": "weight",
+   "step": 1,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "11",
+   "name": "Trizepsdrücken Kabel mit Seil",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "12",
+   "name": "Einarmiges Trizepsstrecken über Kopf (KH)",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "13",
+   "name": "Trizepsstrecken über Kopf (SZ-Stange)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "14",
+   "name": "Beinpresse",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "15",
+   "name": "Beinstrecker",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "16",
+   "name": "Beinbeuger liegend",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel"
+  },
+  {
+   "nr": "17",
+   "name": "Beinbeuger sitzend",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel"
+  },
+  {
+   "nr": "18",
+   "name": "Wadenheben Maschine",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Waden"
+  },
+  {
+   "nr": "19",
+   "name": "Crunches",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Gerader Bauch"
+  },
+  {
+   "nr": "20",
+   "name": "Beinheben",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Unterer Bauch"
+  },
+  {
+   "nr": "21",
+   "name": "Schulterpresse",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Vordere Schulter"
+  },
+  {
+   "nr": "22",
+   "name": "Seitheben an der Maschine",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Seitliche Schulter"
+  },
+  {
+   "nr": "23",
+   "name": "Butterfly Reverse (hintere Schulter)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Hintere Schulter"
+  },
+  {
+   "nr": "24",
+   "name": "Shrugs Multipresse",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Nacken"
+  },
+  {
+   "nr": "25",
+   "name": "Trizepsdrücken Kabel SZ, Reverse-Griff",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "26",
+   "name": "Einarmiges Trizepsstrecken über Kopf sitzend (KH)",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "27",
+   "name": "Laufband",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "28",
+   "name": "Crosstrainer",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "29",
+   "name": "Fahrrad-Ergometer",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "30",
+   "name": "Bankdrücken (Langhantel)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "31",
+   "name": "Schrägbankdrücken (Kurzhanteln)",
+   "type": "weight",
+   "step": 1,
+   "group": "brust",
+   "sub": "Obere Brust"
+  },
+  {
+   "nr": "32",
+   "name": "Kurzhantel-Bankdrücken",
+   "type": "weight",
+   "step": 1,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "33",
+   "name": "Dips an Barren",
+   "type": "reps",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Untere Brust"
+  },
+  {
+   "nr": "34",
+   "name": "Liegestütze",
+   "type": "reps",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "35",
+   "name": "Kniebeugen (Langhantel)",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "36",
+   "name": "Front Squats",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "37",
+   "name": "Ausfallschritte mit Kurzhanteln",
+   "type": "weight",
+   "step": 1,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "38",
+   "name": "Rumänisches Kreuzheben",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel"
+  },
+  {
+   "nr": "39",
+   "name": "Kreuzheben",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Unterer Rücken"
+  },
+  {
+   "nr": "40",
+   "name": "Hip Thrusts",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "41",
+   "name": "Abduktoren-Maschine",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "42",
+   "name": "Adduktoren-Maschine",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Innenschenkel"
+  },
+  {
+   "nr": "43",
+   "name": "Klimmzüge",
+   "type": "reps",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)"
+  },
+  {
+   "nr": "44",
+   "name": "Kabelrudern sitzend",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "45",
+   "name": "Langhantelrudern vorgebeugt",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "46",
+   "name": "T-Bar Rudern",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "47",
+   "name": "Face Pulls",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Hintere Schulter"
+  },
+  {
+   "nr": "48",
+   "name": "Überzüge am Kabel",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)"
+  },
+  {
+   "nr": "49",
+   "name": "Military Press",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Vordere Schulter"
+  },
+  {
+   "nr": "50",
+   "name": "Arnold Press",
+   "type": "weight",
+   "step": 1,
+   "group": "schultern",
+   "sub": "Vordere Schulter"
+  },
+  {
+   "nr": "51",
+   "name": "Frontheben",
+   "type": "weight",
+   "step": 1,
+   "group": "schultern",
+   "sub": "Vordere Schulter"
+  },
+  {
+   "nr": "52",
+   "name": "Aufrechtes Rudern",
+   "type": "weight",
+   "step": 2.5,
+   "group": "schultern",
+   "sub": "Seitliche Schulter"
+  },
+  {
+   "nr": "53",
+   "name": "Langhantel-Curls",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "54",
+   "name": "SZ-Curls",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "55",
+   "name": "Kurzhantel-Curls",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "56",
+   "name": "Konzentrationscurls",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "57",
+   "name": "Kabelcurls",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "58",
+   "name": "Schrägbank-Curls",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Bizeps"
+  },
+  {
+   "nr": "59",
+   "name": "Trizepsdrücken am Kabel",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "60",
+   "name": "French Press",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "61",
+   "name": "Überkopf-Trizepsstrecken",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "62",
+   "name": "Trizeps-Kickbacks",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "63",
+   "name": "Enges Bankdrücken",
+   "type": "weight",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "64",
+   "name": "Bankdips",
+   "type": "reps",
+   "step": 2.5,
+   "group": "arme",
+   "sub": "Trizeps"
+  },
+  {
+   "nr": "65",
+   "name": "Plank",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Stabilität"
+  },
+  {
+   "nr": "66",
+   "name": "Seitstütz",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Seitlicher Bauch"
+  },
+  {
+   "nr": "67",
+   "name": "Russian Twists",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Seitlicher Bauch"
+  },
+  {
+   "nr": "68",
+   "name": "Mountain Climbers",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Stabilität"
+  },
+  {
+   "nr": "69",
+   "name": "Ab Wheel Rollouts",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Gerader Bauch"
+  },
+  {
+   "nr": "70",
+   "name": "Rudergerät",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "71",
+   "name": "Seilspringen",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "72",
+   "name": "Goblet Squats",
+   "type": "weight",
+   "step": 1,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "73",
+   "name": "Hackenschmidt-Kniebeugen",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "74",
+   "name": "Step-ups",
+   "type": "weight",
+   "step": 1,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "75",
+   "name": "Kettlebell Swings",
+   "type": "weight",
+   "step": 2,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "76",
+   "name": "Good Mornings",
+   "type": "weight",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Unterer Rücken"
+  },
+  {
+   "nr": "77",
+   "name": "Unterarmcurls",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Unterarme"
+  },
+  {
+   "nr": "78",
+   "name": "Superman",
+   "type": "reps",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Unterer Rücken"
+  },
+  {
+   "nr": "79",
+   "name": "Hüftstrecken am Kabel",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "80",
+   "name": "Sumo-Kniebeugen",
+   "type": "weight",
+   "step": 1,
+   "group": "beine",
+   "sub": "Innenschenkel"
+  },
+  {
+   "nr": "81",
+   "name": "Pallof Press",
+   "type": "weight",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Stabilität"
+  },
+  {
+   "nr": "82",
+   "name": "Farmers Walk",
+   "type": "weight",
+   "step": 1,
+   "group": "arme",
+   "sub": "Unterarme"
+  },
+  {
+   "nr": "83",
+   "name": "Treppensteigen",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  },
+  {
+   "nr": "84",
+   "name": "Box Jumps",
+   "type": "reps",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "85",
+   "name": "Fahrradcrunches",
+   "type": "reps",
+   "step": 2.5,
+   "group": "bauch",
+   "sub": "Seitlicher Bauch"
+  },
+  {
+   "nr": "86",
+   "name": "Schrägbankdrücken Langhantel",
+   "type": "weight",
+   "step": 2.5,
+   "group": "brust",
+   "sub": "Obere Brust"
+  },
+  {
+   "nr": "87",
+   "name": "Schrägbank-Fliegende",
+   "type": "weight",
+   "step": 1,
+   "group": "brust",
+   "sub": "Obere Brust"
+  },
+  {
+   "nr": "88",
+   "name": "Fliegende Kurzhantel",
+   "type": "weight",
+   "step": 1,
+   "group": "brust",
+   "sub": "Mittlere Brust"
+  },
+  {
+   "nr": "89",
+   "name": "Klimmzüge Untergriff",
+   "type": "reps",
+   "step": 2.5,
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)"
+  },
+  {
+   "nr": "90",
+   "name": "Sumo-Kreuzheben",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Po (Gesäß)"
+  },
+  {
+   "nr": "91",
+   "name": "Kurzhantelrudern beidarmig vorgebeugt",
+   "type": "weight",
+   "step": 1,
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)"
+  },
+  {
+   "nr": "92",
+   "name": "Kniebeugen Multipresse",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "93",
+   "name": "Ausfallschritte Langhantel",
+   "type": "weight",
+   "step": 2.5,
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel"
+  },
+  {
+   "nr": "94",
+   "name": "Reverse Fliegende Kurzhantel",
+   "type": "weight",
+   "step": 1,
+   "group": "schultern",
+   "sub": "Hintere Schulter"
+  },
+  {
+   "nr": "95",
+   "name": "Battle Ropes",
+   "type": "cardio",
+   "step": 2.5,
+   "group": "cardio",
+   "sub": "Ausdauer"
+  }
+ ],
+ "validator": [
+  {
+   "nr": "01",
+   "name": "Butterfly / Pec-Deck",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": "gym"
+  },
+  {
+   "nr": "02",
+   "name": "Brustpresse gerade",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": "gym"
+  },
+  {
+   "nr": "03",
+   "name": "Brustpresse schräg (obere Brust)",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Obere Brust",
+   "needs": "gym"
+  },
+  {
+   "nr": "04",
+   "name": "Kabelzug obere Brust (unten → oben)",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Obere Brust",
+   "needs": "gym"
+  },
+  {
+   "nr": "05",
+   "name": "Hammer Curls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "06",
+   "name": "Preacher Curls (Scott-Curls)",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "gym"
+  },
+  {
+   "nr": "07",
+   "name": "Rudern am Gerät, breiter Griff",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "gym"
+  },
+  {
+   "nr": "08",
+   "name": "Latzug, breiter Griff",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)",
+   "needs": "gym"
+  },
+  {
+   "nr": "09",
+   "name": "Rückenstrecker",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Unterer Rücken",
+   "needs": "gym"
+  },
+  {
+   "nr": "10",
+   "name": "Einarmiges Kurzhantelrudern",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "db bench"
+  },
+  {
+   "nr": "11",
+   "name": "Trizepsdrücken Kabel mit Seil",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "gym"
+  },
+  {
+   "nr": "12",
+   "name": "Einarmiges Trizepsstrecken über Kopf (KH)",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "13",
+   "name": "Trizepsstrecken über Kopf (SZ-Stange)",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "bb"
+  },
+  {
+   "nr": "14",
+   "name": "Beinpresse",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "15",
+   "name": "Beinstrecker",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "16",
+   "name": "Beinbeuger liegend",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "17",
+   "name": "Beinbeuger sitzend",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "18",
+   "name": "Wadenheben Maschine",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Waden",
+   "needs": "gym"
+  },
+  {
+   "nr": "19",
+   "name": "Crunches",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Gerader Bauch",
+   "needs": ""
+  },
+  {
+   "nr": "20",
+   "name": "Beinheben",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Unterer Bauch",
+   "needs": ""
+  },
+  {
+   "nr": "21",
+   "name": "Schulterpresse",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Vordere Schulter",
+   "needs": "gym"
+  },
+  {
+   "nr": "22",
+   "name": "Seitheben an der Maschine",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Seitliche Schulter",
+   "needs": "gym"
+  },
+  {
+   "nr": "23",
+   "name": "Butterfly Reverse (hintere Schulter)",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Hintere Schulter",
+   "needs": "gym"
+  },
+  {
+   "nr": "24",
+   "name": "Shrugs Multipresse",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Nacken",
+   "needs": "gym"
+  },
+  {
+   "nr": "25",
+   "name": "Trizepsdrücken Kabel SZ, Reverse-Griff",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "gym"
+  },
+  {
+   "nr": "26",
+   "name": "Einarmiges Trizepsstrecken über Kopf sitzend (KH)",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "27",
+   "name": "Laufband",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "tread"
+  },
+  {
+   "nr": "28",
+   "name": "Crosstrainer",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "cross"
+  },
+  {
+   "nr": "29",
+   "name": "Fahrrad-Ergometer",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "bike"
+  },
+  {
+   "nr": "30",
+   "name": "Bankdrücken (Langhantel)",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": "bb bench"
+  },
+  {
+   "nr": "31",
+   "name": "Schrägbankdrücken (Kurzhanteln)",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Obere Brust",
+   "needs": "db bench"
+  },
+  {
+   "nr": "32",
+   "name": "Kurzhantel-Bankdrücken",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": "db bench"
+  },
+  {
+   "nr": "33",
+   "name": "Dips an Barren",
+   "type": "reps",
+   "group": "brust",
+   "sub": "Untere Brust",
+   "needs": "dip"
+  },
+  {
+   "nr": "34",
+   "name": "Liegestütze",
+   "type": "reps",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": ""
+  },
+  {
+   "nr": "35",
+   "name": "Kniebeugen (Langhantel)",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "bb"
+  },
+  {
+   "nr": "36",
+   "name": "Front Squats",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "bb"
+  },
+  {
+   "nr": "37",
+   "name": "Ausfallschritte mit Kurzhanteln",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "db"
+  },
+  {
+   "nr": "38",
+   "name": "Rumänisches Kreuzheben",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Hinterer Oberschenkel",
+   "needs": "bb"
+  },
+  {
+   "nr": "39",
+   "name": "Kreuzheben",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Unterer Rücken",
+   "needs": "bb"
+  },
+  {
+   "nr": "40",
+   "name": "Hip Thrusts",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "bb bench"
+  },
+  {
+   "nr": "41",
+   "name": "Abduktoren-Maschine",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "gym"
+  },
+  {
+   "nr": "42",
+   "name": "Adduktoren-Maschine",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Innenschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "43",
+   "name": "Klimmzüge",
+   "type": "reps",
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)",
+   "needs": "bar"
+  },
+  {
+   "nr": "44",
+   "name": "Kabelrudern sitzend",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "gym"
+  },
+  {
+   "nr": "45",
+   "name": "Langhantelrudern vorgebeugt",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "bb"
+  },
+  {
+   "nr": "46",
+   "name": "T-Bar Rudern",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "gym"
+  },
+  {
+   "nr": "47",
+   "name": "Face Pulls",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Hintere Schulter",
+   "needs": "gym"
+  },
+  {
+   "nr": "48",
+   "name": "Überzüge am Kabel",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)",
+   "needs": "gym"
+  },
+  {
+   "nr": "49",
+   "name": "Military Press",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Vordere Schulter",
+   "needs": "bb"
+  },
+  {
+   "nr": "50",
+   "name": "Arnold Press",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Vordere Schulter",
+   "needs": "db"
+  },
+  {
+   "nr": "51",
+   "name": "Frontheben",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Vordere Schulter",
+   "needs": "db"
+  },
+  {
+   "nr": "52",
+   "name": "Aufrechtes Rudern",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Seitliche Schulter",
+   "needs": "bb"
+  },
+  {
+   "nr": "53",
+   "name": "Langhantel-Curls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "bb"
+  },
+  {
+   "nr": "54",
+   "name": "SZ-Curls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "bb"
+  },
+  {
+   "nr": "55",
+   "name": "Kurzhantel-Curls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "56",
+   "name": "Konzentrationscurls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "57",
+   "name": "Kabelcurls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "gym"
+  },
+  {
+   "nr": "58",
+   "name": "Schrägbank-Curls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Bizeps",
+   "needs": "db bench"
+  },
+  {
+   "nr": "59",
+   "name": "Trizepsdrücken am Kabel",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "gym"
+  },
+  {
+   "nr": "60",
+   "name": "French Press",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "bb bench"
+  },
+  {
+   "nr": "61",
+   "name": "Überkopf-Trizepsstrecken",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "62",
+   "name": "Trizeps-Kickbacks",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "db"
+  },
+  {
+   "nr": "63",
+   "name": "Enges Bankdrücken",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "bb bench"
+  },
+  {
+   "nr": "64",
+   "name": "Bankdips",
+   "type": "reps",
+   "group": "arme",
+   "sub": "Trizeps",
+   "needs": "bench"
+  },
+  {
+   "nr": "65",
+   "name": "Plank",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Stabilität",
+   "needs": ""
+  },
+  {
+   "nr": "66",
+   "name": "Seitstütz",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Seitlicher Bauch",
+   "needs": ""
+  },
+  {
+   "nr": "67",
+   "name": "Russian Twists",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Seitlicher Bauch",
+   "needs": ""
+  },
+  {
+   "nr": "68",
+   "name": "Mountain Climbers",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Stabilität",
+   "needs": ""
+  },
+  {
+   "nr": "69",
+   "name": "Ab Wheel Rollouts",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Gerader Bauch",
+   "needs": "gym"
+  },
+  {
+   "nr": "70",
+   "name": "Rudergerät",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "rower"
+  },
+  {
+   "nr": "71",
+   "name": "Seilspringen",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "rope"
+  },
+  {
+   "nr": "72",
+   "name": "Goblet Squats",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "db"
+  },
+  {
+   "nr": "73",
+   "name": "Hackenschmidt-Kniebeugen",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "74",
+   "name": "Step-ups",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "db"
+  },
+  {
+   "nr": "75",
+   "name": "Kettlebell Swings",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "kb"
+  },
+  {
+   "nr": "76",
+   "name": "Good Mornings",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Unterer Rücken",
+   "needs": "bb"
+  },
+  {
+   "nr": "77",
+   "name": "Unterarmcurls",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Unterarme",
+   "needs": "db"
+  },
+  {
+   "nr": "78",
+   "name": "Superman",
+   "type": "reps",
+   "group": "ruecken",
+   "sub": "Unterer Rücken",
+   "needs": ""
+  },
+  {
+   "nr": "79",
+   "name": "Hüftstrecken am Kabel",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "gym"
+  },
+  {
+   "nr": "80",
+   "name": "Sumo-Kniebeugen",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Innenschenkel",
+   "needs": "db"
+  },
+  {
+   "nr": "81",
+   "name": "Pallof Press",
+   "type": "weight",
+   "group": "bauch",
+   "sub": "Stabilität",
+   "needs": "band"
+  },
+  {
+   "nr": "82",
+   "name": "Farmers Walk",
+   "type": "weight",
+   "group": "arme",
+   "sub": "Unterarme",
+   "needs": "db"
+  },
+  {
+   "nr": "83",
+   "name": "Treppensteigen",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "gym"
+  },
+  {
+   "nr": "84",
+   "name": "Box Jumps",
+   "type": "reps",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "85",
+   "name": "Fahrradcrunches",
+   "type": "reps",
+   "group": "bauch",
+   "sub": "Seitlicher Bauch",
+   "needs": ""
+  },
+  {
+   "nr": "86",
+   "name": "Schrägbankdrücken Langhantel",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Obere Brust",
+   "needs": "bb bench"
+  },
+  {
+   "nr": "87",
+   "name": "Schrägbank-Fliegende",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Obere Brust",
+   "needs": "db bench"
+  },
+  {
+   "nr": "88",
+   "name": "Fliegende Kurzhantel",
+   "type": "weight",
+   "group": "brust",
+   "sub": "Mittlere Brust",
+   "needs": "db bench"
+  },
+  {
+   "nr": "89",
+   "name": "Klimmzüge Untergriff",
+   "type": "reps",
+   "group": "ruecken",
+   "sub": "Breite (Latissimus)",
+   "needs": "bar"
+  },
+  {
+   "nr": "90",
+   "name": "Sumo-Kreuzheben",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Po (Gesäß)",
+   "needs": "bb"
+  },
+  {
+   "nr": "91",
+   "name": "Kurzhantelrudern beidarmig vorgebeugt",
+   "type": "weight",
+   "group": "ruecken",
+   "sub": "Dicke (Mitte)",
+   "needs": "db"
+  },
+  {
+   "nr": "92",
+   "name": "Kniebeugen Multipresse",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "gym"
+  },
+  {
+   "nr": "93",
+   "name": "Ausfallschritte Langhantel",
+   "type": "weight",
+   "group": "beine",
+   "sub": "Vorderer Oberschenkel",
+   "needs": "bb"
+  },
+  {
+   "nr": "94",
+   "name": "Reverse Fliegende Kurzhantel",
+   "type": "weight",
+   "group": "schultern",
+   "sub": "Hintere Schulter",
+   "needs": "db"
+  },
+  {
+   "nr": "95",
+   "name": "Battle Ropes",
+   "type": "cardio",
+   "group": "cardio",
+   "sub": "Ausdauer",
+   "needs": "gym"
+  }
+ ],
+ "homeEquip": [
+  [
+   "db",
+   "Kurzhanteln"
+  ],
+  [
+   "bench",
+   "Hantelbank"
+  ],
+  [
+   "bb",
+   "Langhantel / SZ-Stange"
+  ],
+  [
+   "bar",
+   "Klimmzugstange"
+  ],
+  [
+   "dip",
+   "Dip-Barren"
+  ],
+  [
+   "kb",
+   "Kettlebell"
+  ],
+  [
+   "band",
+   "Widerstandsbänder"
+  ],
+  [
+   "rope",
+   "Springseil"
+  ],
+  [
+   "tread",
+   "Laufband"
+  ],
+  [
+   "cross",
+   "Crosstrainer"
+  ],
+  [
+   "bike",
+   "Heimtrainer / Ergometer"
+  ],
+  [
+   "rower",
+   "Rudergerät"
+  ]
+ ],
+ "groups": [
+  [
+   "brust",
+   "Brust",
+   "🫁",
+   [
+    "Obere Brust",
+    "Mittlere Brust",
+    "Untere Brust"
+   ]
+  ],
+  [
+   "ruecken",
+   "Rücken",
+   "🔙",
+   [
+    "Breite (Latissimus)",
+    "Dicke (Mitte)",
+    "Unterer Rücken"
+   ]
+  ],
+  [
+   "schultern",
+   "Schultern",
+   "🏔️",
+   [
+    "Vordere Schulter",
+    "Seitliche Schulter",
+    "Hintere Schulter",
+    "Nacken"
+   ]
+  ],
+  [
+   "arme",
+   "Arme",
+   "💪",
+   [
+    "Bizeps",
+    "Trizeps",
+    "Unterarme"
+   ]
+  ],
+  [
+   "beine",
+   "Beine & Po",
+   "🦵",
+   [
+    "Vorderer Oberschenkel",
+    "Hinterer Oberschenkel",
+    "Po (Gesäß)",
+    "Innenschenkel",
+    "Waden"
+   ]
+  ],
+  [
+   "bauch",
+   "Bauch",
+   "🔥",
+   [
+    "Gerader Bauch",
+    "Unterer Bauch",
+    "Seitlicher Bauch",
+    "Stabilität"
+   ]
+  ],
+  [
+   "cardio",
+   "Cardio",
+   "🏃",
+   [
+    "Ausdauer"
+   ]
+  ]
+ ],
+ "fits": [
+  {
+   "have": [],
+   "nrs": [
+    "19",
+    "20",
+    "34",
+    "65",
+    "66",
+    "67",
+    "68",
+    "78",
+    "85"
+   ]
+  },
+  {
+   "have": [
+    "db"
+   ],
+   "nrs": [
+    "05",
+    "12",
+    "19",
+    "20",
+    "26",
+    "34",
+    "37",
+    "50",
+    "51",
+    "55",
+    "56",
+    "61",
+    "62",
+    "65",
+    "66",
+    "67",
+    "68",
+    "72",
+    "74",
+    "77",
+    "78",
+    "80",
+    "82",
+    "85",
+    "91",
+    "94"
+   ]
+  },
+  {
+   "have": [
+    "db",
+    "bench"
+   ],
+   "nrs": [
+    "05",
+    "10",
+    "12",
+    "19",
+    "20",
+    "26",
+    "31",
+    "32",
+    "34",
+    "37",
+    "50",
+    "51",
+    "55",
+    "56",
+    "58",
+    "61",
+    "62",
+    "64",
+    "65",
+    "66",
+    "67",
+    "68",
+    "72",
+    "74",
+    "77",
+    "78",
+    "80",
+    "82",
+    "85",
+    "87",
+    "88",
+    "91",
+    "94"
+   ]
+  },
+  {
+   "have": [
+    "bb",
+    "bench"
+   ],
+   "nrs": [
+    "13",
+    "19",
+    "20",
+    "30",
+    "34",
+    "35",
+    "36",
+    "38",
+    "39",
+    "40",
+    "45",
+    "49",
+    "52",
+    "53",
+    "54",
+    "60",
+    "63",
+    "64",
+    "65",
+    "66",
+    "67",
+    "68",
+    "76",
+    "78",
+    "85",
+    "86",
+    "90",
+    "93"
+   ]
+  },
+  {
+   "have": [
+    "bar",
+    "band",
+    "rope"
+   ],
+   "nrs": [
+    "19",
+    "20",
+    "34",
+    "43",
+    "65",
+    "66",
+    "67",
+    "68",
+    "71",
+    "78",
+    "81",
+    "85",
+    "89"
+   ]
+  },
+  {
+   "have": [
+    "tread",
+    "cross",
+    "bike",
+    "rower",
+    "kb",
+    "dip"
+   ],
+   "nrs": [
+    "19",
+    "20",
+    "27",
+    "28",
+    "29",
+    "33",
+    "34",
+    "65",
+    "66",
+    "67",
+    "68",
+    "70",
+    "75",
+    "78",
+    "85"
+   ]
+  }
+ ]
+}

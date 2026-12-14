@@ -1,5 +1,6 @@
 // AZM-Übungskatalog: alle 95 Übungen mit eigenen Bildern, nach Muskelgruppe und Bereich sortiert.
 // [Nr, Name, Typ, Gewichtsschritt, Gruppe, Bereich]
+import * as EXDB from './exercise-db.js';
 export const GROUPS = [
   ['brust', 'Brust', '🫁', ['Obere Brust', 'Mittlere Brust', 'Untere Brust']],
   ['ruecken', 'Rücken', '🔙', ['Breite (Latissimus)', 'Dicke (Mitte)', 'Unterer Rücken']],
@@ -10,123 +11,18 @@ export const GROUPS = [
   ['cardio', 'Cardio', '🏃', ['Ausdauer']],
 ];
 
-const W = 'weight', R = 'reps', C = 'cardio';
-export const CATALOG = [
-  ['01', 'Butterfly / Pec-Deck', W, 2.5, 'brust', 'Mittlere Brust'],
-  ['02', 'Brustpresse gerade', W, 2.5, 'brust', 'Mittlere Brust'],
-  ['03', 'Brustpresse schräg (obere Brust)', W, 2.5, 'brust', 'Obere Brust'],
-  ['04', 'Kabelzug obere Brust (unten → oben)', W, 2.5, 'brust', 'Obere Brust'],
-  ['05', 'Hammer Curls', W, 1, 'arme', 'Bizeps'],
-  ['06', 'Preacher Curls (Scott-Curls)', W, 2.5, 'arme', 'Bizeps'],
-  ['07', 'Rudern am Gerät, breiter Griff', W, 2.5, 'ruecken', 'Dicke (Mitte)'],
-  ['08', 'Latzug, breiter Griff', W, 2.5, 'ruecken', 'Breite (Latissimus)'],
-  ['09', 'Rückenstrecker', W, 2.5, 'ruecken', 'Unterer Rücken'],
-  ['10', 'Einarmiges Kurzhantelrudern', W, 1, 'ruecken', 'Dicke (Mitte)'],
-  ['11', 'Trizepsdrücken Kabel mit Seil', W, 2.5, 'arme', 'Trizeps'],
-  ['12', 'Einarmiges Trizepsstrecken über Kopf (KH)', W, 1, 'arme', 'Trizeps'],
-  ['13', 'Trizepsstrecken über Kopf (SZ-Stange)', W, 2.5, 'arme', 'Trizeps'],
-  ['14', 'Beinpresse', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['15', 'Beinstrecker', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['16', 'Beinbeuger liegend', W, 2.5, 'beine', 'Hinterer Oberschenkel'],
-  ['17', 'Beinbeuger sitzend', W, 2.5, 'beine', 'Hinterer Oberschenkel'],
-  ['18', 'Wadenheben Maschine', W, 2.5, 'beine', 'Waden'],
-  ['19', 'Crunches', R, 2.5, 'bauch', 'Gerader Bauch'],
-  ['20', 'Beinheben', R, 2.5, 'bauch', 'Unterer Bauch'],
-  ['21', 'Schulterpresse', W, 2.5, 'schultern', 'Vordere Schulter'],
-  ['22', 'Seitheben an der Maschine', W, 2.5, 'schultern', 'Seitliche Schulter'],
-  ['23', 'Butterfly Reverse (hintere Schulter)', W, 2.5, 'schultern', 'Hintere Schulter'],
-  ['24', 'Shrugs Multipresse', W, 2.5, 'schultern', 'Nacken'],
-  ['25', 'Trizepsdrücken Kabel SZ, Reverse-Griff', W, 2.5, 'arme', 'Trizeps'],
-  ['26', 'Einarmiges Trizepsstrecken über Kopf sitzend (KH)', W, 1, 'arme', 'Trizeps'],
-  ['27', 'Laufband', C, 2.5, 'cardio', 'Ausdauer'],
-  ['28', 'Crosstrainer', C, 2.5, 'cardio', 'Ausdauer'],
-  ['29', 'Fahrrad-Ergometer', C, 2.5, 'cardio', 'Ausdauer'],
-  ['30', 'Bankdrücken (Langhantel)', W, 2.5, 'brust', 'Mittlere Brust'],
-  ['31', 'Schrägbankdrücken (Kurzhanteln)', W, 1, 'brust', 'Obere Brust'],
-  ['32', 'Kurzhantel-Bankdrücken', W, 1, 'brust', 'Mittlere Brust'],
-  ['33', 'Dips an Barren', R, 2.5, 'brust', 'Untere Brust'],
-  ['34', 'Liegestütze', R, 2.5, 'brust', 'Mittlere Brust'],
-  ['35', 'Kniebeugen (Langhantel)', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['36', 'Front Squats', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['37', 'Ausfallschritte mit Kurzhanteln', W, 1, 'beine', 'Vorderer Oberschenkel'],
-  ['38', 'Rumänisches Kreuzheben', W, 2.5, 'beine', 'Hinterer Oberschenkel'],
-  ['39', 'Kreuzheben', W, 2.5, 'ruecken', 'Unterer Rücken'],
-  ['40', 'Hip Thrusts', W, 2.5, 'beine', 'Po (Gesäß)'],
-  ['41', 'Abduktoren-Maschine', W, 2.5, 'beine', 'Po (Gesäß)'],
-  ['42', 'Adduktoren-Maschine', W, 2.5, 'beine', 'Innenschenkel'],
-  ['43', 'Klimmzüge', R, 2.5, 'ruecken', 'Breite (Latissimus)'],
-  ['44', 'Kabelrudern sitzend', W, 2.5, 'ruecken', 'Dicke (Mitte)'],
-  ['45', 'Langhantelrudern vorgebeugt', W, 2.5, 'ruecken', 'Dicke (Mitte)'],
-  ['46', 'T-Bar Rudern', W, 2.5, 'ruecken', 'Dicke (Mitte)'],
-  ['47', 'Face Pulls', W, 2.5, 'schultern', 'Hintere Schulter'],
-  ['48', 'Überzüge am Kabel', W, 2.5, 'ruecken', 'Breite (Latissimus)'],
-  ['49', 'Military Press', W, 2.5, 'schultern', 'Vordere Schulter'],
-  ['50', 'Arnold Press', W, 1, 'schultern', 'Vordere Schulter'],
-  ['51', 'Frontheben', W, 1, 'schultern', 'Vordere Schulter'],
-  ['52', 'Aufrechtes Rudern', W, 2.5, 'schultern', 'Seitliche Schulter'],
-  ['53', 'Langhantel-Curls', W, 2.5, 'arme', 'Bizeps'],
-  ['54', 'SZ-Curls', W, 2.5, 'arme', 'Bizeps'],
-  ['55', 'Kurzhantel-Curls', W, 1, 'arme', 'Bizeps'],
-  ['56', 'Konzentrationscurls', W, 1, 'arme', 'Bizeps'],
-  ['57', 'Kabelcurls', W, 2.5, 'arme', 'Bizeps'],
-  ['58', 'Schrägbank-Curls', W, 1, 'arme', 'Bizeps'],
-  ['59', 'Trizepsdrücken am Kabel', W, 2.5, 'arme', 'Trizeps'],
-  ['60', 'French Press', W, 2.5, 'arme', 'Trizeps'],
-  ['61', 'Überkopf-Trizepsstrecken', W, 2.5, 'arme', 'Trizeps'],
-  ['62', 'Trizeps-Kickbacks', W, 1, 'arme', 'Trizeps'],
-  ['63', 'Enges Bankdrücken', W, 2.5, 'arme', 'Trizeps'],
-  ['64', 'Bankdips', R, 2.5, 'arme', 'Trizeps'],
-  ['65', 'Plank', R, 2.5, 'bauch', 'Stabilität'],
-  ['66', 'Seitstütz', R, 2.5, 'bauch', 'Seitlicher Bauch'],
-  ['67', 'Russian Twists', R, 2.5, 'bauch', 'Seitlicher Bauch'],
-  ['68', 'Mountain Climbers', R, 2.5, 'bauch', 'Stabilität'],
-  ['69', 'Ab Wheel Rollouts', R, 2.5, 'bauch', 'Gerader Bauch'],
-  ['70', 'Rudergerät', C, 2.5, 'cardio', 'Ausdauer'],
-  ['71', 'Seilspringen', C, 2.5, 'cardio', 'Ausdauer'],
-  ['72', 'Goblet Squats', W, 1, 'beine', 'Vorderer Oberschenkel'],
-  ['73', 'Hackenschmidt-Kniebeugen', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['74', 'Step-ups', W, 1, 'beine', 'Po (Gesäß)'],
-  ['75', 'Kettlebell Swings', W, 2, 'beine', 'Po (Gesäß)'],
-  ['76', 'Good Mornings', W, 2.5, 'ruecken', 'Unterer Rücken'],
-  ['77', 'Unterarmcurls', W, 1, 'arme', 'Unterarme'],
-  ['78', 'Superman', R, 2.5, 'ruecken', 'Unterer Rücken'],
-  ['79', 'Hüftstrecken am Kabel', W, 2.5, 'beine', 'Po (Gesäß)'],
-  ['80', 'Sumo-Kniebeugen', W, 1, 'beine', 'Innenschenkel'],
-  ['81', 'Pallof Press', W, 2.5, 'bauch', 'Stabilität'],
-  ['82', 'Farmers Walk', W, 1, 'arme', 'Unterarme'],
-  ['83', 'Treppensteigen', C, 2.5, 'cardio', 'Ausdauer'],
-  ['84', 'Box Jumps', R, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['85', 'Fahrradcrunches', R, 2.5, 'bauch', 'Seitlicher Bauch'],
-  ['86', 'Schrägbankdrücken Langhantel', W, 2.5, 'brust', 'Obere Brust'],
-  ['87', 'Schrägbank-Fliegende', W, 1, 'brust', 'Obere Brust'],
-  ['88', 'Fliegende Kurzhantel', W, 1, 'brust', 'Mittlere Brust'],
-  ['89', 'Klimmzüge Untergriff', R, 2.5, 'ruecken', 'Breite (Latissimus)'],
-  ['90', 'Sumo-Kreuzheben', W, 2.5, 'beine', 'Po (Gesäß)'],
-  ['91', 'Kurzhantelrudern beidarmig vorgebeugt', W, 1, 'ruecken', 'Dicke (Mitte)'],
-  ['92', 'Kniebeugen Multipresse', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['93', 'Ausfallschritte Langhantel', W, 2.5, 'beine', 'Vorderer Oberschenkel'],
-  ['94', 'Reverse Fliegende Kurzhantel', W, 1, 'schultern', 'Hintere Schulter'],
-  ['95', 'Battle Ropes', C, 2.5, 'cardio', 'Ausdauer'],
-].map(([nr, name, type, step, group, sub]) => ({ nr, name, type, step, group, sub }));
+// P1: Einzige Quelle ist js/exercise-db.js (Exercise Database 2.0). CATALOG und NEEDS sind unveränderte Projektionen
+// der 95 Alt-Einträge (Test tests/exercise-db.test.mjs vergleicht mit dem eingefrorenen Altstand).
+export const CATALOG = EXDB.legacyCatalog();
 
 export const byNr = (nr) => CATALOG.find((c) => c.nr === nr);
 
 // Was jede Übung an Ausstattung braucht (alle Einträge nötig). 'gym' = Gerät/Kabelzug, nur im Studio.
-const NEEDS = {
-  '01': 'gym', '02': 'gym', '03': 'gym', '04': 'gym', '05': 'db', '06': 'gym', '07': 'gym', '08': 'gym', '09': 'gym', '10': 'db bench',
-  '11': 'gym', '12': 'db', '13': 'bb', '14': 'gym', '15': 'gym', '16': 'gym', '17': 'gym', '18': 'gym', '19': '', '20': '',
-  '21': 'gym', '22': 'gym', '23': 'gym', '24': 'gym', '25': 'gym', '26': 'db', '27': 'tread', '28': 'cross', '29': 'bike', '30': 'bb bench',
-  '31': 'db bench', '32': 'db bench', '33': 'dip', '34': '', '35': 'bb', '36': 'bb', '37': 'db', '38': 'bb', '39': 'bb', '40': 'bb bench',
-  '41': 'gym', '42': 'gym', '43': 'bar', '44': 'gym', '45': 'bb', '46': 'gym', '47': 'gym', '48': 'gym', '49': 'bb', '50': 'db',
-  '51': 'db', '52': 'bb', '53': 'bb', '54': 'bb', '55': 'db', '56': 'db', '57': 'gym', '58': 'db bench', '59': 'gym', '60': 'bb bench',
-  '61': 'db', '62': 'db', '63': 'bb bench', '64': 'bench', '65': '', '66': '', '67': '', '68': '', '69': 'gym', '70': 'rower',
-  '71': 'rope', '72': 'db', '73': 'gym', '74': 'db', '75': 'kb', '76': 'bb', '77': 'db', '78': '', '79': 'gym', '80': 'db',
-  '81': 'band', '82': 'db', '83': 'gym', '84': 'gym', '85': '', '86': 'bb bench', '87': 'db bench', '88': 'db bench', '89': 'bar', '90': 'bb',
-  '91': 'db', '92': 'gym', '93': 'bb', '94': 'db', '95': 'gym',
-};
+const NEEDS = EXDB.legacyNeeds();
 export const HOME_EQUIP = [['db', 'Kurzhanteln'], ['bench', 'Hantelbank'], ['bb', 'Langhantel / SZ-Stange'], ['bar', 'Klimmzugstange'], ['dip', 'Dip-Barren'], ['kb', 'Kettlebell'],
   ['band', 'Widerstandsbänder'], ['rope', 'Springseil'], ['tread', 'Laufband'], ['cross', 'Crosstrainer'], ['bike', 'Heimtrainer / Ergometer'], ['rower', 'Rudergerät']];
 /** Darf die Übung mit dieser Ausstattung gemacht werden? have = null → Fitnessstudio (alles). */
 export const fits = (nr, have) => !have || (NEEDS[nr] || '').split(' ').filter(Boolean).every((t) => have.includes(t));
 /** Katalog für den Trainingsvalidator (js/training-validator.js): Nummer, Name, Art, Gruppe, Bereich, Ausstattung. */
-export const VALIDATOR_CATALOG = CATALOG.map((c) => ({ nr: c.nr, name: c.name, type: c.type, group: c.group, sub: c.sub, needs: NEEDS[c.nr] || '' }));
+// P2 (C-121): gleiche Projektion wie der Server, mit exerciseId/familyId.
+export const VALIDATOR_CATALOG = EXDB.validatorCatalog();

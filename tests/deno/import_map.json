@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "npm:@anthropic-ai/sdk": "../setup/fakes/anthropic.mjs",
+    "npm:@supabase/supabase-js@2": "./fakes/supabase-coach.mjs"
+  }
+}

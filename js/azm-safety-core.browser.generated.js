@@ -8,7 +8,7 @@
 //   b7f6e62b436f21a2401541f3f605793fe793ad141af3bd62e361b7a5a1634b41  js/core/safety.js
 //   f850899bc63a0096b94a8cd5cd22858cc398f41795876200a59307440be86eb0  js/core/legacy.js
 //   704cefaf799b6b3bbfa4afedac52a0f347a43df031d914da5fe78585444a019f  js/core/safety-display.js
-//   f82c681d6e46147cbc365329adc6d6c7e99761f6dd37ec77bb86e49002bd1065  js/core/client-adapter.js
+//   f47e28a23015959fd069e9bdfca243f76fdfb97e15d6849eb49dc088854e4451  js/core/client-adapter.js
 // @ts-nocheck
 // deno-lint-ignore-file
 
@@ -1514,7 +1514,7 @@ const __azm_safety = (() => {
    * einen automatischen Ersatz aus. Präferenzen dürfen später über geprüfte Ersatzkanten verarbeitet werden.
    * P0.1a.1 (HC-07): Ein Statusfeld 'withdrawn' hebt einen Schmerz-, medizinischen oder ungeklärten Ausschluss nur mit
    * gesondertem, injiziertem Rücknahmenachweis auf. Eigene Präferenzen darf die Person ohne Nachweis zurücknehmen.
-   * @param {import('./contracts.js').ParsedExclusion} x
+   * @param {ParsedExclusion} x
    * @param {boolean} [withdrawalVerified]
    */
   function classifyExclusion(x, withdrawalVerified = false) {
@@ -1614,7 +1614,7 @@ const __azm_safety = (() => {
   /**
    * Prüfstufe einer Übungs-/Familien-ID über den injizierten Resolver (HC-08). Ohne Resolver oder ohne Autorität bleibt
    * es bei 'syntax_valid'. Ungültige Resolver-Antworten oder Ausnahmen gelten als 'syntax_valid'.
-   * @param {import('./contracts.js').ParsedExclusion} x
+   * @param {ParsedExclusion} x
    * @param {ReturnType<typeof resolveTrustedContext>} trust
    * @param {string|null} catalogVersion
    * @param {Set<string>} limitations
@@ -1710,7 +1710,7 @@ const __azm_safety = (() => {
     if (!prof.ok) { addErrors(prof.errors); reasons.add('SCHEMA_INVALID'); }
     if (prof.clientConflictCodesIgnored) limitations.add('CLIENT_CONFLICT_CODES_IGNORED');
 
-    /** Bestätigung in der Zukunft → nicht bestätigt (HC-06). @param {import('./contracts.js').ParsedAnswer} a */
+    /** Bestätigung in der Zukunft → nicht bestätigt (HC-06). @param {ParsedAnswer} a */
     const confirmedNow = (a) => {
       if (!a.confirmed) return false;
       if (nowMs === null) return false;
@@ -1726,7 +1726,7 @@ const __azm_safety = (() => {
 
     // INT-01: answerRevision verweist auf die Safety-Revision der letzten inhaltlichen Änderung (ANSWER_REVISION_SEMANTICS).
     // Ein Verweis über profile.revision hinaus ist inkonsistent; die Richtigkeit belegt nur ein autoritativer Schnappschuss.
-    /** @param {string} key @returns {import('./contracts.js').ParsedAnswer|null} */
+    /** @param {string} key @returns {ParsedAnswer|null} */
     const answerOf = (key) => (key === 'ageBand' ? prof.ageBand : hasOwn(prof.answers, key) ? prof.answers[key] : null);
     /** @type {Set<string>} */
     const provenUnchanged = new Set();
@@ -2478,6 +2478,14 @@ const __azm_client_adapter = (() => {
   const LOCAL_WARNING_CODES = Object.freeze(['EMERGENCY_REPORTED', 'URGENT_REPORTED', 'ACUTE_STOP']);
   /** Obergrenze der aufbewahrten Einträge; darüber werden die ältesten zu EINEM Sammeleintrag vereinigt (nie gelöscht). */
   const RETAINED_WARNINGS_MAX = 50;
+  /**
+   * P0.1c.3b.3 (B39/O21/C-70): NICHT akuter Klärungsbedarf, der auf ausdrücklichen Wunsch des Aufrufers (Option
+   * clarifications) ebenfalls aufbewahrt wird. Ausschließlich der bereits vorhandene Grund SAFETY_CHANGED (Route
+   * NEEDS_CLARIFICATION, Schwere 1) – keine neue Regel, Frist, Symptomliste oder Schwere. Solche Einträge haben die Art
+   * 'local_unverified_clarification', ergeben NIE eine Warnanzeige (localWarningState liest nur LOCAL_WARNING_CODES) und
+   * werden nie automatisch aufgelöst. Ohne die Option (Altpfad, S.state) ändert sich nichts.
+   */
+  const RETAINED_CLARIFICATION_CODES = Object.freeze(['SAFETY_CHANGED']);
 
   /**
    * Akute Warncodes eines einzelnen Checks über die kanonische Warnauswertung (nur Wert genau 'yes'). Ein 'no', ein
@@ -2498,6 +2506,17 @@ const __azm_client_adapter = (() => {
       if (!isPlainObject(rawCheck)) return { codes: [], broken: false };
       return { codes: routeFromCurrentWarnings(rawCheck).reasonCodes.filter((c) => LOCAL_WARNING_CODES.includes(c)), broken: false };
     } catch { return { codes: [], broken: true }; }
+  }
+
+  /**
+   * P0.1c.3b.3 (B39): Klärungsbedarf eines Checks über die kanonische Warnauswertung (nur Wert genau 'yes'), beschränkt
+   * auf RETAINED_CLARIFICATION_CODES. Wirft nie. @param {unknown} rawCheck @returns {string[]}
+   */
+  function clarificationCodesOf(rawCheck) {
+    try {
+      if (!isPlainObject(rawCheck)) return [];
+      return routeFromCurrentWarnings(rawCheck).reasonCodes.filter((c) => RETAINED_CLARIFICATION_CODES.includes(c));
+    } catch { return []; }
   }
 
   /** Platzhalter für einen unlesbaren Listeneintrag (P0.1b.4/P0.1b.5): bleibt als Hinweis auf einen technischen Fehler. */
@@ -2524,7 +2543,7 @@ const __azm_client_adapter = (() => {
    * auch per JSON möglich) oder der Platzhalter eines unlesbaren Eintrags, zählt als technischer Fehler – nie als „nein“.
    * @param {unknown} list @returns {{codes: string[], broken: boolean}}
    */
-  function collectRetainedCodes(list) {
+  function collectRetainedCodes(list, allowed = LOCAL_WARNING_CODES) {
     /** @type {Set<string>} */
     const out = new Set();
     let broken = false;
@@ -2536,7 +2555,7 @@ const __azm_client_adapter = (() => {
         const rc = isPlainObject(x) ? own(x, 'reasonCodes') : undefined;
         if (!Array.isArray(rc) || (isPlainObject(x) && own(x, 'unreadable') === true)) broken = true;
         if (!Array.isArray(rc)) continue;
-        for (let j = 0; j < rc.length; j++) { try { const c = rc[j]; if (typeof c === 'string' && LOCAL_WARNING_CODES.includes(c)) out.add(c); } catch { broken = true; } }
+        for (let j = 0; j < rc.length; j++) { try { const c = rc[j]; if (typeof c === 'string' && allowed.includes(c)) out.add(c); } catch { broken = true; } }
       } catch { broken = true; }
     }
     return { codes: sortReasonCodes([...out]), broken };
@@ -2557,6 +2576,9 @@ const __azm_client_adapter = (() => {
     try { take(collectSourceCodes(own(input, 'warningSources'))); } catch { broken = true; }
     try { take(collectRetainedCodes(own(input, 'retainedWarnings'))); } catch { broken = true; }
     try { if (own(input, 'sourceReadError') === true) broken = true; } catch { broken = true; }
+    // P0.1c.3b.3 (B39): aufbewahrter, nicht akuter Klärungsbedarf – nur wenn der Aufrufer ihn ausdrücklich übergibt
+    // (Integration). Fügt ausschließlich RETAINED_CLARIFICATION_CODES hinzu; fehlt das Feld, bleibt alles wie bisher.
+    try { if (hasOwn(input, 'retainedClarifications')) take(collectRetainedCodes(own(input, 'retainedClarifications'), RETAINED_CLARIFICATION_CODES)); } catch { broken = true; }
     return { codes: sortReasonCodes([...codes]), broken };
   }
 
@@ -2580,6 +2602,14 @@ const __azm_client_adapter = (() => {
   }
 
   /**
+   * P0.1c.3b.3 (B39): Aufbewahrter, nicht akuter Klärungsbedarf (nur RETAINED_CLARIFICATION_CODES) einer Liste. Kein
+   * Feld wie resolved/cleared wird ausgewertet (keine Auflösung). Wirft nie. @param {unknown} list @returns {string[]}
+   */
+  function retainedClarificationCodes(list) {
+    return collectRetainedCodes(list, RETAINED_CLARIFICATION_CODES).codes;
+  }
+
+  /**
    * Liste eintragsweise kopieren (P0.1b.4, B17): Ein unlesbarer Eintrag wird durch einen Platzhalter ersetzt und entfernt
    * nie die übrigen Einträge (slice() hätte die ganze Kopie abgebrochen). @param {unknown[]} a @returns {any[]}
    */
@@ -2600,9 +2630,14 @@ const __azm_client_adapter = (() => {
    * weder durch Sessionende, Tageswechsel, fehlenden neuen Check, ein späteres 'no', einen neueren Zeitstempel noch durch
    * Zeitablauf. Kein Eintrag ist Serverautorität, medizinische Freigabe oder manipulationssicher.
    * Rückgabe: {list, changed}. Wirft nie (im Fehlerfall bleibt die bisherige Liste).
+   * P0.1c.3b.3 (B39): opts.clarifications === true bewahrt zusätzlich je Quelle einen EIGENEN Eintrag mit dem Klärungs-
+   * bedarf (RETAINED_CLARIFICATION_CODES, Art 'local_unverified_clarification') auf. Ohne die Option: unverändert.
    * @param {unknown} existing @param {unknown} sources Liste {source: string, check: unknown} @param {unknown} nowMs
+   * @param {{clarifications?: boolean}} [opts]
    */
-  function retainWarnings(existing, sources, nowMs) {
+  function retainWarnings(existing, sources, nowMs, opts) {
+    let withClar = false;
+    try { withClar = isPlainObject(opts) && own(opts, 'clarifications') === true; } catch { withClar = false; }
     // Unbekannte Form (kein Array): wird als Eintrag behalten, nie verworfen.
     /** @type {any[]} */
     let base = [];
@@ -2624,24 +2659,30 @@ const __azm_client_adapter = (() => {
           const src = /** @type {unknown[]} */ (sources)[i];
           const check = isPlainObject(src) ? own(src, 'check') : undefined;
           const codes = acuteWarningCodes(check);
-          if (!codes.length) continue;
+          const clar = withClar ? clarificationCodesOf(check) : [];
+          if (!codes.length && !clar.length) continue;
           const cid = isPlainObject(check) ? own(check, 'checkId') : undefined;
           const cap = isPlainObject(check) ? own(check, 'capturedAt') : undefined;
-          const entry = { kind: 'local_unverified_warning', authoritative: false, medicalClearance: false,
+          const common = { authoritative: false, medicalClearance: false,
             source: isPlainObject(src) && typeof own(src, 'source') === 'string' ? own(src, 'source') : 'unknown',
-            checkId: typeof cid === 'string' ? cid.slice(0, 200) : null, capturedAt: typeof cap === 'string' ? cap.slice(0, 64) : null,
-            reasonCodes: codes, retainedAt };
-          const k = keyOf(entry);
-          if (known.has(k)) continue;
-          known.add(k); list.push(entry); changed = true;
+            checkId: typeof cid === 'string' ? cid.slice(0, 200) : null, capturedAt: typeof cap === 'string' ? cap.slice(0, 64) : null };
+          // Akute Warnung und nicht akuter Klärungsbedarf bleiben getrennte Einträge (eigene Art, eigene Codes).
+          const entries = [...(codes.length ? [{ kind: 'local_unverified_warning', ...common, reasonCodes: codes, retainedAt }] : []),
+            ...(clar.length ? [{ kind: 'local_unverified_clarification', ...common, reasonCodes: clar, retainedAt }] : [])];
+          for (const entry of entries) {
+            const k = keyOf(entry);
+            if (known.has(k)) continue;
+            known.add(k); list.push(entry); changed = true;
+          }
          } catch { /* P0.1b.4 (B17): unlesbare Quelle überspringen, übrige Quellen bleiben */ }
         }
       }
       if (list.length > RETAINED_WARNINGS_MAX) {
         const cut = list.length - RETAINED_WARNINGS_MAX + 1;
         const old = list.splice(0, cut);
+        // P0.1c.3b.3 (B39): der Sammeleintrag behält auch aufbewahrten Klärungsbedarf (nie stilles Entfernen).
         list.unshift({ kind: 'local_unverified_warning', authoritative: false, medicalClearance: false, source: 'collapsed', checkId: null, capturedAt: null,
-          reasonCodes: retainedWarningCodes(old), retainedAt, collapsedEntries: old.length });
+          reasonCodes: sortReasonCodes([...retainedWarningCodes(old), ...retainedClarificationCodes(old)]), retainedAt, collapsedEntries: old.length });
         changed = true;
       }
       return { list, changed };
@@ -2695,7 +2736,8 @@ const __azm_client_adapter = (() => {
    * Automatische Trainingsaktion im Browser prüfen. Wirft nie; jedes Ergebnis ist gesperrt (allowed: false).
    * P0.1b.3: warningSources (weitere rohe Checks) und retainedWarnings (lokale Aufbewahrung) können Sperren nur
    * HINZUFÜGEN; sie werden einzeln ausgewertet und auch bei einer Core-Ausnahme berücksichtigt.
-   * @param {{entryPoint?: unknown, profile?: unknown, check?: unknown, nowMs?: unknown, sessionId?: unknown, exclusionId?: unknown, warningSources?: unknown, retainedWarnings?: unknown, sourceReadError?: unknown}} p
+   * P0.1c.3b.3 (B39): retainedClarifications (optional) = aufbewahrter, nicht akuter Klärungsbedarf; fügt nur SAFETY_CHANGED hinzu.
+   * @param {{entryPoint?: unknown, profile?: unknown, check?: unknown, nowMs?: unknown, sessionId?: unknown, exclusionId?: unknown, warningSources?: unknown, retainedWarnings?: unknown, retainedClarifications?: unknown, sourceReadError?: unknown}} p
    * @returns {ClientGateResult}
    */
   function evaluateClientAction(p) {
@@ -2743,6 +2785,7 @@ const __azm_client_adapter = (() => {
     // P0.1b.3 (B08/B12.8) / P0.1b.4 (B17) / P0.1b.5 (B20): Warnmeldungen aller Quellen (oben einzeln gelesen) gehen vor
     // dem Core ein; eine unlesbare Quelle ist ein technischer Fehler (CORE_INTERNAL_ERROR), kein „nein“.
     if (local.codes.length) { extra.push(...local.codes); details.push('LOCAL_WARNING_SOURCES'); }
+    try { if (hasOwn(input, 'retainedClarifications') && retainedClarificationCodes(own(input, 'retainedClarifications')).length) details.push('RETAINED_CLARIFICATION'); } catch { /* oben bereits als technischer Fehler gelesen */ }
     if (local.broken) { extra.push('CORE_INTERNAL_ERROR'); details.push('LOCAL_WARNING_SOURCE_UNREADABLE'); }
     /** @type {any} */
     let decision = null;
@@ -2794,7 +2837,7 @@ const __azm_client_adapter = (() => {
     return false;
   }
 
-  return Object.freeze({ CLIENT_ENTRY_POINTS, CLIENT_IGNORED_FIELDS, clientTrustedContext, LOCAL_WARNING_CODES, RETAINED_WARNINGS_MAX, acuteWarningCodes, combinedWarningCodes, retainedWarningCodes, retainWarnings, mergeRetainedWarnings, localWarningState, evaluateClientAction, isClientRelease });
+  return Object.freeze({ CLIENT_ENTRY_POINTS, CLIENT_IGNORED_FIELDS, clientTrustedContext, LOCAL_WARNING_CODES, RETAINED_WARNINGS_MAX, RETAINED_CLARIFICATION_CODES, acuteWarningCodes, combinedWarningCodes, retainedWarningCodes, retainedClarificationCodes, retainWarnings, mergeRetainedWarnings, localWarningState, evaluateClientAction, isClientRelease });
 })();
 
 export const SCHEMA_VERSION = __azm_contracts.SCHEMA_VERSION;
@@ -2917,9 +2960,11 @@ export const CLIENT_IGNORED_FIELDS = __azm_client_adapter.CLIENT_IGNORED_FIELDS;
 export const clientTrustedContext = __azm_client_adapter.clientTrustedContext;
 export const LOCAL_WARNING_CODES = __azm_client_adapter.LOCAL_WARNING_CODES;
 export const RETAINED_WARNINGS_MAX = __azm_client_adapter.RETAINED_WARNINGS_MAX;
+export const RETAINED_CLARIFICATION_CODES = __azm_client_adapter.RETAINED_CLARIFICATION_CODES;
 export const acuteWarningCodes = __azm_client_adapter.acuteWarningCodes;
 export const combinedWarningCodes = __azm_client_adapter.combinedWarningCodes;
 export const retainedWarningCodes = __azm_client_adapter.retainedWarningCodes;
+export const retainedClarificationCodes = __azm_client_adapter.retainedClarificationCodes;
 export const retainWarnings = __azm_client_adapter.retainWarnings;
 export const mergeRetainedWarnings = __azm_client_adapter.mergeRetainedWarnings;
 export const localWarningState = __azm_client_adapter.localWarningState;

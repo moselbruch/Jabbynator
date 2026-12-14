@@ -1,15 +1,33 @@
 import * as BC from './barcode.js';
 import * as NR from './nutrition-rules.js';
 import * as HC from './health-consistency.js';
+import * as SG from './safety-gate.js';
 // Ernährung: Bedarfsrechner, Essen per Foto/Text erfassen, Tagesübersicht.
 import * as S from './store.js';
 import { state, save, dayKey } from './store.js';
 import * as C from './cloud.js';
 import * as M from './mealplan.js';
 import { h, fmtDate, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
+import { NUTRITION_ENGINE_UI } from './n1-dev-config.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => (rerender = fn);
+
+// N1: Ernährungsengine im Essen-Tab (nur mit Schalter); Modul erst dann per import() geladen.
+/** @type {any} */
+let engineUi = null;
+let engineUiLoading = false;
+/** @param {'food'|'mealplan'} where */
+function engineSection(where) {
+  if (!NUTRITION_ENGINE_UI) return null;
+  if (engineUi) return engineUi.section(where);
+  if (!engineUiLoading) {
+    engineUiLoading = true;
+    import('./nutrition-engine-ui.js').then((m) => { engineUi = m; m.init({ rerender: () => rerender() }); rerender(); })
+      .catch(() => { engineUiLoading = false; toast('Ernährungsengine konnte nicht geladen werden.'); });
+  }
+  return null;
+}
 
 export const MEALS = { breakfast: 'Frühstück', lunch: 'Mittag', dinner: 'Abend', snack: 'Snack' };
 export const MACROS = [['kcal', 'Kalorien', 'kcal'], ['protein', 'Eiweiß', 'g'], ['carbs', 'Kohlenhydrate', 'g'], ['fat', 'Fett', 'g']];
@@ -99,7 +117,17 @@ export function healthCheck() {
   return HC.checkHealthConsistency(HC.healthSources(state));
 }
 
+/** P0.1d: Ernährungs-Safety vor automatischen Tageszielen (nur mit Integration; sonst unverändert). true = gesperrt.
+ *  Eigene Werte (Dokumentation) bleiben immer möglich. */
+function targetsBlocked() {
+  const r = SG.nutritionAccess(state, 'targets');
+  if (!r.blocked) return false;
+  SG.showNutritionBlock(r, [['Eigene Werte eintragen', () => editTargets()]]);
+  return true;
+}
+
 export function runQuestionnaire() {
+  if (targetsBlocked()) return;
   const n = N();
   const lastBw = state.bodyweight[state.bodyweight.length - 1];
   const stored = n.profile || {};
@@ -219,6 +247,8 @@ export function runQuestionnaire() {
     // Profil mit den eben bestätigten Angaben speichern (die Tagesziele bleiben unverändert, bis übernommen wird).
     n.profile = { ...p, safety: { ...safety, confirmedAt: Date.now(), ...(Object.keys(reviewed).length ? { reviewed } : {}) }, rules: NR.NUTRITION_RULES_VERSION, at: Date.now() };
     save();
+    // P0.1d: Lage erneut prüfen, bevor automatische Ziele berechnet und angezeigt werden.
+    if (targetsBlocked()) return;
     const r = NR.assessNutrition(p, { ...safety, confirmed: true });
     if (!r.ok) return resultBlocked(r);
     const t = r.targets;
@@ -371,6 +401,8 @@ export function renderFood() {
       h('a', { class: 'btn ghost block', href: '#/supps' }, '💊 Supplemente bearbeiten / hinzufügen')));
   }
   if (!entries.length && !suppList.length) page.append(h('p', { class: 'muted center small' }, isToday ? 'Noch nichts erfasst. Fotografier einfach deine nächste Mahlzeit.' : 'An diesem Tag wurde nichts erfasst.'));
+  const engine = engineSection('food');
+  if (engine) page.append(engine);
   return page;
 }
 

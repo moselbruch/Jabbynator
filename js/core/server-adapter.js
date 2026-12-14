@@ -27,7 +27,7 @@
 //    safety.kind trennt protocol | technical | legacy | feature | safety. Das Feld „error“ nennt bei Vorrang zuerst
 //    die Sicherheitsinformation (alte Clients zeigen nur dieses Feld).
 
-import { SCHEMA_VERSION, PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, hasOwn, isPlainObject, isValidTimeMs, CHECK_WARNING_FIELDS } from './contracts.js';
+import { SCHEMA_VERSION, PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, hasOwn, isPlainObject, isValidTimeMs, CHECK_WARNING_FIELDS, ANSWER_VALUES } from './contracts.js';
 import { REASONS, ROUTE_SEVERITY, sortReasonCodes, routeFor, emergencyNoticeFor } from './reason-codes.js';
 import { DRAFT_POLICY, SERVER_AUTHORITY_AVAILABLE, createTrustedContext, resolveTrustedContext, authorityCanGrant, featureState, policyOrigin } from './policy.js';
 import { assessSafety, routeFromCurrentWarnings } from './safety.js';
@@ -217,11 +217,19 @@ export function knownCurrentWarnings(body) {
  * Aufrufer und synthetische Prüfungen. Wirft nie. @param {unknown} body @returns {{codes: string[], broken: boolean}}
  */
 function currentWarningsOf(body) {
+  // P0.2 (C-98): jedes Warnfeld einzeln lesen. Ein werfender Getter macht das Ergebnis „broken“, verdeckt aber die
+  // lesbaren akuten Meldungen der übrigen Felder nicht mehr (vorher: alle Codes verloren).
+  let broken = false;
+  /** @type {Record<string, unknown>} */
+  const clean = {};
   try {
     if (!isPlainObject(body)) return { codes: [], broken: false };
     const check = own(body, 'check');
     if (!isPlainObject(check)) return { codes: [], broken: false };
-    return { codes: routeFromCurrentWarnings(check).reasonCodes.filter((c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity >= 3), broken: false };
+    for (const f of CHECK_WARNING_FIELDS) { try { const v = own(check, f); if (v !== undefined) clean[f] = v; } catch { broken = true; } }
+  } catch { broken = true; }
+  try {
+    return { codes: routeFromCurrentWarnings(clean).reasonCodes.filter((c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity >= 3), broken };
   } catch { return { codes: [], broken: true }; }
 }
 
@@ -246,13 +254,104 @@ export function serverTrustedContext(action, auth) {
 /**
  * Domänenübergreifende Warnmeldungen (P0.1b.2 §14): Eine Ernährungs- oder Rezeptanfrage mit einer bekannten AKUTEN
  * Warnmeldung (strukturiert unter check.* oder als gleichnamiges Feld der Anfrage, Wert genau 'yes', ab S3) wird
- * gesperrt, damit die Meldung nicht durch die Anfrageart bedeutungslos wird. Fehlende, unklare oder fremde Felder
- * sperren hier NICHT (keine neue Ernährungssperre); bestehende Ernährungssperren bleiben unverändert.
- * Rückgabe null = keine akute Warnmeldung bekannt.
+ * gesperrt, damit die Meldung nicht durch die Anfrageart bedeutungslos wird.
+ *
+ * P0.1d.1: Ernährungs-Warnmeldungsvertrag (SPEC_V2 §7, U11/U12/U14; NUTRITION_SPEC_V1). Gilt für meal UND recipe.
+ * Unabhängig vom aktionsgebundenen Trainingscheck: kein purpose, keine boundAction, keine Session, keine Revision.
+ * Ausgewertet werden nur die vier CHECK_WARNING_FIELDS mit den Werten aus ANSWER_VALUES; die Einstufung der Werte
+ * kommt ausschließlich aus dem Core (routeFromCurrentWarnings), keine eigene medizinische Logik.
+ * Reihenfolge: (1) lesbare akute Warnung → 422 Safety-Route; (2) interner Lesefehler → 503 CORE_INTERNAL_ERROR;
+ * (3) ausdrücklich übermittelter, formal ungültiger/unvollständiger check → 400 SCHEMA_INVALID (Client-Eingabefehler);
+ * unklare Angaben (unknown/declined) bzw. gemeldete Änderung → 422 Klärungsbedarf; (4) fehlt der Schlüssel check
+ * ganz oder sind alle vier Angaben gültig ohne Grund → null, die bestehenden Ernährungsprüfungen laufen unverändert.
+ * null ist nie eine Freigabe. Rückgabe null = diese zusätzliche Prüfung sperrt nicht.
  * @param {unknown} body @param {'meal'|'recipe'} kind
  */
 export function nutritionWarningBlock(body, kind) {
-  return acuteWarningBlock(body, 'nutrition', kind === 'recipe' ? 'nutrition_recipe' : 'nutrition_meal', ['NUTRITION_REQUEST_WITH_ACUTE_WARNING']);
+  const action = kind === 'recipe' ? 'nutrition_recipe' : 'nutrition_meal';
+  /** @type {string[]} */
+  let acute = [];
+  try {
+    const st = classifyNutritionCheck(body);
+    acute = st.acuteCodes.slice();
+    /** @type {string[]} */
+    const contractDetails = st.state === 'invalid' ? ['NUTRITION_CHECK_INVALID'] : st.state === 'incomplete' ? ['NUTRITION_CHECK_INCOMPLETE'] : [];
+    if (acute.length) {
+      return blocked(acute[0], GATE_STATUS.SAFETY_ROUTE, 'nutrition', action, null, st.broken ? [...acute, 'CORE_INTERNAL_ERROR'] : acute,
+        ['NUTRITION_REQUEST_WITH_ACUTE_WARNING', ...(st.outsideCheck ? ['WARNING_FIELD_OUTSIDE_CHECK'] : []), ...contractDetails, ...(st.broken ? ['WARNING_CHECK_EXCEPTION'] : [])], 'safety');
+    }
+    if (st.broken) return blocked('CORE_INTERNAL_ERROR', GATE_STATUS.CORE_INTERNAL_ERROR, 'nutrition', action, null, ['CORE_INTERNAL_ERROR'], ['WARNING_CHECK_EXCEPTION'], 'technical');
+    if (st.state === 'invalid' || st.state === 'incomplete') {
+      return blocked('SCHEMA_INVALID', NUTRITION_STATUS.CHECK_INPUT_INVALID, 'nutrition', action, null, ['SCHEMA_INVALID', ...st.clarificationCodes], contractDetails, 'protocol');
+    }
+    if (st.clarificationCodes.length) {
+      return blocked(st.clarificationCodes[0], GATE_STATUS.SAFETY_ROUTE, 'nutrition', action, null, st.clarificationCodes, [], 'safety');
+    }
+    return null;
+  } catch {
+    // Interner Prüfungsfehler ist KEIN „keine Warnung“: technische Sperre; bereits gelesene Akutcodes bleiben erhalten.
+    return technicalWarningBlock(body, 'nutrition', action, acute);
+  }
+}
+
+/** HTTP-Status des Ernährungs-Warnmeldungsvertrags (P0.1d.1). Klärungsbedarf und Akutroute nutzen GATE_STATUS.SAFETY_ROUTE. */
+export const NUTRITION_STATUS = Object.freeze({ CHECK_INPUT_INVALID: 400 });
+
+/**
+ * P0.1d.1: Zustand der übermittelten Warnangaben einer Ernährungs-/Rezeptanfrage. Wirft nie (Lesefehler → broken).
+ * Jede Quelle (jedes Feld der obersten Ebene, jedes Warnfeld in check) wird einzeln gelesen; ein Lesefehler in einer
+ * Quelle verdeckt die lesbaren akuten Meldungen der anderen nicht. Negative Werte heben positive nie auf (Vereinigung).
+ * state: 'absent' (kein Schlüssel check) | 'invalid' (check kein Objekt, auch null/undefined, oder ein Wert außerhalb
+ * ANSWER_VALUES) | 'incomplete' (mindestens ein Warnfeld fehlt) | 'complete' (vier gültige Werte) | 'unreadable'.
+ * acuteCodes: Core-Gründe ab S3 aus check UND oberster Ebene. clarificationCodes: Core-Gründe unter S3 aus check
+ * (CHECK_WARNING_UNCLEAR für unknown/declined/fehlend/ungültig, SAFETY_CHANGED für eine gemeldete Änderung).
+ * Werte werden nie umgewandelt ('YES', true, 1 → ungültig) und nie als 'no' ergänzt.
+ * @param {unknown} body
+ * @returns {{state: 'absent'|'invalid'|'incomplete'|'complete'|'unreadable', acuteCodes: string[], clarificationCodes: string[], outsideCheck: boolean, broken: boolean}}
+ */
+export function classifyNutritionCheck(body) {
+  let broken = false;
+  /** @type {Record<string, string>} */
+  const top = {};
+  /** @type {Record<string, string>} */
+  const clean = {};
+  /** @type {'absent'|'invalid'|'incomplete'|'complete'|'unreadable'} */
+  let state = 'absent';
+  let plain = false;
+  try { plain = isPlainObject(body); } catch { broken = true; }
+  if (plain) {
+    for (const f of CHECK_WARNING_FIELDS) { try { if (own(body, f) === 'yes') top[f] = 'yes'; } catch { broken = true; } }
+    /** @type {boolean} */
+    let present = false;
+    /** @type {unknown} */
+    let check;
+    try { present = hasOwn(body, 'check'); check = present ? own(body, 'check') : undefined; } catch { broken = true; present = true; check = undefined; state = 'unreadable'; }
+    if (present && state !== 'unreadable') {
+      let isObj = false;
+      try { isObj = isPlainObject(check); } catch { broken = true; state = 'unreadable'; }
+      if (state !== 'unreadable') {
+        if (!isObj) state = 'invalid';
+        else {
+          let missing = false;
+          let invalid = false;
+          for (const f of CHECK_WARNING_FIELDS) {
+            try {
+              if (!hasOwn(check, f)) { missing = true; continue; }
+              const v = own(check, f);
+              if (typeof v === 'string' && ANSWER_VALUES.includes(v)) clean[f] = v; else invalid = true;
+            } catch { broken = true; }
+          }
+          state = invalid ? 'invalid' : missing ? 'incomplete' : 'complete';
+        }
+      }
+    }
+  }
+  const sev = (/** @type {string} */ c) => REASONS[/** @type {keyof typeof REASONS} */ (c)].severity;
+  const fromCheck = state === 'absent' || state === 'unreadable' ? [] : [...routeFromCurrentWarnings(clean).reasonCodes];
+  const fromTop = Object.keys(top).length ? [...routeFromCurrentWarnings(top).reasonCodes.filter((c) => sev(c) >= 3)] : [];
+  const acuteCodes = sortReasonCodes([...new Set([...fromCheck.filter((c) => sev(c) >= 3), ...fromTop])]);
+  const clarificationCodes = sortReasonCodes([...new Set(fromCheck.filter((c) => sev(c) < 3))]);
+  return { state, acuteCodes, clarificationCodes, outsideCheck: fromTop.length > 0, broken };
 }
 
 /**

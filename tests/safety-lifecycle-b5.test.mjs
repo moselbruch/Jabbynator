@@ -62,7 +62,8 @@ test(pn(1, 'B18: Verwerfen übernimmt alle legacy-/Quarantänefelder einschließ
   const qe = q.entries[0];
   assert.deepEqual([qe.index, qe.legacyTargets, qe.legacyTargetsMore], [0, [8], [[9]]]);
   assert.deepEqual(qe.quarantinedSets.map((x) => x.value), [null, 'kaputt']);
-  assert.deepEqual(qe.sets, [{ index: 0, warm: false, legacyPrefill: { w: 40, r: 8, up: true }, legacyPrefillMore: [{ w: 41, r: 7, up: false }] }]);
+  // GEÄNDERT in P0.2 (P2-05): Absonderungen/Sicherungen nennen zusätzlich die ursprüngliche Position (origIndex) und Eintrags-ID.
+  assert.deepEqual(qe.sets, [{ index: 0, origIndex: 0, warm: false, legacyPrefill: { w: 40, r: 8, up: true }, legacyPrefillMore: [{ w: 41, r: 7, up: false }] }]);
 });
 
 test(pn(2, 'B18: Satzsicherungen behalten den ursprünglichen Satzindex (auch bei Aufwärmsätzen und Lücken)', 'APP'), () => {
@@ -79,7 +80,8 @@ test(pn(3, 'B18: Direktes Verwerfen einer NICHT normalisierten Session sichert V
   assert.equal(q.reason, 'DISCARDED');
   const j = JSON.stringify(q);
   assert.deepEqual([q.session.legacyMode, q.session.legacyLight, q.session.entries[0].legacyTargets], ['auto', 'deload', [12, 10]]);
-  assert.deepEqual(q.session.entries[0].sets, [{ index: 0, warm: false, legacyPrefill: { w: 77.5, r: 12, up: true } }]);
+  // GEÄNDERT in P0.2 (P2-05): Absonderungen/Sicherungen nennen zusätzlich die ursprüngliche Position (origIndex) und Eintrags-ID.
+  assert.deepEqual(q.session.entries[0].sets, [{ index: 0, origIndex: 0, warm: false, legacyPrefill: { w: 77.5, r: 12, up: true } }]);
   assert.equal(j.includes('"w":33') || j.includes('"w":34'), false, 'verworfene reguläre Ist-Werte nicht übernommen');
 });
 
@@ -153,7 +155,8 @@ test(pn(9, 'B19: Gewichtssatz done:true mit w:null, r:null → abgesondert, nich
   finishWith([ent('bp', [{ w: null, r: null, done: true, ts: 3 }])]);
   assert.deepEqual(counted(), []);
   const q = parked().quarantinedSets[0];
-  assert.deepEqual(q, { index: 0, reason: 'SET_DONE_INCOMPLETE', value: { w: null, r: null, done: true, ts: 3 } });
+  // GEÄNDERT in P0.2 (P2-05): Absonderungen/Sicherungen nennen zusätzlich die ursprüngliche Position (origIndex) und Eintrags-ID.
+  assert.deepEqual(q, { index: 0, origIndex: 0, entryId: 'e-bp', reason: 'SET_DONE_INCOMPLETE', value: { w: null, r: null, done: true, ts: 3 } });
 });
 
 test(pn(10, 'B19: Gewichtssatz done:true ohne Gewicht (Feld fehlt) bzw. ohne Wdh. → abgesondert', 'APP'), () => {
@@ -371,5 +374,17 @@ test(pn(32, 'B20 API: Trainingsanfrage mit akuter Warnung und beschädigten Feld
     const r = await call({ kind: 'training', ...body });
     assert.equal(r.json.safety.blocked, true); assert.ok(r.status >= 400); assert.deepEqual(counters(), ZERO, JSON.stringify(body));
     assert.deepEqual(A.blockViolations(r.status, r.json), []);
+  }
+});
+
+test(pn(33, 'B20/S40b: Lesbare Notfallquelle in warningSources, DANACH eine Quelle als werfender Proxy → Notfall bleibt, technischer Fehler vermerkt, keine Freigabe {SYNTH}', 'ADAPTER'), () => {
+  // P0.1c.1: schließt die in P0.1b.5 dokumentierte synthetische Lücke S40b (Quelle selbst unlesbar, nicht ihr Index).
+  for (const ws of [[EM(), boom()], [EM(), boom(), boom()], [boom(), EM(), boom()]]) {
+    const r = ev({ ...base, warningSources: ws });
+    assert.equal(r.allowed, false);
+    assert.equal(r.route, 'EMERGENCY_NOW'); assert.equal(r.display.kind, 'EMERGENCY_NOW');
+    assert.deepEqual(acute(r), ['EMERGENCY_REPORTED']);
+    assert.ok(r.reasonCodes.includes('CORE_INTERNAL_ERROR')); assert.ok(r.detailCodes.includes('LOCAL_WARNING_SOURCE_UNREADABLE'));
+    assert.deepEqual(CA.combinedWarningCodes(ws), ['EMERGENCY_REPORTED']);
   }
 });

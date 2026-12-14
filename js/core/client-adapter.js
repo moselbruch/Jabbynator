@@ -92,6 +92,14 @@ export function clientTrustedContext(action) {
 export const LOCAL_WARNING_CODES = Object.freeze(['EMERGENCY_REPORTED', 'URGENT_REPORTED', 'ACUTE_STOP']);
 /** Obergrenze der aufbewahrten Einträge; darüber werden die ältesten zu EINEM Sammeleintrag vereinigt (nie gelöscht). */
 export const RETAINED_WARNINGS_MAX = 50;
+/**
+ * P0.1c.3b.3 (B39/O21/C-70): NICHT akuter Klärungsbedarf, der auf ausdrücklichen Wunsch des Aufrufers (Option
+ * clarifications) ebenfalls aufbewahrt wird. Ausschließlich der bereits vorhandene Grund SAFETY_CHANGED (Route
+ * NEEDS_CLARIFICATION, Schwere 1) – keine neue Regel, Frist, Symptomliste oder Schwere. Solche Einträge haben die Art
+ * 'local_unverified_clarification', ergeben NIE eine Warnanzeige (localWarningState liest nur LOCAL_WARNING_CODES) und
+ * werden nie automatisch aufgelöst. Ohne die Option (Altpfad, S.state) ändert sich nichts.
+ */
+export const RETAINED_CLARIFICATION_CODES = Object.freeze(['SAFETY_CHANGED']);
 
 /**
  * Akute Warncodes eines einzelnen Checks über die kanonische Warnauswertung (nur Wert genau 'yes'). Ein 'no', ein
@@ -112,6 +120,17 @@ function acuteCodesOf(rawCheck) {
     if (!isPlainObject(rawCheck)) return { codes: [], broken: false };
     return { codes: routeFromCurrentWarnings(rawCheck).reasonCodes.filter((c) => LOCAL_WARNING_CODES.includes(c)), broken: false };
   } catch { return { codes: [], broken: true }; }
+}
+
+/**
+ * P0.1c.3b.3 (B39): Klärungsbedarf eines Checks über die kanonische Warnauswertung (nur Wert genau 'yes'), beschränkt
+ * auf RETAINED_CLARIFICATION_CODES. Wirft nie. @param {unknown} rawCheck @returns {string[]}
+ */
+function clarificationCodesOf(rawCheck) {
+  try {
+    if (!isPlainObject(rawCheck)) return [];
+    return routeFromCurrentWarnings(rawCheck).reasonCodes.filter((c) => RETAINED_CLARIFICATION_CODES.includes(c));
+  } catch { return []; }
 }
 
 /** Platzhalter für einen unlesbaren Listeneintrag (P0.1b.4/P0.1b.5): bleibt als Hinweis auf einen technischen Fehler. */
@@ -138,7 +157,7 @@ function collectSourceCodes(sources) {
  * auch per JSON möglich) oder der Platzhalter eines unlesbaren Eintrags, zählt als technischer Fehler – nie als „nein“.
  * @param {unknown} list @returns {{codes: string[], broken: boolean}}
  */
-function collectRetainedCodes(list) {
+function collectRetainedCodes(list, allowed = LOCAL_WARNING_CODES) {
   /** @type {Set<string>} */
   const out = new Set();
   let broken = false;
@@ -150,7 +169,7 @@ function collectRetainedCodes(list) {
       const rc = isPlainObject(x) ? own(x, 'reasonCodes') : undefined;
       if (!Array.isArray(rc) || (isPlainObject(x) && own(x, 'unreadable') === true)) broken = true;
       if (!Array.isArray(rc)) continue;
-      for (let j = 0; j < rc.length; j++) { try { const c = rc[j]; if (typeof c === 'string' && LOCAL_WARNING_CODES.includes(c)) out.add(c); } catch { broken = true; } }
+      for (let j = 0; j < rc.length; j++) { try { const c = rc[j]; if (typeof c === 'string' && allowed.includes(c)) out.add(c); } catch { broken = true; } }
     } catch { broken = true; }
   }
   return { codes: sortReasonCodes([...out]), broken };
@@ -171,6 +190,9 @@ function readLocalWarnings(input) {
   try { take(collectSourceCodes(own(input, 'warningSources'))); } catch { broken = true; }
   try { take(collectRetainedCodes(own(input, 'retainedWarnings'))); } catch { broken = true; }
   try { if (own(input, 'sourceReadError') === true) broken = true; } catch { broken = true; }
+  // P0.1c.3b.3 (B39): aufbewahrter, nicht akuter Klärungsbedarf – nur wenn der Aufrufer ihn ausdrücklich übergibt
+  // (Integration). Fügt ausschließlich RETAINED_CLARIFICATION_CODES hinzu; fehlt das Feld, bleibt alles wie bisher.
+  try { if (hasOwn(input, 'retainedClarifications')) take(collectRetainedCodes(own(input, 'retainedClarifications'), RETAINED_CLARIFICATION_CODES)); } catch { broken = true; }
   return { codes: sortReasonCodes([...codes]), broken };
 }
 
@@ -194,6 +216,14 @@ export function retainedWarningCodes(list) {
 }
 
 /**
+ * P0.1c.3b.3 (B39): Aufbewahrter, nicht akuter Klärungsbedarf (nur RETAINED_CLARIFICATION_CODES) einer Liste. Kein
+ * Feld wie resolved/cleared wird ausgewertet (keine Auflösung). Wirft nie. @param {unknown} list @returns {string[]}
+ */
+export function retainedClarificationCodes(list) {
+  return collectRetainedCodes(list, RETAINED_CLARIFICATION_CODES).codes;
+}
+
+/**
  * Liste eintragsweise kopieren (P0.1b.4, B17): Ein unlesbarer Eintrag wird durch einen Platzhalter ersetzt und entfernt
  * nie die übrigen Einträge (slice() hätte die ganze Kopie abgebrochen). @param {unknown[]} a @returns {any[]}
  */
@@ -214,9 +244,14 @@ function copyList(a) {
  * weder durch Sessionende, Tageswechsel, fehlenden neuen Check, ein späteres 'no', einen neueren Zeitstempel noch durch
  * Zeitablauf. Kein Eintrag ist Serverautorität, medizinische Freigabe oder manipulationssicher.
  * Rückgabe: {list, changed}. Wirft nie (im Fehlerfall bleibt die bisherige Liste).
+ * P0.1c.3b.3 (B39): opts.clarifications === true bewahrt zusätzlich je Quelle einen EIGENEN Eintrag mit dem Klärungs-
+ * bedarf (RETAINED_CLARIFICATION_CODES, Art 'local_unverified_clarification') auf. Ohne die Option: unverändert.
  * @param {unknown} existing @param {unknown} sources Liste {source: string, check: unknown} @param {unknown} nowMs
+ * @param {{clarifications?: boolean}} [opts]
  */
-export function retainWarnings(existing, sources, nowMs) {
+export function retainWarnings(existing, sources, nowMs, opts) {
+  let withClar = false;
+  try { withClar = isPlainObject(opts) && own(opts, 'clarifications') === true; } catch { withClar = false; }
   // Unbekannte Form (kein Array): wird als Eintrag behalten, nie verworfen.
   /** @type {any[]} */
   let base = [];
@@ -238,24 +273,30 @@ export function retainWarnings(existing, sources, nowMs) {
         const src = /** @type {unknown[]} */ (sources)[i];
         const check = isPlainObject(src) ? own(src, 'check') : undefined;
         const codes = acuteWarningCodes(check);
-        if (!codes.length) continue;
+        const clar = withClar ? clarificationCodesOf(check) : [];
+        if (!codes.length && !clar.length) continue;
         const cid = isPlainObject(check) ? own(check, 'checkId') : undefined;
         const cap = isPlainObject(check) ? own(check, 'capturedAt') : undefined;
-        const entry = { kind: 'local_unverified_warning', authoritative: false, medicalClearance: false,
+        const common = { authoritative: false, medicalClearance: false,
           source: isPlainObject(src) && typeof own(src, 'source') === 'string' ? own(src, 'source') : 'unknown',
-          checkId: typeof cid === 'string' ? cid.slice(0, 200) : null, capturedAt: typeof cap === 'string' ? cap.slice(0, 64) : null,
-          reasonCodes: codes, retainedAt };
-        const k = keyOf(entry);
-        if (known.has(k)) continue;
-        known.add(k); list.push(entry); changed = true;
+          checkId: typeof cid === 'string' ? cid.slice(0, 200) : null, capturedAt: typeof cap === 'string' ? cap.slice(0, 64) : null };
+        // Akute Warnung und nicht akuter Klärungsbedarf bleiben getrennte Einträge (eigene Art, eigene Codes).
+        const entries = [...(codes.length ? [{ kind: 'local_unverified_warning', ...common, reasonCodes: codes, retainedAt }] : []),
+          ...(clar.length ? [{ kind: 'local_unverified_clarification', ...common, reasonCodes: clar, retainedAt }] : [])];
+        for (const entry of entries) {
+          const k = keyOf(entry);
+          if (known.has(k)) continue;
+          known.add(k); list.push(entry); changed = true;
+        }
        } catch { /* P0.1b.4 (B17): unlesbare Quelle überspringen, übrige Quellen bleiben */ }
       }
     }
     if (list.length > RETAINED_WARNINGS_MAX) {
       const cut = list.length - RETAINED_WARNINGS_MAX + 1;
       const old = list.splice(0, cut);
+      // P0.1c.3b.3 (B39): der Sammeleintrag behält auch aufbewahrten Klärungsbedarf (nie stilles Entfernen).
       list.unshift({ kind: 'local_unverified_warning', authoritative: false, medicalClearance: false, source: 'collapsed', checkId: null, capturedAt: null,
-        reasonCodes: retainedWarningCodes(old), retainedAt, collapsedEntries: old.length });
+        reasonCodes: sortReasonCodes([...retainedWarningCodes(old), ...retainedClarificationCodes(old)]), retainedAt, collapsedEntries: old.length });
       changed = true;
     }
     return { list, changed };
@@ -309,7 +350,8 @@ export function localWarningState(sources, retained) {
  * Automatische Trainingsaktion im Browser prüfen. Wirft nie; jedes Ergebnis ist gesperrt (allowed: false).
  * P0.1b.3: warningSources (weitere rohe Checks) und retainedWarnings (lokale Aufbewahrung) können Sperren nur
  * HINZUFÜGEN; sie werden einzeln ausgewertet und auch bei einer Core-Ausnahme berücksichtigt.
- * @param {{entryPoint?: unknown, profile?: unknown, check?: unknown, nowMs?: unknown, sessionId?: unknown, exclusionId?: unknown, warningSources?: unknown, retainedWarnings?: unknown, sourceReadError?: unknown}} p
+ * P0.1c.3b.3 (B39): retainedClarifications (optional) = aufbewahrter, nicht akuter Klärungsbedarf; fügt nur SAFETY_CHANGED hinzu.
+ * @param {{entryPoint?: unknown, profile?: unknown, check?: unknown, nowMs?: unknown, sessionId?: unknown, exclusionId?: unknown, warningSources?: unknown, retainedWarnings?: unknown, retainedClarifications?: unknown, sourceReadError?: unknown}} p
  * @returns {ClientGateResult}
  */
 export function evaluateClientAction(p) {
@@ -357,6 +399,7 @@ function evaluateClientActionInner(p) {
   // P0.1b.3 (B08/B12.8) / P0.1b.4 (B17) / P0.1b.5 (B20): Warnmeldungen aller Quellen (oben einzeln gelesen) gehen vor
   // dem Core ein; eine unlesbare Quelle ist ein technischer Fehler (CORE_INTERNAL_ERROR), kein „nein“.
   if (local.codes.length) { extra.push(...local.codes); details.push('LOCAL_WARNING_SOURCES'); }
+  try { if (hasOwn(input, 'retainedClarifications') && retainedClarificationCodes(own(input, 'retainedClarifications')).length) details.push('RETAINED_CLARIFICATION'); } catch { /* oben bereits als technischer Fehler gelesen */ }
   if (local.broken) { extra.push('CORE_INTERNAL_ERROR'); details.push('LOCAL_WARNING_SOURCE_UNREADABLE'); }
   /** @type {any} */
   let decision = null;

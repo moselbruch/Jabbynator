@@ -229,7 +229,11 @@ await appScenario('B19 bestätigte Sätze ohne Ist-Werte zählen nach Beenden + 
 await appScenario('B19 Prüfung vor dem Abschluss scheitert → nichts gezählt, Aufzeichnung bleibt offen, Hinweis sichtbar',
   baseState({ active: active({ entries: [entry('e1', 'bp', [doneSet()])] }) }), '#/training', async ({ page, view, sheet, app }) => {
     await settle(page);
-    await page.evaluate(async () => { const S = await import('/js/store.js'); const e = S.state.active.entries[0]; Object.defineProperty(e, 'neutral', { configurable: true, get() { return false; }, set() { throw new Error('fx'); } }); });
+    await page.evaluate(async () => { const S = await import('/js/store.js'); const e = S.state.active.entries[0]; Object.defineProperty(e, 'neutral', { configurable: true, get() { return false; }, set() { throw new Error('fx'); } });
+      // GEÄNDERT in P0.2 (P2-07): Normalisierung setzt bei Fehler auf ein Abbild zurück (dabei würde der künstliche
+      // Accessor durch den gelesenen Wert ersetzt). Damit die Prüfung dauerhaft scheitert, ist der Eintrag zusätzlich
+      // nicht abbildbar (structuredClone → SESSION_UNREADABLE).
+      Object.defineProperty(e, 'unclonable', { configurable: true, enumerable: true, value: () => 0 }); });
     const before = (await app()).sessions.length;
     await view.getByRole('button', { name: 'Beenden', exact: true }).click();
     await sheet.getByRole('button', { name: 'Speichern und beenden' }).click();

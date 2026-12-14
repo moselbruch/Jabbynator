@@ -4,6 +4,7 @@ import { gate, released } from './safety-gate.js';
 import { state, save, dayKey, history, workingSets } from './store.js';
 import * as F from './nutrition.js';
 import { h, openSheet, askNumber, lineChart, fmtDate } from './ui.js';
+import * as EXDB from './exercise-db.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -28,12 +29,16 @@ const RULES = [
   [/trizeps|triceps|french|skull|dips|pushdown|kickback|overhead ext/i, ['triceps'], []],
   [/bizeps|biceps|curl|scott|preacher|hammer/i, ['biceps'], []],
   [/seitheben|lateral|frontheben|front raise|reverse fly|butterfly reverse|face.?pull|schulter|shoulder|military|arnold|overhead press|nackendrücken|kopf/i, ['shoulders'], ['triceps']],
-  [/klimmzug|pull.?up|chin|latzug|lat|rudern|row|pullover|rücken|back|hyperext|rückenstrecker/i, ['back'], ['biceps']],
+  [/klimmz[uü]g|pull.?up|\bchin|latzug|\blat\b|rudern|\brow|pullover|(^|[^a-zäöüß])rücken|\bback\b|hyperext|rückenstrecker/i, ['back'], ['biceps']],
   [/bank|bench|brust|chest|fly|butterfly|flys|cable cross|kabelzug.*(brust|cross)|liegestütz|push.?up|dips brust/i, ['chest'], ['triceps', 'shoulders']],
 ];
 export function musclesOf(e) {
   if (!e || e.type === 'cardio') return { main: [], side: [] };
   if (e.muscles) return { main: e.muscles, side: [] };
+  // P1: Katalogübungen (Bild azm:NN oder exakter Name) aus der Exercise Database 2.0 (Entwurf, fachlich ungeprüft).
+  // Behebt u. a. Bankdrücken → Rücken („Bankdrücken“ enthält „rücken“), Adduktoren-Maschine → Rücken, Klimmzüge ohne Zuordnung.
+  const r = EXDB.resolveUserExercise(e);
+  if (r.status === 'resolved' && r.exerciseId) return EXDB.statsGroups(EXDB.byId(r.exerciseId));
   for (const [re, main, side] of RULES) if (re.test(e.name)) return { main, side };
   return { main: [], side: [] };
 }
@@ -78,7 +83,7 @@ export function musclesCard() {
       h('span', { class: 'mg-v' }, fmt1(v))));
   });
   const low = MUSCLES.filter(([k]) => sets[k] < 6 && k !== 'calves').map(([, l]) => l);
-  card.append(h('p', { class: 'small muted' }, 'Grün = etwa 6 bis 22 Arbeitssätze pro Woche, ein üblicher Bereich für Muskelaufbau. Nebenmuskeln zählen halb.'));
+  card.append(h('p', { class: 'small muted' }, 'Grün = etwa 6 bis 22 Arbeitssätze pro Woche, ein üblicher Bereich für Muskelaufbau. Nebenmuskeln zählen halb. Die Muskelzuordnung der Übungen ist noch nicht fachlich geprüft.'));
   if (low.length) card.append(h('p', { class: 'small' }, `Wenig trainiert: ${low.join(', ')}.`));
   if (unknown) card.append(h('p', { class: 'small muted' }, `${unknown} Sätze konnte die App keiner Muskelgruppe zuordnen.`));
   return card;

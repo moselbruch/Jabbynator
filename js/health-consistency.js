@@ -85,7 +85,7 @@ export function checkHealthConsistency(src, now = Date.now()) {
   const add = (code, topic, kind, contexts, message) => f.push({ code, topic, kind, contexts, message });
 
   // --- Alter ---
-  const group = tr && Object.hasOwn(AGE_GROUPS, String(tr.ageGroup)) ? String(tr.ageGroup) : null;
+  const group = tr && Object.prototype.hasOwnProperty.call(AGE_GROUPS, String(tr.ageGroup)) ? String(tr.ageGroup) : null;
   const age = nu ? nu.age : null;
   items.age = age == null && !group ? 'missing' : 'confirmed';
   if (age != null && group && ageGroupOf(age) !== group) {

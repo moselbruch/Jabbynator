@@ -412,6 +412,7 @@ h3 { font-weight: 700; letter-spacing: -.015em; }
 
 /* Tab-Leiste: Glas + Linien-Icons */
 #tabs {
+  background: var(--card); /* Rückfall Safari < 16.2 ohne color-mix (N2, R-03) */
   background: color-mix(in srgb, var(--card) 78%, transparent);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
   border-top: 1px solid var(--line);
@@ -456,7 +457,7 @@ h3 { font-weight: 700; letter-spacing: -.015em; }
 @keyframes pop { 0% { transform: scale(.7); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
 .set.done { animation: flash .6s ease-out; }
 @keyframes flash { 0% { background: color-mix(in srgb, var(--ok) 35%, transparent); } }
-#timer { border-radius: 20px; background: color-mix(in srgb, var(--text) 92%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); animation: rise .35s var(--ease); }
+#timer { border-radius: 20px; background: var(--text); /* Rückfall Safari < 16.2 */ background: color-mix(in srgb, var(--text) 92%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); animation: rise .35s var(--ease); }
 #timer .tbar { background: var(--grad); opacity: .45; }
 
 /* Sheets: federnd, Hintergrund weich */
@@ -941,3 +942,24 @@ body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
 .pick-subs .chip { font-size: 13px; padding: 6px 12px; }
 .pick-row { gap: 12px; align-items: center; }
 .pick-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 12px; background: #2e1d13; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--c-cream, #f7f2ea); }
+
+/* P0.1c.3b.1 – Erfassung aktueller Sicherheitsangaben (nur hinter Entwicklungs-Flag sichtbar) */
+.sc-field { border: 1px solid rgba(75,46,31,.25); border-radius: 16px; padding: 12px; margin: 0; }
+.sc-q { font-weight: 600; padding: 0; float: left; width: 100%; margin: 0 0 10px; }
+.sc-q + * { clear: both; }
+.sc-answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sc-answers .sc-a { min-height: 48px; font-size: 15px; white-space: normal; }
+.sc-answers .sc-a.sel, .sc-answers .sc-a[aria-pressed="true"] { outline: 3px solid #4B2E1F; outline-offset: 1px; font-weight: 700; text-decoration: underline; }
+.sc-entry, [data-code="SAFETY_ACTION_CHECK_OPEN"], [data-code="SAFETY_STATIC_INFO_OPEN"], [data-code="SAFETY_CHECK_CLOSE"] { min-height: 48px; }
+.sc-tech { border-left: 4px solid #6B4A36; }
+#sheet .sheet-card button:focus-visible, .sc-entry:focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+/* P0.1c.3b.1: Einstieg auf Foto-Hintergrund lesbar (deckende Fläche statt transparentem Umriss) */
+#view .btn.sc-entry { background: #F7F2EA; color: #4B2E1F; border: 1.5px solid #4B2E1F; }
+/* P0.1c.3b.2 – Sicherheitsprofil (nur hinter Entwicklungs-Flag) */
+.sp-list { display: grid; grid-template-columns: 1fr; gap: 4px 0; margin: 0; }
+.sp-list dt { font-weight: 600; font-size: 14px; }
+.sp-list dd { margin: 0 0 8px; font-size: 15px; }
+.sp-list dd[data-changed="true"] { font-weight: 700; text-decoration: underline; }
+.sc-answers .sc-a[disabled] { opacity: .75; cursor: not-allowed; }
+.sc-clar { border-left: 4px solid #C8A98A; }
+[data-code="SAFETY_PROFILE_LIVE"]:focus { outline: 3px solid #1a5fb4; outline-offset: 2px; }

@@ -1,5 +1,8 @@
 // Konto, Einladungen und Synchronisierung über Supabase.
 import * as S from './store.js';
+import { SERVER_SYNC_V2, SAFETY_SERVER_SYNC } from './p02-dev-config.js';
+import { createSyncEngine } from './sync-engine.js';
+import * as SS from './safety-server-sync.js';
 
 const URL_ = 'https://cfhonrfvwswotgcniots.supabase.co';
 // Öffentlicher Schlüssel (darf im Code stehen, der Zugriff wird über die Datenbank-Regeln geschützt).
@@ -10,9 +13,12 @@ export const client = enabled
   ? window.supabase.createClient(URL_, KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   : null;
 
+/** @type {any} */
 export let user = null;
 export let profile = null;
-export const status = { syncing: false, dirty: false, lastSync: null, error: null };
+/** @type {{syncing: boolean, dirty: boolean, lastSync: number|null, error: string|null, deletedElsewhere: number|null, safetyServerError: string|null}} */
+export const status = { syncing: false, dirty: false, lastSync: null, error: null, deletedElsewhere: null, safetyServerError: null };
+/** @type {(what: string) => void} */
 let onChange = () => {};
 export const setOnChange = (fn) => (onChange = fn);
 
@@ -105,7 +111,85 @@ S.onSave(() => {
   pushTimer = setTimeout(push, 1500);
 });
 
+// ---------- P0.2: Revisionssynchronisierung (nur mit SERVER_SYNC_V2; Standard: bisheriger Weg unverändert) ----------
+const META_PREFIX = 'azm.sync.v2.';
+/** Metadaten (Revision, Löschepoche) je Konto, nur lokal. @param {any} ctx */
+const loadMeta = (ctx) => { try { return ctx && ctx.userId ? JSON.parse(localStorage.getItem(META_PREFIX + ctx.userId) || 'null') : null; } catch { return null; } };
+/** @param {any} ctx @param {{revision: number, epoch: number}} m */
+const saveMeta = (ctx, m) => { if (ctx && ctx.userId) localStorage.setItem(META_PREFIX + ctx.userId, JSON.stringify(m)); };
+const engine = SERVER_SYNC_V2 && client ? createSyncEngine({
+  rpc: (name, args) => client.rpc(name, args),
+  getState: () => S.state, merge: (l, r) => S.merge(l, r), adopt: (n) => { S.adopt(n); onChange('data'); },
+  context: () => S.contextToken(), isCurrent: (c) => S.contextIsCurrent(c) && !!user && /** @type {any} */ (c).userId === user.id,
+  loadMeta, saveMeta, device: 'web', online: () => navigator.onLine,
+}) : null;
+/** @type {Record<string, string>} */
+const SYNC_TEXT = {
+  DELETED_ELSEWHERE: 'Deine Serverdaten wurden auf einem anderen Gerät gelöscht. Bitte entscheide, ob du die Löschung übernimmst oder diesen Stand neu hochlädst.',
+  DATA_TOO_LARGE: 'Deine Daten sind zu groß für die Synchronisierung.',
+  CONFLICT_RETRY_EXHAUSTED: 'Synchronisierung gerade nicht möglich (viele gleichzeitige Änderungen). Bitte später erneut versuchen.',
+};
+/** @param {boolean} pullFirst */
+async function syncV2(pullFirst) {
+  if (!user || !engine) return;
+  status.syncing = true;
+  try {
+    const r = await engine.sync({ pull: pullFirst });
+    if (r.ok) { status.dirty = false; status.lastSync = Date.now(); status.error = null; status.deletedElsewhere = null; }
+    else if (r.code === 'DELETED_ELSEWHERE') { status.deletedElsewhere = r.epoch; status.error = SYNC_TEXT.DELETED_ELSEWHERE; }
+    else if (r.code !== 'CONTEXT_CHANGED' && r.code !== 'OFFLINE') status.error = SYNC_TEXT[r.code] || 'Synchronisierung fehlgeschlagen.';
+    if (SAFETY_SERVER_SYNC) await safetySync();
+  } finally {
+    status.syncing = false;
+    onChange('sync');
+  }
+}
+/** Warnungen melden (nur Codes/Quelle/Zeit) und Serverwarnungen anderer Geräte lokal hinzufügen. */
+async function safetySync() {
+  const ctx = S.contextToken();
+  const uid = user && user.id;
+  if (!uid) return;
+  const isCur = () => S.contextIsCurrent(ctx) && !!user && user.id === uid;
+  await SS.reportWarnings({ rpc: (/** @type {string} */ n, /** @type {any} */ a) => client.rpc(n, a), accountId: uid, list: S.state.safetyWarnings, nowMs: Date.now(), isCurrent: isCur });
+  const { data, error } = await client.rpc('safety_my_state');
+  if (!isCur()) return;
+  const conv = error ? { ok: false } : SS.serverWarningEntries(data);
+  if (conv.ok) S.addServerWarnings(/** @type {any} */ (conv).entries);
+  else status.safetyServerError = 'Warnungen vom Server konnten nicht gelesen werden.';
+}
+/** Nach DELETED_ELSEWHERE: Löschung übernehmen (lokale Trainingsdaten weg, Warnungen bleiben). */
+export function acceptRemoteDeletion() {
+  if (!engine || !user || status.deletedElsewhere == null) return { ok: false };
+  const r = engine.acceptDeletion(() => S.resetAppDataFor(user.id), status.deletedElsewhere);
+  if (r.ok) { status.deletedElsewhere = null; status.error = null; onChange('data'); }
+  return r;
+}
+/** Nach DELETED_ELSEWHERE: diesen Stand bewusst als Neuanfang hochladen. */
+export async function keepLocalAsNew() {
+  if (!engine || !user || status.deletedElsewhere == null) return { ok: false };
+  const r = await engine.keepLocalAsNew(status.deletedElsewhere);
+  if (r.ok) { status.deletedElsewhere = null; status.error = null; }
+  return r;
+}
+/** Serverdaten löschen (scope 'training' | 'all'); Fotos/Buddy-Daten sind nicht enthalten (Register C-108). */
+/** @param {'training'|'all'} scope */
+export async function deleteServerData(scope) {
+  if (!engine || !user) return { ok: false, code: 'DISABLED' };
+  const ctx = S.contextToken();
+  const { data, error } = await client.rpc('delete_my_data', { p_scope: scope });
+  if (error || !data || data.ok !== true) return { ok: false, code: (data && data.code) || 'RPC_ERROR' };
+  saveMeta(ctx, { revision: 0, epoch: data.epoch });
+  return { ok: true, epoch: data.epoch };
+}
+/** Eigene Serverdaten als JSON (Auskunft/Export). */
+export async function exportServerData() {
+  if (!engine || !user) return { ok: false, code: 'DISABLED' };
+  const { data, error } = await client.rpc('export_my_data');
+  return error || !data ? { ok: false, code: 'RPC_ERROR' } : { ok: true, data };
+}
+
 export async function push() {
+  if (engine) return syncV2(false);
   if (!user || !navigator.onLine) return;
   status.syncing = true;
   try {
@@ -123,6 +207,7 @@ export async function push() {
 }
 
 export async function pull() {
+  if (engine) return syncV2(true);
   if (!user || !navigator.onLine) return;
   status.syncing = true;
   try {

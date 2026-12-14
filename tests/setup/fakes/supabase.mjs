@@ -1,6 +1,23 @@
 // Attrappe für @supabase/supabase-js: ein angemeldeter Testnutzer, Tageszähler im Speicher.
 // P0.1b.1: usageReads zählt Lesezugriffe auf das Tageslimit (ai_usage), damit Tests „Quota unverändert“ belegen können.
-const db = (globalThis.__supabase ??= { usage: 0, upserts: [], admin: false, blocked: false, usageReads: 0 });
+// P0.2: rpc('ai_quota_reserve'|'ai_quota_release') bildet die atomaren Kontingentfunktionen nach (db.rpcs protokolliert,
+// Kontingent-Schreibzugriffe zusätzlich als upserts der Tabelle ai_usage, damit „Quota unverändert“-Prüfungen greifen).
+const db = (globalThis.__supabase ??= { usage: 0, upserts: [], admin: false, blocked: false, usageReads: 0, rpcs: [], rpcFail: false });
+db.rpcs ??= [];
+async function rpc(name, args) {
+  db.rpcs.push({ name, args });
+  if (db.rpcFail) return { data: null, error: { message: 'rpc unavailable' } };
+  if (name === 'ai_quota_reserve') {
+    if (!args.p_admin && db.usage >= args.p_limit) return { data: { ok: false, count: db.usage }, error: null };
+    db.usage++; db.upserts.push({ table: 'ai_usage', rpc: name, row: { count: db.usage } });
+    return { data: { ok: true, count: db.usage }, error: null };
+  }
+  if (name === 'ai_quota_release') {
+    db.usage = Math.max(0, db.usage - 1); db.upserts.push({ table: 'ai_usage', rpc: name, row: { count: db.usage } });
+    return { data: { ok: true, count: db.usage }, error: null };
+  }
+  return { data: null, error: { message: 'unknown rpc ' + name } };
+}
 function query(table) {
   const q = {
     select: () => q, eq: () => q,
@@ -13,5 +30,6 @@ export function createClient() {
   return {
     auth: { getUser: async (token) => (token === 'test-token' ? { data: { user: { id: 'test-user' } }, error: null } : { data: { user: null }, error: { message: 'invalid' } }) },
     from: query,
+    rpc,
   };
 }

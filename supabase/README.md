@@ -18,3 +18,7 @@ Reihenfolge beim Ausrollen: **zuerst** die Edge Function `generate-plan` mit dem
 
 Lokale Tests (ohne Netz, ohne echte KI-Aufrufe, Node.js ab 22.18): im Hauptordner `npm test`. Fragebogen im Browser (Chromium + Playwright nötig): `npm run test:ui`.
 
+
+## Migrationen (AZM 2.0, ENTWURF – nicht produktiv ausgeführt)
+
+Reihenfolge, Wartungsfenster, Flags, Kontrollen und Rollback: `audit/AZM_N2_ROLLOUT_RUNBOOK.md`. Kurz: Altskripte oben (setup, buddies, photos, nutrition, reminders, update-security-backup), dann `migrations/` in Dateinamen-Reihenfolge, `catalog/azm-exercise-catalog.generated.sql` direkt nach `20261215_n1_server.sql`. Altskripte danach **nie** erneut einspielen (sonst alle Migrationen erneut). Selbstprüfung nach jedem Schritt: `select public.azm_rollout_check();` (ab `20261216_n2_privacy.sql`). Lokal geprüft mit `AZM_PG=<socket>:<port> npm run test:db`.

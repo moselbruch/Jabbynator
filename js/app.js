@@ -4,12 +4,19 @@ import * as F from './nutrition.js';
 import * as P from './photos.js';
 import * as D from './demos.js';
 import * as CAT from './catalog.js';
+import * as EXDB from './exercise-db.js';
+import { EXERCISE_DB_V2_PICKER } from './p1-dev-config.js';
+import { P6_PREVIEW } from './p6-dev-config.js';
+import { AZM_ENGINE_UI } from './p7-dev-config.js';
+import { AZM_COACH_UI } from './n2-dev-config.js';
 import * as AI from './aiplan.js';
 import * as B from './buddy.js';
 import * as M from './mealplan.js';
 import * as I from './insights.js';
 import * as CO from './coach.js';
 import * as SG from './safety-gate.js';
+import * as SCU from './safety-check-ui.js';
+import * as SPU from './safety-profile-ui.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -87,6 +94,47 @@ function showBg(src) {
 D.setGenderFn(() => genderOf());
 
 // Offline fürs Gym: Hintergründe und Animationen des eigenen Geschlechts einmal im Hintergrund laden
+/** P0.1c.3a (C-17/C-22), P0.1c.3a.1 (O16): Text zum Zurücksetzen der lokalen App-Daten GENAU dieses Kontexts.
+ * @param {{userId: string|null}} t */
+function resetText(t) {
+  // P0.1c.3b.1 (B27): Text entspricht dem tatsächlichen Erhalt (S.safetyRelevantFields).
+  const keep = 'Die Kopie auf dem Server wird nicht gelöscht. Sicherheitsdaten (Sicherheitsangaben und bekannte Sicherheitshinweise) werden nicht gelöscht: '
+    + 'dazu gehören auch deine Angaben zu Alter, Schwangerschaft/Geburt und Beschwerden aus den Fragebögen, die Sicherheitsangaben des Bedarfsrechners, '
+    + 'Allergie- und OP-Angaben sowie Übungen, die du wegen Schmerzen oder „Darf ich nicht machen“ ausgeschlossen hast. Sie werden dabei nicht neu bestätigt. '
+    + 'Andere Konten und Gastdaten auf diesem Gerät bleiben unverändert.';
+  return t.userId
+    ? `Plan, Trainings, Supplemente, Körpergewicht und die übrigen App-Daten dieses Kontos werden auf diesem Gerät zurückgesetzt. Dazu wirst du zuerst abgemeldet. ${keep}`
+    : `Plan, Trainings, Supplemente, Körpergewicht und die übrigen App-Daten des Gastzugangs werden auf diesem Gerät zurückgesetzt. ${keep}`;
+}
+/** Angemeldete Konto-ID oder null (Gast). */
+const currentUid = () => { const u = /** @type {any} */ (C.user); return u ? u.id : null; };
+/** Dialog öffnen; der Auftrag ist an den Kontext gebunden, in dem der Dialog geöffnet wurde (B26). */
+function openResetDialog() {
+  const t = S.contextToken();
+  const uid = currentUid();
+  if (uid !== t.userId) { toast('Die Anmeldung wird gerade gewechselt – bitte erneut versuchen.'); return; }
+  confirmSheet('Lokale App-Daten zurücksetzen?', resetText(t), 'Lokale App-Daten zurücksetzen', () => resetBoundContext(t), true);
+}
+/** Nur den beim Öffnen bestätigten Kontext zurücksetzen. Angemeldet: zuerst genau dieses Konto abmelden (ausstehende
+ * Änderungen werden vorher wie üblich gesichert), danach nur seinen lokalen Stand zurücksetzen – nie localStorage.clear().
+ * Bei Kontextwechsel seit dem Öffnen: keine Abmeldung, keine Löschung. @param {{userId: string|null, key: string, epoch: number}} t */
+async function resetBoundContext(t) {
+  const stale = () => { toast('Der Dialog gehört zu einem anderen Konto – es wurde nichts gelöscht.'); render(); };
+  if (!S.contextIsCurrent(t) || currentUid() !== t.userId) return stale();
+  if (t.userId) {
+    try { await C.signOut(); } catch (e) { toast('Abmelden fehlgeschlagen – es wurde nichts gelöscht.'); render(); return; }
+    // Während des Abmeldens darf kein anderes Konto angemeldet worden sein: erwartet ist genau der eine Wechsel zum Gast.
+    const now = S.contextToken();
+    if (C.user || now.userId !== null || now.epoch !== t.epoch + 1) { toast('Abgemeldet. Es wurde nichts gelöscht, weil sich die Anmeldung währenddessen geändert hat.'); render(); return; }
+  }
+  const r = S.resetAppDataFor(t.userId);
+  if (!r.ok) {
+    toast(r.error === 'WRITE_UNVERIFIED' || r.error === 'WRITE_FAILED' ? 'Zurücksetzen konnte nicht gespeichert werden – bitte prüfe den Stand.' : 'Die Daten konnten nicht sicher gelesen werden – es wurde nichts gelöscht.');
+    render(); return;
+  }
+  location.hash = ''; location.reload();
+}
+
 function precacheMedia() {
   if (!('serviceWorker' in navigator) || !navigator.onLine) return;
   const g = genderOf();
@@ -112,13 +160,64 @@ const routes = {
   plan: renderPlan,
   supps: renderSuppEditor,
 };
+// P6: interne Vorschau (synthetische Daten) nur mit Schalter; Modul wird erst dann per import() geladen.
+/** @type {any} */
+let p6Module = null;
+/** @param {any} arg */
+function renderP6Preview(arg) {
+  if (p6Module) return p6Module.renderPreview(arg);
+  import('./p6-preview.js').then((m) => { p6Module = m; if (location.hash.startsWith('#/azm-preview')) render(); })
+    .catch(() => toast('Vorschau konnte nicht geladen werden.'));
+  return h('div', { class: 'page' }, h('p', { class: 'muted' }, 'Vorschau wird geladen …'));
+}
+if (P6_PREVIEW) /** @type {any} */ (routes)['azm-preview'] = renderP6Preview;
+// P7: AZM-Trainingsengine in den bestehenden Tabs (nur mit Schalter); Modul erst dann per import() geladen.
+/** @type {any} */
+let azmUi = null;
+let azmUiLoading = false;
+/** @param {'training'|'progress'|'home'} where */
+function azmSection(where) {
+  if (!AZM_ENGINE_UI) return null;
+  if (azmUi) return azmUi.section(where);
+  if (!azmUiLoading) {
+    azmUiLoading = true;
+    import('./azm-engine-ui.js').then((m) => { azmUi = m; m.init({ rerender: () => render() }); render(); })
+      .catch(() => { azmUiLoading = false; toast('Trainingsengine konnte nicht geladen werden.'); });
+  }
+  return null;
+}
+
+// N2: gemeinsamer AZM-Coach (Training + Ernährung) nur mit Schalter; Modul erst dann per import() geladen. Ohne Schalter
+// keine Route, keine Karte, kein Laden.
+/** @type {any} */
+let coachUi = null;
+let coachUiLoading = false;
+/** @param {'home'|'progress'|'view'} where */
+function coachSection(where) {
+  if (!AZM_COACH_UI) return null;
+  if (coachUi) return coachUi.section(where);
+  if (!coachUiLoading) {
+    coachUiLoading = true;
+    import('./azm-coach-ui.js').then((m) => { coachUi = m; m.init({ rerender: () => render() }); render(); })
+      .catch(() => { coachUiLoading = false; toast('Coach konnte nicht geladen werden.'); });
+  }
+  return null;
+}
+if (AZM_COACH_UI) /** @type {any} */ (routes).coach = () => coachSection('view') || h('div', { class: 'page' }, h('p', { class: 'muted' }, 'Coach wird geladen …'));
+
+/** P7 (C-164): beendetes Training an die Engine geben (Modul ggf. erst jetzt laden; ohne Schalter nie aufgerufen). @param {any} done */
+function azmAfterSession(done) {
+  const run = (/** @type {any} */ m) => { try { m.onSessionFinished(done); } catch (e) { console.error(e); } };
+  if (azmUi) return run(azmUi);
+  import('./azm-engine-ui.js').then((m) => { if (!azmUi) { azmUi = m; m.init({ rerender: () => render() }); } run(m); render(); }).catch(() => {});
+}
 
 function render() {
   const [, name = '', arg] = location.hash.split('/');
   if (C.enabled && !C.user) return paint(renderAuth(), 'home');
   if (!state.setupDone) return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
-  const tab = { '': 'home', food: 'food', mealplan: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings' }[name] || 'home';
+  const tab = { '': 'home', coach: 'home', food: 'food', mealplan: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings', ...(P6_PREVIEW ? { 'azm-preview': 'training' } : {}) }[name] || 'home';
   paint(fn(arg), tab);
 }
 
@@ -299,6 +398,8 @@ function renderHome() {
   }
 
   page.append(ringsCard());
+  if (!state.active) page.append(coachSection('home') || '');
+  if (!state.active) page.append(azmSection('home') || '');
   const todayExtras = S.extrasFor(new Date());
   if (todayExtras.length && !state.active && !homeNotice) {
     page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
@@ -541,6 +642,7 @@ function renderTraining() {
   if (!s && notice) {
     // Ab S3: keine Start-Knöpfe, keine Aufforderung; Erledigtes bleibt erfassbar.
     return h('div', { class: 'page' }, h('h1', {}, 'Training'), SG.safetyBox(notice),
+      SCU.entryButton(() => state, 'training'),
       h('button', { class: 'btn block', 'data-code': 'RECORD_DONE', onclick: () => { S.startRecording(); openIdx = 0; render(); } }, 'Bereits Erledigtes eintragen'),
       recentSessions());
   }
@@ -568,6 +670,7 @@ function renderTraining() {
     const main = plan.today && !plan.doneToday ? plan.today : null;
     const extras = S.extrasFor(new Date());
     return h('div', { class: 'page' }, h('h1', {}, 'Training'),
+      SCU.techHint(notice),
       main ? h('div', { class: 'card accent stack' },
         h('div', { class: 'muted small' }, plan.moved ? 'Heute (verschoben)' : 'Heute laut Plan'),
         h('h2', {}, main.name),
@@ -580,6 +683,8 @@ function renderTraining() {
         extras.map((x) => h('button', { class: 'btn block left', onclick: fresh(() => startExtra(new Date(), x)) },
           h('span', { class: 'grow' }, x.t === 'cardio' ? '🏃 Cardio' : `➕ ${S.extraName(x)}`), h('span', {}, 'Start ›')))) : null,
       weekAheadCard(),
+      azmSection('training'),
+      SCU.entryButton(() => state, 'training'),
       h('div', { class: 'card stack' }, h('h2', {}, main ? 'Oder etwas anderes' : 'Training starten'),
         h('button', { class: 'btn block left', onclick: fresh(startCardio) },
           h('span', { class: 'grow' }, h('div', {}, '🏃 Nur Cardio'), h('div', { class: 'small muted' }, 'Laufband, Rad, Crosstrainer …'))),
@@ -602,6 +707,8 @@ function renderTraining() {
         h('button', { class: 'btn primary', onclick: finish }, 'Beenden'))));
   // P0.1b.3 (B06): Sicherheitsinformation steht VOR jeder pausierten Ansicht.
   if (notice) page.append(SG.safetyBox(notice));
+  // P0.1c.3b.1: Meldeweg in jeder Session-Ansicht (laufend, pausiert, neutral); nur hinter dem Entwicklungs-Flag.
+  { const th = SCU.techHint(notice); if (th) page.append(th); const eb = SCU.entryButton(() => state, 'session'); if (eb) page.append(eb); }
   if (s.pausedAt && notice) {
     // Ab S3: keine Fortsetzen-Aufforderung; Erfasstes bleibt unten korrigierbar, Beenden bleibt möglich.
     page.append(h('div', { class: 'card stack center paused-card', 'data-code': 'PAUSED_SAFETY' },
@@ -1008,6 +1115,7 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
   const mine = new Map(); // Katalog-Nr → eigene Übung (behält den Verlauf)
   Object.values(state.exercises).forEach((e) => { const n = azmNr(e); if (n && !mine.has(n)) mine.set(n, e); });
   const curCat = current && azmNr(current) ? CAT.byNr(azmNr(current)) : null;
+  /** @type {any} */
   let group = curCat ? curCat.group : 'brust';
   let sub = curCat ? curCat.sub : null;
   // P0.1b.5 (B21): Auswahl nur im Zustand, in dem der Dialog geöffnet wurde (keine Übung im falschen Konto anlegen).
@@ -1017,6 +1125,18 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
     if (stale(close)) return;
     const e = mine.get(c.nr) || S.addExercise(c.name, c.type, c.step);
     if (azmNr(e) !== c.nr) { e.demo = `azm:${c.nr}`; save(); }
+    close(); onPick(e);
+  };
+  /** @type {Record<string, string>} */
+  const DB_CAT = { resistance: 'Kraft', cardio: 'Cardio', warmup: 'Aufwärmen', mobility: 'Mobilität' };
+  /** @param {any} x @param {() => void} close */
+  const pickDb = (x, close) => {
+    if (stale(close)) return;
+    const found = Object.values(state.exercises).find((e) => e.exerciseId === x.exerciseId);
+    const e = found || S.addExercise(x.names.de, x.legacy.legacyType, x.load.semantics === 'per_hand' ? 1 : 2.5);
+    // Bild nur, wenn es genau diese Variante zeigt; sonst bewusst keins ('' verhindert Namensregeln mit falschem Bild).
+    // Vorhandene Nutzerübung gleichen Namens: Verlauf und gesetztes Bild bleiben, nur die ID wird ergänzt.
+    if (e.exerciseId !== x.exerciseId) { e.exerciseId = x.exerciseId; if (e.demo === undefined) e.demo = x.media.mediaId || ''; save(); }
     close(); onPick(e);
   };
   const thumb = (nr) => h('img', { class: 'pick-thumb', src: `anim/${genderOf()}/${nr}_0.jpg`, loading: 'lazy', alt: '' });
@@ -1048,7 +1168,17 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
         return;
       }
       groups.replaceChildren(...CAT.GROUPS.map(([k, label, icon]) => h('button', { class: `chip ${group === k ? 'sel' : ''}`, onclick: () => { group = k; sub = null; draw(); } }, label)),
-        h('button', { class: `chip ${group === 'mine' ? 'sel' : ''}`, onclick: () => { group = 'mine'; sub = null; draw(); } }, '⭐ Eigene'));
+        h('button', { class: `chip ${group === 'mine' ? 'sel' : ''}`, onclick: () => { group = 'mine'; sub = null; draw(); } }, '⭐ Eigene'),
+        EXERCISE_DB_V2_PICKER ? h('button', { class: `chip ${group === 'exdb' ? 'sel' : ''}`, 'data-code': 'EXDB_GROUP', onclick: () => { group = 'exdb'; sub = null; draw(); } }, '🧪 Neu (Entwurf)') : null);
+      if (group === 'exdb' && EXERCISE_DB_V2_PICKER) {
+        // P1: neue Datenbank-Übungen nur manuell wählbar, deutlich als fachlich ungeprüft gekennzeichnet; nie automatisch.
+        subs.replaceChildren();
+        const rows = EXDB.exercises().filter((x) => !x.legacy.azmNr && x.provenance.status !== 'deprecated').map((x) => h('button', { class: 'list-row plain left pick-row', 'data-exercise-id': x.exerciseId, onclick: () => pickDb(x, close) },
+          x.media.mediaId ? thumb(x.media.mediaId.slice(4)) : h('span', { class: 'pick-thumb none' }, '•'),
+          h('span', { class: 'grow' }, h('div', {}, x.names.de), h('div', { class: 'small muted' }, `${DB_CAT[x.category] || x.category} · Entwurf, fachlich ungeprüft`))));
+        list.replaceChildren(h('p', { class: 'small muted', 'data-code': 'EXDB_UNREVIEWED' }, 'Diese Übungen sind neu und noch nicht fachlich geprüft. AZM schlägt sie nicht automatisch vor.'), ...rows);
+        return;
+      }
       if (group === 'mine') {
         subs.replaceChildren();
         const own = Object.values(state.exercises).filter((e) => !azmNr(e)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
@@ -1075,11 +1205,11 @@ function finish() {
   const post = SG.currentNotice(state) ? [] : state.supps.filter((x) => x.time === 'post' && S.suppDue(x));
   openSheet('Training beenden?', (close) => {
     const wrap = h('div', { class: 'stack' });
-    const draw = () => wrap.replaceChildren(
+    // R-07: replaceChildren flacht Arrays nicht ab und macht aus null Text („[object HTMLButtonElement]“, „null“) → über h() gebündelt.
+    const draw = () => wrap.replaceChildren(...[
       open ? h('p', { class: 'muted' }, `${open} Übung(en) noch offen. Offene Sätze werden nicht gespeichert.`)
         : h('p', {}, SG.currentNotice(state) ? 'Alle Einträge sind erfasst.' : 'Stark! Alle Übungen erledigt. 💪'),
-      post.length ? h('div', { class: 'group-label' }, 'Nach dem Training') : null,
-      post.map((x) => suppRow(x, draw)),
+      post.length ? h('div', { class: 'stack', 'data-code': 'SUPP_POST' }, h('div', { class: 'group-label' }, 'Nach dem Training'), post.map((x) => suppRow(x, draw))) : null,
       h('button', { class: 'btn primary block big', onclick: () => {
         close();
         // P0.1b.4 (B16): veralteter Dialog beendet nie eine andere (neuere) Session.
@@ -1088,6 +1218,8 @@ function finish() {
         const done = S.finishSession(s);
         // P0.1b.5 (B19): Prüfung vor dem Abschluss gescheitert → nichts ausgewertet, Aufzeichnung bleibt offen.
         if (!done && state.active === s) { toast('Konnte nicht abgeschlossen werden. Die Aufzeichnung bleibt unverändert offen.'); return render(); }
+        // P7 (C-164): nur mit Schalter und geladenem Modul – Sätze des beendeten Trainings als Engine-Expositionen übernehmen.
+        if (done && AZM_ENGINE_UI) azmAfterSession(done);
         showSummary(done);
       } }, 'Speichern und beenden'),
       h('button', { class: 'btn danger block', onclick: () => {
@@ -1097,7 +1229,7 @@ function finish() {
           if (!S.discardSession(s)) return discardStale();
           stopTimer(); keepAwake(false); go('#/');
         }, true);
-      } }, 'Training verwerfen'));
+      } }, 'Training verwerfen')].filter(Boolean));
     draw();
     return wrap;
   });
@@ -1215,6 +1347,8 @@ function renderProgress(arg) {
   const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Fortschritt')));
   page.append(calendar());
   page.append(recordsCard());
+  page.append(coachSection('progress') || '');
+  page.append(azmSection('progress') || '');
   const used = Object.values(state.exercises)
     .map((e) => ({ e, last: history(e.id)[0] }))
     .filter((x) => x.last)
@@ -1473,6 +1607,7 @@ function renderSettings() {
   page.append(h('div', { class: 'card stack' },
     h('a', { class: 'list-row', href: '#/plan' }, h('span', { class: 'grow' }, '🗓 Trainingsplan bearbeiten'), '›'),
     h('a', { class: 'list-row', href: '#/supps' }, h('span', { class: 'grow' }, '💊 Supplemente bearbeiten'), '›'),
+    P6_PREVIEW ? h('a', { class: 'list-row', href: '#/azm-preview', 'data-code': 'P6_NAV' }, h('span', { class: 'grow' }, '🧪 Interne Vorschau (synthetisch)'), '›') : null,
     h('button', { class: 'list-row', onclick: () => askNumber('Standard-Pause für neue Übungen (Sekunden)', st.defaultRest, (v) => { if (v) { st.defaultRest = Math.round(v); save(); render(); } }, { decimals: false }) },
       h('span', { class: 'grow' }, '⏱ Standard-Pause'), h('span', { class: 'muted' }, `${st.defaultRest} s`)),
     h('button', { class: 'list-row', onclick: () => { st.formCheck = st.formCheck === false; save(); render(); } },
@@ -1483,13 +1618,15 @@ function renderSettings() {
   if (C.user) page.append(accountCard());
   if (C.user) page.append(B.settingsRow());
   if (C.profile && C.profile.is_admin) page.append(adminCard());
+  { const sc = SCU.settingsCard(() => state); if (sc) page.append(sc); }
   page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Daten'),
     h('p', { class: 'small muted' }, C.user ? 'Deine Daten werden automatisch in deinem Konto gesichert. Zusätzlich kannst du eine Backup-Datei speichern.' : 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei.'),
     h('button', { class: 'btn block', onclick: exportBackup }, 'Backup speichern'),
     h('button', { class: 'btn block', onclick: importBackup }, 'Backup wiederherstellen'),
     C.user ? h('button', { class: 'btn block', onclick: serverBackups }, '🗄 Automatische Sicherungen') : null,
+    quarantineRow(),
     h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Als Tabelle exportieren (Excel/CSV)'),
-    h('button', { class: 'btn danger block', onclick: () => confirmSheet('Alles löschen?', 'Plan, Trainings, Supplemente und Körpergewicht werden von diesem Gerät gelöscht.', 'Alles löschen', () => { localStorage.clear(); location.hash = ''; location.reload(); }, true) }, 'Alle Daten löschen')));
+    h('button', { class: 'btn danger block', 'data-code': 'RESET_CONTEXT', onclick: openResetDialog }, 'Lokale App-Daten zurücksetzen')));
   page.append(installHint());
   page.append(h('p', { class: 'small muted center' }, `AZM ${VERSION}`));
   const vv = window.visualViewport;
@@ -1507,6 +1644,11 @@ function accountCard() {
   return h('div', { class: 'card stack' }, h('h2', {}, 'Konto'),
     h('div', {}, h('strong', {}, (C.profile && C.profile.name) || ''), h('div', { class: 'muted small' }, C.user.email)),
     h('div', { class: `small ${st.error ? 'error' : 'muted'}` }, '☁️ ', syncText),
+    st.safetyServerError ? h('div', { class: 'small error', 'data-test': 'safety-server-error' }, '⚠️ ', st.safetyServerError) : null,
+    st.deletedElsewhere != null ? h('div', { class: 'stack', 'data-test': 'deleted-elsewhere' },
+      h('p', { class: 'small' }, 'Deine Daten wurden auf einem anderen Gerät gelöscht. Auf diesem Gerät ist noch ein älterer Stand vorhanden.'),
+      h('button', { class: 'btn danger block', onclick: () => confirmSheet('Löschung übernehmen?', 'Der Stand auf diesem Gerät wird ebenfalls entfernt.', 'Löschung übernehmen', () => { C.acceptRemoteDeletion(); render(); }, true) }, 'Löschung übernehmen'),
+      h('button', { class: 'btn block', onclick: () => confirmSheet('Diesen Stand neu hochladen?', 'Der Stand dieses Geräts wird als neuer Datenstand in deinem Konto gespeichert.', 'Neu hochladen', async () => { await C.keepLocalAsNew(); render(); }) }, 'Diesen Stand neu hochladen')) : null,
     h('button', { class: 'btn block', onclick: () => C.pull() }, 'Jetzt synchronisieren'),
     h('button', { class: 'btn danger block', onclick: () => confirmSheet('Abmelden?', 'Deine Daten bleiben in deinem Konto gespeichert.', 'Abmelden', async () => { await C.signOut(); render(); }) }, 'Abmelden'));
 }
@@ -1556,6 +1698,15 @@ function aiUsageBlock() {
   return box;
 }
 
+/** P0.2 (P2-09): abgesonderte Daten sichtbar machen und als Datei sichern (keine Wiederherstellung in den Verlauf). */
+function quarantineRow() {
+  const q = S.quarantineSummary(state);
+  if (!q.ok || (!q.sessions && !q.activeParts)) return null;
+  return h('div', { class: 'stack', 'data-code': 'QUARANTINE' },
+    h('p', { class: 'small muted' }, `Abgesonderte Daten: ${q.sessions} Session${q.sessions === 1 ? '' : 's'}${q.activeParts ? ` und ${q.activeParts} Teil${q.activeParts === 1 ? '' : 'e'} der laufenden Session` : ''}. Sie werden nie als Training gezählt und bleiben unverändert erhalten.`),
+    h('button', { class: 'btn block', onclick: () => shareFile(`azm-abgesondert-${dayKey()}.json`, S.quarantineExport(state), 'application/json') }, 'Abgesonderte Daten als Datei sichern'));
+}
+
 async function serverBackups() {
   const { data, error } = await C.client.from('user_data_backups').select('week, data, created_at').order('week', { ascending: false });
   if (error) return openSheet('Sicherungen', h('p', { class: 'small' }, /user_data_backups|relation|schema/i.test(error.message) ? 'Die automatische Sicherung ist noch nicht eingerichtet (update-security-backup.sql).' : error.message));
@@ -1564,7 +1715,9 @@ async function serverBackups() {
     (data || []).length ? data.map((b) => h('button', { class: 'list-row', onclick: () => {
       close();
       confirmSheet('Sicherung wiederherstellen?', `Stand ${fmtDate(b.created_at, { day: '2-digit', month: '2-digit', year: 'numeric' })}: ${(b.data.sessions || []).length} Trainings. Plan, Supplemente und Einstellungen werden auf diesen Stand gesetzt.`, 'Wiederherstellen', () => {
-        S.replaceState(S.merge({ ...b.data, updatedAt: Date.now() }, state));
+        // P0.2 (P2-12): neuere Sicherheitsangaben bleiben erhalten (keine Rücksetzung auf den Stand der Sicherung).
+        const r = S.replaceStateFromBackup(S.merge({ ...b.data, updatedAt: Date.now() }, state));
+        if (!r.ok) return toast('Sicherung nicht übernommen: aktuelle Sicherheitsangaben sind nicht sicher lesbar.');
         toast('Sicherung wiederhergestellt'); go('#/');
       });
     } }, h('span', { class: 'grow' }, `Woche vom ${fmtDate(b.week + 'T12:00', { day: '2-digit', month: '2-digit', year: 'numeric' })}`), h('span', { class: 'small muted' }, `${(b.data.sessions || []).length} Trainings ›`)))
@@ -1629,7 +1782,12 @@ function importBackup() {
     try {
       const data = JSON.parse(await input.files[0].text());
       if (!data.exercises || !data.days) throw new Error('kein Backup');
-      confirmSheet('Backup wiederherstellen?', `Das ersetzt die Daten auf diesem Gerät (${data.sessions?.length || 0} Trainings im Backup).`, 'Wiederherstellen', () => { S.replaceState(data); toast('Backup wiederhergestellt'); go('#/'); });
+      confirmSheet('Backup wiederherstellen?', `Das ersetzt die Daten auf diesem Gerät (${data.sessions?.length || 0} Trainings im Backup).`, 'Wiederherstellen', () => {
+        // P0.2 (P2-12): neuere Sicherheitsangaben dieses Geräts bleiben erhalten.
+        const r = S.replaceStateFromBackup(data);
+        if (!r.ok) return toast('Backup nicht übernommen: aktuelle Sicherheitsangaben sind nicht sicher lesbar.');
+        toast('Backup wiederhergestellt'); go('#/');
+      });
     } catch (e) { toast('Datei ist kein AZM-Backup'); }
   });
   input.click();
@@ -1865,7 +2023,7 @@ if ('serviceWorker' in navigator) {
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
     .then((reg) => {
-      reg.update();
+      reg.update().catch(() => {}); // N2 (F1): offline kein unbehandelter Fehler
 M.setRerender(render);
 I.setRerender(render);
     })
@@ -1885,10 +2043,29 @@ C.setOnChange((what) => {
   if (what === 'sync' || what === 'profile') { if (location.hash.startsWith('#/settings') && !sheetOpen) render(); return; }
   if (!sheetOpen) render();
 });
+// P0.1c.3a: Neue Safety-Lage (Store geladen, Akutmeldung, anderer Tab, Speicherfehler) → laufende Ansicht aktualisieren.
+// Ab einer akuten Meldung: Timer/Countdown stoppen und offene Dialoge (Start, Supersatz, Satz) schließen – Ausnahme
+// ist eine bereits offene Sicherheitsanzeige. Ohne Integration wird dieser Rückruf nie aufgerufen.
+SG.onSafetyChange(() => {
+  if (SG.currentNotice(state)) {
+    if (timer) stopTimer();
+    const sh = document.getElementById('sheet');
+    if (sh && !sh.hidden && !sh.querySelector('[data-code="SAFETY_BLOCKED"],[data-code="SAFETY_CHECK"],[data-code="SAFETY_STATIC_INFO"],[data-code="SAFETY_PROFILE"],[data-code="SAFETY_PROFILE_SHOW"]')) closeSheet();
+  }
+  if (document.getElementById('sheet').hidden) render();
+});
+SCU.setRerender(() => render());
+SCU.setStateGetter(() => state);
+SPU.setRerender(() => render());
 C.init().catch((e) => console.error(e)).finally(() => {
+  // P0.1c.3a: ohne Anmeldung ist der Kontext jetzt bestimmt (Gast); angemeldet hat useAccount ihn bereits gesetzt.
+  if (!C.user) SG.setSafetyContext({ kind: 'guest' });
   if (location.search.includes('invite=')) window.history.replaceState(null, '', location.pathname + location.hash);
   render();
   B.handleLink();
 });
 // Laufzeit im Training-Kopf aktualisieren
 setInterval(() => { if (state.active && location.hash === '#/training' && document.getElementById('sheet').hidden) render(); }, 60000);
+
+// P1: Testzugang (nur lesend genutzt in tests/ui/exercise-db.ui.mjs).
+export const _test = { pickExercise };

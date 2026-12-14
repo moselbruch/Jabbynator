@@ -20,6 +20,10 @@ const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g,
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as AZM from "./azm-safety-core.generated.js";
+import * as EXDB from "./azm-exercise-db.generated.js";
+// N1 (C-165): gemeinsames Server-Gate (erzeugt aus js/server-gate-core.js, auch im KI-Coach). Für Trainingsanfragen ist es
+// exakt das bisherige Safety-Gate des Core (gleiche Eingabe, gleiches Ergebnis) – Verhalten von generate-plan unverändert.
+import * as GATE from "./azm-server-gate.generated.js";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -151,6 +155,7 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
 const has = (v: unknown) => v !== undefined && v !== null;
 /** Nutzertext als reine Daten: Steuerzeichen raus, spitze Klammern ersetzen (keine Abschnitts-Tags fälschbar), Leerraum zusammenfassen. */
 export function dataText(v: unknown): string {
+  // deno-lint-ignore no-control-regex -- Steuerzeichen werden hier absichtlich entfernt.
   return String(v ?? "").normalize("NFC").replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g, " ")
     .replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim();
 }
@@ -536,6 +541,10 @@ export function validateTrainingPlan(plan: unknown, ctx: unknown): TObj {
   const have = Array.isArray(c.have) ? c.have : null;
   const excl: string[] = (Array.isArray(c.exclusions) ? c.exclusions : []).map(normName).filter(Boolean);
   const disliked = new Set((Array.isArray(c.disliked) ? c.disliked : []).map(normName).filter(Boolean));
+  // P2 (C-121): verbindliche Ausschlüsse zusätzlich über exerciseId/familyId (aus resolveExclusions), unabhängig vom Namen.
+  const refs: TObj = isTObj(c.exclusionRefs) ? c.exclusionRefs : {};
+  const exclIds = new Set<string>((Array.isArray(refs.exerciseIds) ? refs.exerciseIds : []).filter((/** @type {any} */ x: unknown) => typeof x === 'string'));
+  const exclFams = new Set<string>((Array.isArray(refs.familyIds) ? refs.familyIds : []).filter((/** @type {any} */ x: unknown) => typeof x === 'string'));
   const metrics: TObj = {
     trainingDays: 0, restDays: 0, exercisesPerDay: {}, workSetsPerDay: {}, workSetsPerWeek: 0,
     repRange: null, secondsRange: null, cardioMinutesPerWeek: { min: 0, max: 0 }, restSeconds: null,
@@ -630,6 +639,16 @@ export function validateTrainingPlan(plan: unknown, ctx: unknown): TObj {
         if (e === key) add('error', 'EXCLUDED_EXERCISE', wd, name, `${wd}: „${name}“ ist für dich verbindlich ausgeschlossen.`);
         else if (e.length >= 4 && key.length >= 4 && (key.includes(e) || e.includes(key))) add('error', 'EXCLUDED_POSSIBLE_MATCH', wd, name, `${wd}: „${name}“ ist möglicherweise eine für dich ausgeschlossene Übung.`);
       }
+      // P2 (C-121): ID-/Familienabgleich über Katalogeintrag (exakter Name) oder ausdrückliche exercise_id der Antwort.
+      {
+        const hit = index.get(key);
+        const xid = typeof x.exercise_id === 'string' ? x.exercise_id : (hit && typeof hit.exerciseId === 'string' ? hit.exerciseId : null);
+        const byId = xid ? (c.catalog as TObj[] | undefined || []).find((/** @type {any} */ k: TObj) => k && k.exerciseId === xid) : null;
+        const fam = byId && typeof byId.familyId === 'string' ? byId.familyId : (hit && typeof hit.familyId === 'string' ? hit.familyId : null);
+        if (xid && exclIds.has(xid)) add('error', 'EXCLUDED_EXERCISE', wd, name, `${wd}: „${name}“ ist für dich verbindlich ausgeschlossen.`);
+        else if (fam && exclFams.has(fam)) add('error', 'EXCLUDED_POSSIBLE_MATCH', wd, name, `${wd}: „${name}“ gehört zur selben Übungsfamilie wie eine für dich ausgeschlossene Übung.`);
+        if (typeof x.exercise_id === 'string' && Array.isArray(c.catalog) && !byId) add('warning', 'EXERCISE_ID_UNKNOWN', wd, name, `${wd}: Übungs-ID „${short(x.exercise_id)}“ ist im AZM-Katalog unbekannt.`);
+      }
       if (disliked.has(key)) add('warning', 'DISLIKED_EXERCISE', wd, name, `${wd}: „${name}“ hast du mit 👎 bewertet.`);
 
       // Übungserkennung und Ausstattung
@@ -669,103 +688,9 @@ export function newErrors(before: TObj | null, after: TObj | null): TIssue[] {
 
 // AZM-Übungskatalog für die Prüfung der Ausstattung (Kopie aus js/catalog.js, VALIDATOR_CATALOG; Paritätstest)
 // ==== AZM-Katalog – BEGIN ====
-export const AZM_CATALOG: { nr: string; name: string; type: string; group: string; sub: string; needs: string }[] = [
-  { nr: "01", name: "Butterfly / Pec-Deck", type: "weight", group: "brust", sub: "Mittlere Brust", needs: "gym" },
-  { nr: "02", name: "Brustpresse gerade", type: "weight", group: "brust", sub: "Mittlere Brust", needs: "gym" },
-  { nr: "03", name: "Brustpresse schräg (obere Brust)", type: "weight", group: "brust", sub: "Obere Brust", needs: "gym" },
-  { nr: "04", name: "Kabelzug obere Brust (unten → oben)", type: "weight", group: "brust", sub: "Obere Brust", needs: "gym" },
-  { nr: "05", name: "Hammer Curls", type: "weight", group: "arme", sub: "Bizeps", needs: "db" },
-  { nr: "06", name: "Preacher Curls (Scott-Curls)", type: "weight", group: "arme", sub: "Bizeps", needs: "gym" },
-  { nr: "07", name: "Rudern am Gerät, breiter Griff", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "gym" },
-  { nr: "08", name: "Latzug, breiter Griff", type: "weight", group: "ruecken", sub: "Breite (Latissimus)", needs: "gym" },
-  { nr: "09", name: "Rückenstrecker", type: "weight", group: "ruecken", sub: "Unterer Rücken", needs: "gym" },
-  { nr: "10", name: "Einarmiges Kurzhantelrudern", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "db bench" },
-  { nr: "11", name: "Trizepsdrücken Kabel mit Seil", type: "weight", group: "arme", sub: "Trizeps", needs: "gym" },
-  { nr: "12", name: "Einarmiges Trizepsstrecken über Kopf (KH)", type: "weight", group: "arme", sub: "Trizeps", needs: "db" },
-  { nr: "13", name: "Trizepsstrecken über Kopf (SZ-Stange)", type: "weight", group: "arme", sub: "Trizeps", needs: "bb" },
-  { nr: "14", name: "Beinpresse", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "gym" },
-  { nr: "15", name: "Beinstrecker", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "gym" },
-  { nr: "16", name: "Beinbeuger liegend", type: "weight", group: "beine", sub: "Hinterer Oberschenkel", needs: "gym" },
-  { nr: "17", name: "Beinbeuger sitzend", type: "weight", group: "beine", sub: "Hinterer Oberschenkel", needs: "gym" },
-  { nr: "18", name: "Wadenheben Maschine", type: "weight", group: "beine", sub: "Waden", needs: "gym" },
-  { nr: "19", name: "Crunches", type: "reps", group: "bauch", sub: "Gerader Bauch", needs: "" },
-  { nr: "20", name: "Beinheben", type: "reps", group: "bauch", sub: "Unterer Bauch", needs: "" },
-  { nr: "21", name: "Schulterpresse", type: "weight", group: "schultern", sub: "Vordere Schulter", needs: "gym" },
-  { nr: "22", name: "Seitheben an der Maschine", type: "weight", group: "schultern", sub: "Seitliche Schulter", needs: "gym" },
-  { nr: "23", name: "Butterfly Reverse (hintere Schulter)", type: "weight", group: "schultern", sub: "Hintere Schulter", needs: "gym" },
-  { nr: "24", name: "Shrugs Multipresse", type: "weight", group: "schultern", sub: "Nacken", needs: "gym" },
-  { nr: "25", name: "Trizepsdrücken Kabel SZ, Reverse-Griff", type: "weight", group: "arme", sub: "Trizeps", needs: "gym" },
-  { nr: "26", name: "Einarmiges Trizepsstrecken über Kopf sitzend (KH)", type: "weight", group: "arme", sub: "Trizeps", needs: "db" },
-  { nr: "27", name: "Laufband", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "tread" },
-  { nr: "28", name: "Crosstrainer", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "cross" },
-  { nr: "29", name: "Fahrrad-Ergometer", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "bike" },
-  { nr: "30", name: "Bankdrücken (Langhantel)", type: "weight", group: "brust", sub: "Mittlere Brust", needs: "bb bench" },
-  { nr: "31", name: "Schrägbankdrücken (Kurzhanteln)", type: "weight", group: "brust", sub: "Obere Brust", needs: "db bench" },
-  { nr: "32", name: "Kurzhantel-Bankdrücken", type: "weight", group: "brust", sub: "Mittlere Brust", needs: "db bench" },
-  { nr: "33", name: "Dips an Barren", type: "reps", group: "brust", sub: "Untere Brust", needs: "dip" },
-  { nr: "34", name: "Liegestütze", type: "reps", group: "brust", sub: "Mittlere Brust", needs: "" },
-  { nr: "35", name: "Kniebeugen (Langhantel)", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "bb" },
-  { nr: "36", name: "Front Squats", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "bb" },
-  { nr: "37", name: "Ausfallschritte mit Kurzhanteln", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "db" },
-  { nr: "38", name: "Rumänisches Kreuzheben", type: "weight", group: "beine", sub: "Hinterer Oberschenkel", needs: "bb" },
-  { nr: "39", name: "Kreuzheben", type: "weight", group: "ruecken", sub: "Unterer Rücken", needs: "bb" },
-  { nr: "40", name: "Hip Thrusts", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "bb bench" },
-  { nr: "41", name: "Abduktoren-Maschine", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "gym" },
-  { nr: "42", name: "Adduktoren-Maschine", type: "weight", group: "beine", sub: "Innenschenkel", needs: "gym" },
-  { nr: "43", name: "Klimmzüge", type: "reps", group: "ruecken", sub: "Breite (Latissimus)", needs: "bar" },
-  { nr: "44", name: "Kabelrudern sitzend", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "gym" },
-  { nr: "45", name: "Langhantelrudern vorgebeugt", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "bb" },
-  { nr: "46", name: "T-Bar Rudern", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "gym" },
-  { nr: "47", name: "Face Pulls", type: "weight", group: "schultern", sub: "Hintere Schulter", needs: "gym" },
-  { nr: "48", name: "Überzüge am Kabel", type: "weight", group: "ruecken", sub: "Breite (Latissimus)", needs: "gym" },
-  { nr: "49", name: "Military Press", type: "weight", group: "schultern", sub: "Vordere Schulter", needs: "bb" },
-  { nr: "50", name: "Arnold Press", type: "weight", group: "schultern", sub: "Vordere Schulter", needs: "db" },
-  { nr: "51", name: "Frontheben", type: "weight", group: "schultern", sub: "Vordere Schulter", needs: "db" },
-  { nr: "52", name: "Aufrechtes Rudern", type: "weight", group: "schultern", sub: "Seitliche Schulter", needs: "bb" },
-  { nr: "53", name: "Langhantel-Curls", type: "weight", group: "arme", sub: "Bizeps", needs: "bb" },
-  { nr: "54", name: "SZ-Curls", type: "weight", group: "arme", sub: "Bizeps", needs: "bb" },
-  { nr: "55", name: "Kurzhantel-Curls", type: "weight", group: "arme", sub: "Bizeps", needs: "db" },
-  { nr: "56", name: "Konzentrationscurls", type: "weight", group: "arme", sub: "Bizeps", needs: "db" },
-  { nr: "57", name: "Kabelcurls", type: "weight", group: "arme", sub: "Bizeps", needs: "gym" },
-  { nr: "58", name: "Schrägbank-Curls", type: "weight", group: "arme", sub: "Bizeps", needs: "db bench" },
-  { nr: "59", name: "Trizepsdrücken am Kabel", type: "weight", group: "arme", sub: "Trizeps", needs: "gym" },
-  { nr: "60", name: "French Press", type: "weight", group: "arme", sub: "Trizeps", needs: "bb bench" },
-  { nr: "61", name: "Überkopf-Trizepsstrecken", type: "weight", group: "arme", sub: "Trizeps", needs: "db" },
-  { nr: "62", name: "Trizeps-Kickbacks", type: "weight", group: "arme", sub: "Trizeps", needs: "db" },
-  { nr: "63", name: "Enges Bankdrücken", type: "weight", group: "arme", sub: "Trizeps", needs: "bb bench" },
-  { nr: "64", name: "Bankdips", type: "reps", group: "arme", sub: "Trizeps", needs: "bench" },
-  { nr: "65", name: "Plank", type: "reps", group: "bauch", sub: "Stabilität", needs: "" },
-  { nr: "66", name: "Seitstütz", type: "reps", group: "bauch", sub: "Seitlicher Bauch", needs: "" },
-  { nr: "67", name: "Russian Twists", type: "reps", group: "bauch", sub: "Seitlicher Bauch", needs: "" },
-  { nr: "68", name: "Mountain Climbers", type: "reps", group: "bauch", sub: "Stabilität", needs: "" },
-  { nr: "69", name: "Ab Wheel Rollouts", type: "reps", group: "bauch", sub: "Gerader Bauch", needs: "gym" },
-  { nr: "70", name: "Rudergerät", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "rower" },
-  { nr: "71", name: "Seilspringen", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "rope" },
-  { nr: "72", name: "Goblet Squats", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "db" },
-  { nr: "73", name: "Hackenschmidt-Kniebeugen", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "gym" },
-  { nr: "74", name: "Step-ups", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "db" },
-  { nr: "75", name: "Kettlebell Swings", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "kb" },
-  { nr: "76", name: "Good Mornings", type: "weight", group: "ruecken", sub: "Unterer Rücken", needs: "bb" },
-  { nr: "77", name: "Unterarmcurls", type: "weight", group: "arme", sub: "Unterarme", needs: "db" },
-  { nr: "78", name: "Superman", type: "reps", group: "ruecken", sub: "Unterer Rücken", needs: "" },
-  { nr: "79", name: "Hüftstrecken am Kabel", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "gym" },
-  { nr: "80", name: "Sumo-Kniebeugen", type: "weight", group: "beine", sub: "Innenschenkel", needs: "db" },
-  { nr: "81", name: "Pallof Press", type: "weight", group: "bauch", sub: "Stabilität", needs: "band" },
-  { nr: "82", name: "Farmers Walk", type: "weight", group: "arme", sub: "Unterarme", needs: "db" },
-  { nr: "83", name: "Treppensteigen", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "gym" },
-  { nr: "84", name: "Box Jumps", type: "reps", group: "beine", sub: "Vorderer Oberschenkel", needs: "gym" },
-  { nr: "85", name: "Fahrradcrunches", type: "reps", group: "bauch", sub: "Seitlicher Bauch", needs: "" },
-  { nr: "86", name: "Schrägbankdrücken Langhantel", type: "weight", group: "brust", sub: "Obere Brust", needs: "bb bench" },
-  { nr: "87", name: "Schrägbank-Fliegende", type: "weight", group: "brust", sub: "Obere Brust", needs: "db bench" },
-  { nr: "88", name: "Fliegende Kurzhantel", type: "weight", group: "brust", sub: "Mittlere Brust", needs: "db bench" },
-  { nr: "89", name: "Klimmzüge Untergriff", type: "reps", group: "ruecken", sub: "Breite (Latissimus)", needs: "bar" },
-  { nr: "90", name: "Sumo-Kreuzheben", type: "weight", group: "beine", sub: "Po (Gesäß)", needs: "bb" },
-  { nr: "91", name: "Kurzhantelrudern beidarmig vorgebeugt", type: "weight", group: "ruecken", sub: "Dicke (Mitte)", needs: "db" },
-  { nr: "92", name: "Kniebeugen Multipresse", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "gym" },
-  { nr: "93", name: "Ausfallschritte Langhantel", type: "weight", group: "beine", sub: "Vorderer Oberschenkel", needs: "bb" },
-  { nr: "94", name: "Reverse Fliegende Kurzhantel", type: "weight", group: "schultern", sub: "Hintere Schulter", needs: "db" },
-  { nr: "95", name: "Battle Ropes", type: "cardio", group: "cardio", sub: "Ausdauer", needs: "gym" },
-];
+// P1: aus der gemeinsamen Exercise Database 2.0 (js/exercise-db.js, per scripts/build-exercise-db.mjs kopiert).
+// Unverändert die 95 Alt-Einträge; neue Entwürfe gelangen nicht in KI-Prompt oder Validator.
+export const AZM_CATALOG: { nr: string; name: string; type: string; group: string; sub: string; needs: string; exerciseId: string; familyId: string }[] = EXDB.validatorCatalog();
 // ==== AZM-Katalog – END ====
 
 // ---------- Ernährung: gemeinsame Regeln (Kopie von js/nutrition-rules.js mit Typangaben) ----------
@@ -1184,6 +1109,8 @@ export function trainingContext(input: TrainingInput): TObj {
     cardio: input.training.cardio,
     have: e.location === "gym" ? null : e.location === "bodyweight" ? [] : e.home.slice(),
     exclusions: input.exclusions.map((x) => x.name),
+    // P2 (C-121): Ausschlüsse zusätzlich als IDs/Familien (exakter Katalogname; Unaufgelöstes bleibt nur namensbasiert).
+    exclusionRefs: (({ exerciseIds, familyIds }) => ({ exerciseIds, familyIds }))(EXDB.resolveExclusions(input.exclusions.map((x) => x.name))),
     disliked: input.preferences.disliked.map((x) => x.name),
     catalog: AZM_CATALOG,
   };
@@ -1211,6 +1138,8 @@ export function buildRepairPrompt(prompt: string, plan: unknown, check: TObj): s
 export async function runTrainingRepairStep(p: {
   ask: (content: string) => Promise<{ ok: true; result: unknown } | { ok: false; res: Response }>;
   prompt: string; result: unknown; input: TrainingInput; isAdmin: boolean; used: number; started: number; repairGate: () => boolean;
+  /** P0.2: reserviert den Korrekturaufruf atomar im Tageskontingent; false → keine Korrektur. */
+  reserve?: () => Promise<boolean>;
 }): Promise<{ result: unknown; check: TObj; repaired: boolean; extraCalls: number; repairGateConsulted: boolean }> {
   const ctx = trainingContext(p.input);
   let result = p.result;
@@ -1225,6 +1154,9 @@ export async function runTrainingRepairStep(p: {
       repairGateConsulted = true;
       let gateOk = false;
       try { gateOk = p.repairGate() === true; } catch { gateOk = false; }
+      if (gateOk && p.reserve) {
+        try { gateOk = (await p.reserve()) === true; } catch { gateOk = false; }
+      }
       if (gateOk) {
         extraCalls++;
         const second = await p.ask(buildRepairPrompt(p.prompt, result, check));
@@ -1233,6 +1165,20 @@ export async function runTrainingRepairStep(p: {
     }
   }
   return { result, check, repaired, extraCalls, repairGateConsulted };
+}
+
+// ---- P0.2: atomares Tageskontingent (Datenbankfunktionen ai_quota_reserve / ai_quota_release, nur service_role) ----
+// deno-lint-ignore no-explicit-any
+export async function reserveQuota(admin: any, userId: string, day: string, isAdmin: boolean): Promise<"ok" | "limit" | "error"> {
+  try {
+    const { data, error } = await admin.rpc("ai_quota_reserve", { p_user: userId, p_day: day, p_limit: DAILY_LIMIT, p_admin: isAdmin });
+    if (error || !data || typeof data !== "object") return "error";
+    return data.ok === true ? "ok" : "limit";
+  } catch { return "error"; }
+}
+// deno-lint-ignore no-explicit-any
+export async function releaseQuota(admin: any, userId: string, day: string): Promise<void> {
+  try { await admin.rpc("ai_quota_release", { p_user: userId, p_day: day }); } catch (e) { console.error("generate-plan: Kontingent-Freigabe fehlgeschlagen:", clean((e as Error)?.message ?? e)); }
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -1266,7 +1212,7 @@ async function handle(req: Request): Promise<Response> {
     // P0.1b.2 (B03): Das Safety-Gate läuft ZUERST, damit jede Sperre einer Trainingsanfrage denselben safety-Vertrag
     // hat (kind, route, severity, reasonCodes, emergency). Anmeldung, Kontosperre, Body-Größe und JSON-Prüfung bleiben
     // davor unverändert. Aktion aus dem Handler-Pfad, Identität aus dem Auth-Pfad, nur DRAFT_POLICY.
-    const gate = AZM.evaluateTrainingGate({ body: b, handlerAction: "generate", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() });
+    const gate = GATE.trainingRequestGate(AZM, { body: b, handlerAction: "generate", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() });
     if (!gate.allowed) return json(gate.response, gate.status);
     // Nicht erreichbar, solange SERVER_AUTHORITY_AVAILABLE = false. Danach bisherige v2-Eingabeprüfung; einen
     // v3-Prompt gibt es noch nicht (P0.2) – ohne geprüften v2-Eingang gesperrt (fail closed, gleicher safety-Vertrag).
@@ -1309,6 +1255,12 @@ async function handle(req: Request): Promise<Response> {
   const rawKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
   const apiKey = (rawKey.match(/sk-ant-[A-Za-z0-9_\-]+/) || [rawKey.trim()])[0];
   if (!apiKey) { console.error("generate-plan: Secret ANTHROPIC_API_KEY fehlt"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: "AI_CONFIG" }, 500); }
+  // P0.2: Kontingent atomar reservieren (ersetzt Lesen + späteres Überschreiben; parallele Anfragen können das
+  // Limit nicht mehr überschreiten). Jede Reservierung einer nicht erfolgreichen Anfrage wird wieder freigegeben.
+  const firstSlot = await reserveQuota(admin, userId, today, profile.is_admin === true);
+  if (firstSlot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Anfragen erreicht. Morgen geht es weiter.`, code: "DAILY_LIMIT" }, 429);
+  if (firstSlot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen.", code: "QUOTA_UNAVAILABLE" }, 503);
+  let reserved = 1, committed = false;
   const client = new Anthropic({ apiKey });
   const started = Date.now();
   // Ein KI-Aufruf; Ergebnis: geparstes JSON oder eine fertige Fehlerantwort.
@@ -1333,24 +1285,26 @@ async function handle(req: Request): Promise<Response> {
   try {
     const first = await ask(`${isRecipe ? "Schreibe eine genaue Kochanleitung.\n" : isMeal ? "Erstelle meinen Ernährungsplan.\n" : ""}${prompt}`);
     if (!first.ok) return first.res;
-    let result = first.result;
+    const result = first.result;
     let calls = 1;
 
     // ---- Trainingsplan: Validator direkt nach der KI-Antwort, höchstens ein Korrekturversuch (Phase 4.1) ----
     if (trainingInput) {
       // Korrektur hat eine eigene Bindung (Aktion „repair“) und wird vor dem Aufruf neu geprüft (P0.1b.1).
-      const repairGate = () => AZM.evaluateTrainingGate({ body: b, handlerAction: "repair", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() }).allowed === true;
-      const out = await runTrainingRepairStep({ ask, prompt, result, input: trainingInput, isAdmin: profile.is_admin === true, used, started, repairGate });
+      const repairGate = () => GATE.trainingRequestGate(AZM, { body: b, handlerAction: "repair", auth: { userId, isAdmin: profile.is_admin === true }, nowMs: Date.now() }).allowed === true;
+      const reserve = async () => { const r = await reserveQuota(admin, userId, today, profile.is_admin === true); if (r === "ok") reserved++; return r === "ok"; };
+      const out = await runTrainingRepairStep({ ask, prompt, result, input: trainingInput, isAdmin: profile.is_admin === true, used, started, repairGate, reserve });
       calls += out.extraCalls;
       if (!out.check.ok) {
         // Kein ungültiger Plan an die App; der bisherige Plan bleibt dort unverändert. Fehlversuche zählen wie bisher nicht.
         return json({ error: "Die KI hat keinen gültigen Trainingsplan geliefert. Dein bisheriger Plan bleibt unverändert. Bitte versuche es später noch einmal.", code: "PLAN_INVALID", details: out.check.errors.slice(0, 20), repairAttempted: out.extraCalls > 0 }, 422);
       }
-      await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + calls });
+      // Erfolgreich: genutzte Reservierungen bleiben gezählt; eine reservierte, aber nicht ausgeführte Korrektur wird freigegeben.
+      reserved -= calls; committed = true;
       return json({ ...(out.result as TObj), validation: { ok: true, errors: [], warnings: out.check.warnings, metrics: out.check.metrics, validatorVersion: out.check.validatorVersion }, repaired: out.repaired });
     }
 
-    await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + calls });
+    reserved -= calls; committed = true;
     return json(result);
   } catch (e) {
     // Öffentliche Meldungen ohne interne Details; Einzelheiten (ohne Schlüssel) nur ins Function-Log.
@@ -1359,5 +1313,9 @@ async function handle(req: Request): Promise<Response> {
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "Die KI ist noch nicht richtig eingerichtet.", code: "AI_CONFIG" }, 500);
     if (e instanceof Anthropic.APIError) return json({ error: "Die KI ist gerade nicht erreichbar. Bitte später nochmal versuchen.", code: "AI_UNAVAILABLE" }, 502);
     return json({ error: "Interner Fehler bei der KI. Bitte später nochmal versuchen.", code: "INTERNAL" }, 500);
+  } finally {
+    // Fehlversuche zählen wie bisher nicht: alle nicht verbrauchten Reservierungen zurückgeben.
+    const back = committed ? Math.max(reserved, 0) : reserved;
+    for (let i = 0; i < back; i++) await releaseQuota(admin, userId, today);
   }
 }

@@ -33,7 +33,15 @@ test(bn(2, 'Bündel enthält keine Test-only-Blöcke und keine synthetische Fabr
 test(bn(3, 'Produktiver Importgraph: index.ts importiert nur die beiden npm-Pakete und das Bündel; das Bündel importiert nichts und hat keine I/O'), () => {
   const idx = read('supabase/functions/generate-plan/index.ts');
   const imports = [...idx.matchAll(/^import\s[^;]*?from\s+"([^"]+)";/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk', 'npm:@supabase/supabase-js@2', './azm-safety-core.generated.js']);
+  // GEÄNDERT in P1: zusätzlich die gemeinsame Exercise Database 2.0 (erzeugte Kopie von js/exercise-db.js, ebenfalls ohne
+  // Importe und ohne I/O – unten mitgeprüft).
+  // GEÄNDERT in N1 (C-165): zusätzlich das gemeinsame Server-Gate (erzeugte Kopie von js/server-gate-core.js, ohne Importe und
+  // ohne I/O – unten mitgeprüft; Safety Core und Katalog werden injiziert).
+  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk', 'npm:@supabase/supabase-js@2', './azm-safety-core.generated.js', './azm-exercise-db.generated.js', './azm-server-gate.generated.js']);
+  const sgate = read('supabase/functions/generate-plan/azm-server-gate.generated.js').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const n of [/^\s*import\s/m, /\bimport\s*\(/, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\bdocument\./, /supabase/i, /anthropic/i, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/]) assert.equal(n.test(sgate), false, `server-gate ${n}`);
+  const exdb = read('supabase/functions/generate-plan/azm-exercise-db.generated.js').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\bdocument\./, /supabase/i, /anthropic/i, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/]) assert.equal(n.test(exdb), false, `exdb ${n}`);
   assert.equal(/import\s*\(/.test(idx), false, 'keine dynamischen Importe');
   const code = read(OUT).replace(/\/\*\*[\s\S]*?\*\//g, '').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\bdocument\./, /XMLHttpRequest/, /supabase/i, /anthropic/i, /\beval\(/, /new Function/]) assert.equal(n.test(code), false, String(n));
@@ -113,7 +121,11 @@ test(b2(3, 'Importgraph der App: nur js/safety-gate.js lädt das Browser-Bündel
   for (const f of files) assert.equal(/azm-safety-core|js\/core\/|\.\/core\//.test(read(f)), false, f);
   const sg = read('js/safety-gate.js');
   const imports = [...sg.matchAll(/^import\s[^;]*?from\s+'([^']+)';/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ['./azm-safety-core.browser.generated.js', './ui.js']);
+  // P0.1c.3a: zusätzlich die Entwicklungs-Konfiguration; Store und Erfassungsbaustein nur dynamisch (nur bei Flag an).
+  // GEÄNDERT in P0.1d: zusätzlich die reine Ernährungs-Entscheidungslogik (ohne eigene Importe, lädt nie den Core).
+  assert.deepEqual(imports, ['./azm-safety-core.browser.generated.js', './ui.js', './safety-dev-config.js', './nutrition-safety.js']);
+  assert.equal(/^\s*import\s|\bimport\(/m.test(read('js/nutrition-safety.js')), false, 'nutrition-safety.js ohne Importe');
+  assert.deepEqual([...sg.matchAll(/\bimport\('([^']+)'\)/g)].map((m) => m[1]), ['./safety-local-store.js', './safety-capture.js']);
   for (const f of ['js/store.js', 'js/coach.js', 'js/insights.js']) assert.match(read(f), /from '\.\/safety-gate\.js'/, f);
   for (const f of ['js/app.js', 'js/aiplan.js']) assert.match(read(f), /import \* as SG from '\.\/safety-gate\.js'/, f);
   const code = read(TARGETS.browser.out).replace(/\/\*\*[\s\S]*?\*\//g, '').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');

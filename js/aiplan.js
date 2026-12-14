@@ -8,7 +8,9 @@ import * as CAT from './catalog.js';
 import * as HC from './health-consistency.js';
 import * as F from './nutrition.js';
 import * as TV from './training-validator.js';
+import * as EXDB from './exercise-db.js';
 import * as SG from './safety-gate.js';
+import * as RG from './request-guard.js';
 
 let rerender = () => {};
 export const setRerender = (fn) => { rerender = fn; };
@@ -274,6 +276,8 @@ export function planContext(a, have) {
     cardio: a.cardio ?? null,
     have: have === undefined ? null : have,
     exclusions: excludedList().map((e) => e.name),
+    // P2 (C-121): gleiche ID-/Familienauflösung wie trainingContext() im Server.
+    exclusionRefs: (({ exerciseIds, familyIds }) => ({ exerciseIds, familyIds }))(EXDB.resolveExclusions(excludedList().map((e) => e.name))),
     disliked: ordinaryDisliked().map((e) => e.name),
     // P0.1b.2: ungeklärte ältere 👎 (eigener Text) sind kein gewöhnliches Missfallen → nie automatisch ersetzen.
     unclear: ordinaryDisliked().filter((e) => feedbackCategory(e.feedback) === 'unclassified').map((e) => e.name),
@@ -307,11 +311,19 @@ export function processPlan(data, ctx, post = fitPlan) {
   return { ...out, check, raw };
 }
 
+// P0.2: asynchrone Planantworten nur im unveränderten Kontext/Konto und bei unveränderter Safety-Lage; keine Doppelanfragen.
+const guards = RG.createRequestGuards({
+  context: () => S.contextToken(), isCurrent: (c) => S.contextIsCurrent(c),
+  userId: () => (C.user ? C.user.id : null), safetySig: () => SG.safetySignature(state),
+});
+
 async function generate(a) {
   const { confirmed, ...keep } = a; // Bestätigungen gelten nur für diesen Durchgang und werden nicht gespeichert
   state.aiPlanAnswers = keep; save({ silent: true });
   const have = haveOf(a);
   if (have === undefined) return toast('Bitte beantworte die Fragen zur Ausstattung noch einmal.');
+  const g = guards.begin('training_plan');
+  if (!g) return toast('Ein Plan wird schon erstellt, oder die Sicherheitslage ist gerade nicht lesbar.');
   openSheet('KI erstellt deinen Plan …', h('div', { class: 'stack center' }, h('div', { class: 'spinner' }),
     h('p', { class: 'muted small' }, 'Das dauert meist 30 bis 60 Sekunden. Lass die App dabei offen.')));
   let data;
@@ -319,6 +331,8 @@ async function generate(a) {
     const no = new Set(disliked().map((e) => e.name.toLowerCase()));
     const known = (have ? CAT.CATALOG.filter((c) => CAT.fits(c.nr, have)).map((c) => c.name) : [...new Set([...liked(), ...Object.values(state.exercises)].map((e) => e.name))]).filter((n) => !no.has(n.toLowerCase()));
     const res = await C.client.functions.invoke('generate-plan', { body: buildRequest(a, known) });
+    const v = g.check();
+    if (!v.ok) { closeSheet(); return toast(RG.discardText(v.reason)); }
     if (res.error) {
       const error = res.error;
       let msg = 'Die KI ist gerade nicht erreichbar.';
@@ -341,12 +355,12 @@ async function generate(a) {
   } catch (e) {
     closeSheet();
     return toast(e.message || 'Fehler beim Erstellen');
-  }
+  } finally { g.end(); }
   closeSheet();
   const ctx = planContext(a, have);
   const r = processPlan(data, ctx);
   if (!r.check.ok) return rejectSheet(r.check.errors, a);
-  preview(r, a, ctx);
+  preview(r, a, { ...ctx, guard: g });
 }
 
 // Safety-Gate hat gesperrt (P0.1b.1): ohne „Nochmal versuchen“, ohne Codes, ohne Diagnose. Bisheriger Plan und Verlauf
@@ -481,6 +495,9 @@ function preview(r, a, ctx) {
       h('button', { class: 'btn primary block big', onclick: () => {
         if (!ack) return toast('Bitte bestätige zuerst die markierten Übungen.');
         const doIt = () => {
+          // P0.2: Vorschau/Bestätigung kann veraltet sein (Kontowechsel, neue Warnung, neuere Anfrage) → nichts übernehmen.
+          const v = ctx && ctx.guard ? ctx.guard.check() : { ok: true };
+          if (!v.ok) { close(); return toast(RG.discardText(v.reason)); }
           if (!apply(plan, ctx, { ackUnverified: unverified.length > 0 })) return;
           close(); toast('Neuer Plan übernommen'); location.hash = '#/plan'; rerender();
         };
@@ -548,6 +565,9 @@ export function restoreBackup() {
     save(); rerender(); toast('Plan wiederhergestellt');
   });
 }
+
+// Für Tests (P0.2): Planerstellung direkt starten (gleicher Ablauf wie am Ende des Assistenten).
+export const _generate = (/** @type {any} */ a) => generate(a);
 
 // Für Tests: Vorschau direkt aus einer KI-Antwort öffnen (mit Prüfung wie in generate()).
 export function previewFromData(data, a = {}, have = null) {

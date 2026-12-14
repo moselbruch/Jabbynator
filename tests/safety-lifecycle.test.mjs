@@ -154,7 +154,8 @@ test(pn(8, 'B07: neutral:false, fehlendes neutral, kaputte Einträge und Nicht-A
   assert.deepEqual(q.map((x) => [x.index, x.reason, x.value]), [[1, 'ENTRY_INVALID', 7], [0, 'ENTRY_INVALID', null]]);
   const e = S.state.active.entries[0];
   assert.equal(e.legacyTargets, 'kaputt'); assert.deepEqual(e.targets, []); assert.deepEqual(e.sets[0].legacyPrefill, { w: 20, r: 5, up: false });
-  assert.deepEqual(e.quarantinedSets, [{ index: 0, reason: 'SET_INVALID', value: null }]);
+  // GEÄNDERT in P0.2 (P2-05): Absonderungen/Sicherungen nennen zusätzlich die ursprüngliche Position (origIndex) und Eintrags-ID.
+  assert.deepEqual(e.quarantinedSets, [{ index: 0, origIndex: 0, entryId: null, reason: 'SET_INVALID', value: null }]);
   assert.equal(S.state.active.entries[1].legacySets, 'kaputt', 'unbekannte Form bleibt (gesichert) erhalten'); assert.deepEqual(S.state.active.entries[1].sets, []);
   S.state.active = { id: 'y', start: DAY, entries: 'kaputt' };
   S.normalizeActiveSession(S.state);
@@ -340,11 +341,18 @@ for (const [kind, make] of [['meal', mealBody], ['recipe', recipeBody]]) {
       });
     }
   }
-  test(pn(nr++, `B11: ${kind} mit newRestrictionOrHealthChange=yes → keine neue Ernährungssperre (S1, bewusste Grenze), Positivkontrolle läuft durch`, 'API'), async () => {
-    anthropic.next = kind === 'meal' ? { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"name":"E","summary":"","days":[]}' }] }
-      : { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"minutes":10,"tools":[],"steps":["a"],"tips":""}' }] };
+  // GEÄNDERT in P0.1d.1 (Ernährungs-Warnmeldungsvertrag): Alt: check { newRestrictionOrHealthChange: 'yes' } → 200 mit
+  // KI-Aufruf („keine neue Ernährungssperre, bewusste Grenze“). Neu: der unvollständige check ist ein Client-Eingabefehler
+  // (400 SCHEMA_INVALID); ein vollständiger check mit gemeldeter Änderung folgt der bestehenden Core-Route
+  // NEEDS_CLARIFICATION (422 SAFETY_CHANGED, S1, kein Notfall, keine neue Schwere). Kein KI-Aufruf, kein Tageslimit.
+  test(pn(nr++, `B11: ${kind} mit newRestrictionOrHealthChange=yes → P0.1d.1: unvollständig 400, vollständig 422 SAFETY_CHANGED (S1), keine KI`, 'API'), async () => {
     const r = await call({ ...make(), check: { newRestrictionOrHealthChange: 'yes' } });
-    assert.equal(r.status, 200); assert.equal(anthropic.calls.length, 1);
+    assert.equal(r.status, 400); assert.equal(r.json.code, 'SCHEMA_INVALID'); assert.deepEqual(counters(), ZERO);
+    reset();
+    const r2 = await call({ ...make(), check: { emergencySigns: 'no', urgentSigns: 'no', newPainOrAcuteIllness: 'no', newRestrictionOrHealthChange: 'yes' } });
+    assert.equal(r2.status, 422); assert.equal(r2.json.code, 'SAFETY_CHANGED'); assert.equal(r2.json.safety.route, 'NEEDS_CLARIFICATION');
+    assert.equal(r2.json.safety.severity, 1); assert.equal(r2.json.safety.emergency, null);
+    assert.deepEqual(A.blockViolations(r2.status, r2.json), []); assert.deepEqual(counters(), ZERO);
   });
   test(pn(nr++, `B11: ${kind} widersprüchliche Quellen (check nein, oben Notfall bzw. umgekehrt) → 422 EMERGENCY_REPORTED`, 'API'), async () => {
     for (const body of [{ ...make(), check: { emergencySigns: 'no' }, emergencySigns: 'yes' }, { ...make(), check: { emergencySigns: 'yes' }, emergencySigns: 'no' },

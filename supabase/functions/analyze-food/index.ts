@@ -100,14 +100,6 @@ Deno.serve(async (req) => {
   const { data: profile } = await admin.from("profiles").select("is_admin, blocked").eq("id", userId).maybeSingle();
   if (!profile || profile.blocked) return json({ error: "Kein Zugriff." }, 403);
 
-  // Tageslimit (Admins ohne Limit)
-  const today = new Date().toISOString().slice(0, 10);
-  const { data: usage } = await admin.from("ai_usage").select("count").eq("user_id", userId).eq("day", today).maybeSingle();
-  const used = usage?.count ?? 0;
-  if (!profile.is_admin && used >= DAILY_LIMIT) {
-    return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
-  }
-
   let body: { image?: string; mediaType?: string; text?: string; mode?: string };
   try { body = await req.json(); } catch { return json({ error: "Ungültige Anfrage." }, 400); }
   if (!body.image && !body.text) return json({ error: "Foto oder Text fehlt." }, 400);
@@ -135,6 +127,18 @@ Deno.serve(async (req) => {
   const rawKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
   const apiKey = (rawKey.match(/sk-ant-[A-Za-z0-9_\-]+/) || [rawKey.trim()])[0];
   if (!apiKey) return json({ error: "KI-Schlüssel fehlt (Secret ANTHROPIC_API_KEY)." }, 500);
+
+  // Tageslimit (Admins ohne Limit). P0.2: erst nach gültiger Anfrage, atomar reserviert (ai_quota_reserve);
+  // eine fehlgeschlagene Erkennung gibt ihre Reservierung wieder frei.
+  const today = new Date().toISOString().slice(0, 10);
+  let slot: "ok" | "limit" | "error" = "error";
+  try {
+    const { data, error } = await admin.rpc("ai_quota_reserve", { p_user: userId, p_day: today, p_limit: DAILY_LIMIT, p_admin: profile.is_admin === true });
+    slot = error || !data || typeof data !== "object" ? "error" : data.ok === true ? "ok" : "limit";
+  } catch { slot = "error"; }
+  if (slot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
+  if (slot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen." }, 503);
+  let committed = false;
   const client = new Anthropic({ apiKey });
   try {
     // deno-lint-ignore no-explicit-any
@@ -154,7 +158,7 @@ Deno.serve(async (req) => {
     if (!textBlock || textBlock.type !== "text") return json({ error: "Keine Antwort von der KI." }, 502);
     const result = JSON.parse(textBlock.text);
 
-    await admin.from("ai_usage").upsert({ user_id: userId, day: today, count: used + 1 });
+    committed = true;
     return json(result);
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
@@ -162,5 +166,9 @@ Deno.serve(async (req) => {
     if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${clean(e.message)}` }, 502);
     console.error(e);
     return json({ error: `Unbekannter Fehler bei der KI: ${clean((e as Error)?.message ?? e)}` }, 500);
+  } finally {
+    if (!committed) {
+      try { await admin.rpc("ai_quota_release", { p_user: userId, p_day: today }); } catch { console.error("analyze-food: Kontingent-Freigabe fehlgeschlagen"); }
+    }
   }
 });

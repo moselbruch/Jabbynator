@@ -91,6 +91,11 @@ export function buildBundle(read = (rel) => readFileSync(join(ROOT, rel), 'utf8'
       return '';
     });
     if (/^\s*import\s/m.test(src) || /\bimport\s*\(/.test(src.replace(/\/\*\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))) throw new Error(`${rel}: nicht unterstützter Import`);
+    // N2 (C-176): JSDoc-Typimporte („{import('./contracts.js').ParsedAnswer}“) stehen nur noch in Kommentaren (siehe Prüfung oben).
+    // Deno löst sie trotz @ts-nocheck als Modulabhängigkeit auf (deno check scheitert, da das Bündel keine Nachbardateien hat).
+    // Im Bündel daher auf den bloßen Typnamen reduzieren; die Typprüfung erfolgt weiterhin an den Quelldateien.
+    src = src.replace(/import\(\s*['"]\.\/[a-z-]+\.js['"]\s*\)\./g, '');
+    if (/\bimport\s*\(/.test(src)) throw new Error(`${rel}: nicht umschreibbarer import()-Ausdruck`);
     // Exporte erfassen und „export “ entfernen.
     const names = [];
     src = src.replace(/^export\s+(const|let|function|class|async function)\s+([A-Za-z_$][\w$]*)/gm, (_, kind, name) => { names.push(name); return `${kind} ${name}`; });

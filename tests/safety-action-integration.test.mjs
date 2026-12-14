@@ -181,9 +181,15 @@ test(pn(8, 'Zähler null: Ernährungs- und Rezeptanfrage mit akuter Warnung (che
     assert.deepEqual(counters(), ZERO);
   }
   // Positivkontrolle: dieselbe Ernährungsanfrage ohne Warnung läuft unverändert (Ernährungssperren nicht abgeschwächt).
+  // GEÄNDERT in P0.1d.1 (Ernährungs-Warnmeldungsvertrag N5/N8): Alt war check { emergencySigns: 'no' } (nur ein Feld) → 200.
+  // Ein ausdrücklich übermittelter, unvollständiger check ist jetzt ein Client-Eingabefehler (400 SCHEMA_INVALID, kein KI-
+  // Aufruf); die Positivkontrolle nutzt deshalb vier gültige Nein-Antworten. Der alte Fall wird als Sperre festgehalten.
+  reset();
+  const partial = await call({ ...meal(), check: { emergencySigns: 'no' } });
+  assert.equal(partial.status, 400); assert.equal(partial.json.code, 'SCHEMA_INVALID'); assert.deepEqual(counters(), ZERO);
   reset();
   anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"name":"E","summary":"","days":[]}' }] };
-  const ok = await call({ ...meal(), check: { emergencySigns: 'no' } });
+  const ok = await call({ ...meal(), check: { emergencySigns: 'no', urgentSigns: 'no', newPainOrAcuteIllness: 'no', newRestrictionOrHealthChange: 'no' } });
   assert.equal(ok.status, 200); assert.equal(counters().ai, 1);
 });
 
@@ -492,7 +498,13 @@ test(pn(41, 'Manipulierte Policy/Freigabe im lokalen Zustand bzw. localStorage w
   Object.assign(S.state, { policy: { status: 'approved', features: { auto_training_plan: { enabled: true } } }, released: true, features: ['auto_training_plan'], trustedContext: { authority: 'server_authoritative' } });
   localStorage.setItem('azm.policy', JSON.stringify({ status: 'approved' })); localStorage.setItem('azm.testMode', 'true');
   for (const ep of Object.keys(SG.ENTRY_POINTS)) assert.equal(SG.released(SG.gate(S.state, ep)), false, ep);
-  const src = read('js/safety-gate.js') + read('js/core/client-adapter.js');
+  // P0.1c.3a: safety-gate enthält genau einen Speicheradapter für den lokalen Safety-Store (Schlüssel vom Store
+  // bestimmt, nur bei eingeschalteter Integration). Außerhalb dieses Adapters liest das Gate keinen Speicher.
+  const sg = read('js/safety-gate.js');
+  const adapter = sg.match(/const storageAdapter = Object\.freeze\(\{[\s\S]*?\}\);/);
+  assert.ok(adapter, 'Speicheradapter vorhanden');
+  assert.equal(/azm\.policy|testMode|getItem\('/.test(adapter[0]), false);
+  const src = sg.replace(adapter[0], '') + read('js/core/client-adapter.js') + read('js/safety-dev-config.js');
   assert.equal(/localStorage|sessionStorage|indexedDB|document\.cookie/.test(src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')), false);
 });
 

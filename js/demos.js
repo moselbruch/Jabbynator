@@ -2,6 +2,7 @@
 // Free Exercise DB (github.com/yuhonas/free-exercise-db, Unlicense), die sich abwechseln.
 import { h, openSheet, closeSheet, toast } from './ui.js';
 import { save } from './store.js';
+import { byExactName } from './exercise-db.js';
 
 const BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/';
 // Eigene AZM-Animationen (anim/male|female/NN_0.jpg = Start, NN_1.jpg = Ende), je nach Geschlecht
@@ -155,6 +156,10 @@ const RULES = [
 export function demoId(exo) {
   if (!exo) return null;
   if (exo.demo !== undefined) return toAzm(exo.demo) || null; // '' = bewusst keine Animation
+  // P1: exakter Katalogname zuerst (Exercise Database 2.0). Behebt falsche Bilder per Namensregel (87→86, 89→43, 91→10,
+  // 94→88). Übungen ohne eigenes Bild fallen auf die bisherigen Regeln zurück.
+  const cat = byExactName(exo.name);
+  if (cat && cat.media.mediaId) return cat.media.mediaId;
   if (/fahrrad.?crunch|bicycle crunch/i.test(exo.name)) return toAzm('Air_Bike');
   const own = azmId(exo.name);
   if (own) return own;

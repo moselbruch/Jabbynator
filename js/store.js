@@ -1,7 +1,8 @@
 // Datenhaltung: alles liegt lokal auf dem Gerät (localStorage) und ist so aufgebaut,
 // dass es später mit einem Konto synchronisiert werden kann (IDs + Zeitstempel).
 import { buildTemplate, buildSuppTemplate } from './template.js';
-import { gate, released, currentNotice, retainLocalWarnings, mergeRetainedWarnings } from './safety-gate.js';
+import { gate, released, currentNotice, retainLocalWarnings, mergeRetainedWarnings, setSafetyContext, legacyWarningsReadable, feedbackKind } from './safety-gate.js';
+import { mentionsAllergy } from './nutrition-rules.js';
 
 const LEGACY_KEY = 'jabbynator.v1';
 let KEY = LEGACY_KEY;
@@ -82,6 +83,17 @@ function stash(o, key, v) {
 }
 /** @param {any} v */
 function plain(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/** P0.2 (P2-05): ursprüngliche Positionen früher abgesonderter Elemente (Altdaten ohne origIndex: index galt damals). @param {unknown} q */
+function removedPositions(q) {
+  const list = Array.isArray(q) ? q : [];
+  return list.map((x) => (plain(x) ? (Number.isInteger(x.origIndex) ? x.origIndex : Number.isInteger(x.index) ? x.index : null) : null)).filter((n) => n !== null).sort((a, b) => a - b);
+}
+/** Aktuelle Position → ursprüngliche Position (die j-te nicht abgesonderte Ausgangsposition). @param {number} j @param {number[]} removed */
+function origPos(j, removed) {
+  let pos = j;
+  for (const r of removed) { if (r <= pos) pos++; else break; }
+  return pos;
+}
 /** @param {any} v */
 function num(v) { return v === null || v === undefined || isNum(v); }
 /** Tatsächlich vorhandene Zahl (0 ist gültig; keine neuen Grenzwerte, nur die bisherige Untergrenze 0). @param {any} v */
@@ -115,6 +127,21 @@ function manualField(x, f) { try { return plain(x.manual) && x.manual[f] === tru
 export function normalizeActiveSession(st) {
   const s = st && st.active;
   if (!s || typeof s !== 'object') return false;
+  // P0.2 (P2-07): alles oder nichts. Vorher wird ein Abbild gesichert; scheitert die Behandlung mittendrin, wird die
+  // Session (dasselbe Objekt, Identität bleibt für expected-Prüfungen erhalten) auf das Abbild zurückgesetzt. Lässt sich
+  // kein Abbild anlegen (unlesbar), wird nichts verändert (Fehler, wie bisher konservativ behandelt).
+  /** @type {any} */
+  let snap;
+  // N2 (R-03): Safari < 15.4 kennt structuredClone nicht → JSON-Abbild (Zustand ist ohnehin JSON-gespeichert).
+  try { snap = typeof structuredClone === 'function' ? structuredClone(s) : JSON.parse(JSON.stringify(s)); } catch (e) { throw Object.assign(new Error('SESSION_UNREADABLE'), { cause: e }); }
+  try { return normalizeActiveSessionInPlace(st); } catch (e) {
+    try { for (const k of Object.keys(s)) delete s[k]; Object.assign(s, snap); } catch (e2) { console.error(e2); }
+    throw e;
+  }
+}
+/** @param {any} st */
+function normalizeActiveSessionInPlace(st) {
+  const s = st.active;
   if (released(gate(st, 'store.prefill'))) return false;
   let changed = false;
   if (s.mode !== 'neutral') { if (s.mode !== undefined) stash(s, 'legacyMode', s.mode); s.mode = 'neutral'; changed = true; }
@@ -122,13 +149,16 @@ export function normalizeActiveSession(st) {
   if (!Array.isArray(s.entries)) { if (s.entries !== undefined) stash(s, 'legacyEntries', s.entries); s.entries = []; changed = true; }
   const exs = plain(st.exercises) ? st.exercises : {};
   const quarantine = (o, key, item) => { o[key] = [...(Array.isArray(o[key]) ? o[key] : o[key] === undefined ? [] : [o[key]]), item]; changed = true; };
+  // P0.2 (P2-05): ursprüngliche Position bleibt nachvollziehbar, ohne Ist-Werte zu verändern: origIndex wird aus der
+  // aktuellen Position und den in früheren Läufen abgesonderten Positionen berechnet (origPos).
+  const removedEntries = removedPositions(s.quarantinedEntries);
   for (let i = s.entries.length - 1; i >= 0; i--) {
     const e = s.entries[i];
     const exo = plain(e) && typeof e.exId === 'string' && Object.prototype.hasOwnProperty.call(exs, e.exId) && plain(exs[e.exId]) ? exs[e.exId] : null;
     // P0.1b.5 (B19): Übungsdefinition ohne oder mit unbekanntem Typ → Eintrag nicht bewertbar, verlustfrei absondern
     // (kein erfundener Typ).
     const reason = !plain(e) ? 'ENTRY_INVALID' : !exo ? 'EXERCISE_UNKNOWN' : !knownExerciseType(exo.type) ? 'EXERCISE_TYPE_INVALID' : null;
-    if (reason) { quarantine(s, 'quarantinedEntries', { index: i, reason, value: e }); s.entries.splice(i, 1); }
+    if (reason) { quarantine(s, 'quarantinedEntries', { index: i, origIndex: origPos(i, removedEntries), reason, value: e }); s.entries.splice(i, 1); }
   }
   for (const e of s.entries) {
     const exo = exs[e.exId];
@@ -138,13 +168,15 @@ export function normalizeActiveSession(st) {
       e.targets = []; changed = true;
     }
     if (!Array.isArray(e.sets)) { if (e.sets !== undefined) stash(e, 'legacySets', e.sets); e.sets = []; changed = true; }
+    const removedSets = removedPositions(e.quarantinedSets);
     for (let j = e.sets.length - 1; j >= 0; j--) {
       const x = e.sets[j];
+      const oi = origPos(j, removedSets);
       if (!plain(x) || !num(x.w) || !num(x.r) || (x.done !== undefined && typeof x.done !== 'boolean')) {
-        quarantine(e, 'quarantinedSets', { index: j, reason: 'SET_INVALID', value: x }); e.sets.splice(j, 1);
+        quarantine(e, 'quarantinedSets', { index: j, origIndex: oi, entryId: e.id ?? null, reason: 'SET_INVALID', value: x }); e.sets.splice(j, 1);
       } else if (x.done === true && !doneSetComplete(x, exo.type)) {
         // P0.1b.5 (B19): bestätigt, aber ohne nötige Ist-Werte → nie als absolviert zählen, vollständig sichern.
-        quarantine(e, 'quarantinedSets', { index: j, reason: 'SET_DONE_INCOMPLETE', value: x }); e.sets.splice(j, 1);
+        quarantine(e, 'quarantinedSets', { index: j, origIndex: oi, entryId: e.id ?? null, reason: 'SET_DONE_INCOMPLETE', value: x }); e.sets.splice(j, 1);
       }
     }
     for (const x of e.sets) {
@@ -188,18 +220,169 @@ export function save({ silent = false } = {}) {
   if (!silent) listeners.forEach((fn) => fn());
 }
 
+/** P0.1c.3a.1 (B26): Zähler der Kontextwechsel in dieser App-Instanz. */
+let contextEpoch = 0;
+/**
+ * Bindung für kontogebundene Aufträge (z. B. Löschdialog): beim Öffnen merken, beim Ausführen mit contextIsCurrent
+ * prüfen. Enthält nur die Konto-ID (bzw. null = Gast), den App-Schlüssel und den Wechselzähler. @returns {{userId: string|null, key: string, epoch: number}}
+ */
+export function contextToken() {
+  const userId = KEY === LEGACY_KEY ? null : KEY.slice(LEGACY_KEY.length + 1);
+  return Object.freeze({ userId, key: KEY, epoch: contextEpoch });
+}
+/** Gehört die Bindung noch zum aktuellen Kontext (kein Wechsel seither)? @param {unknown} t */
+export function contextIsCurrent(t) {
+  const x = /** @type {any} */ (t);
+  return !!x && x.key === KEY && x.epoch === contextEpoch;
+}
+
 /** Auf die Daten eines Kontos umschalten. Daten von vor dem Login werden übernommen. */
 export function useAccount(userId) {
   // P0.1b.4 (B13): Noch nicht gespeicherte Warnungen des bisherigen Kontos in DESSEN Speicher sichern (keine Vermischung
   // zwischen Konten: der neue Stand wird ausschließlich aus dem Speicher des neuen Kontos geladen).
   try { if (state && retainLocalWarnings(state)) localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.error(e); }
   KEY = userId ? `${LEGACY_KEY}.${userId}` : LEGACY_KEY;
+  contextEpoch += 1; // P0.1c.3a.1 (B26): jeder Kontextwechsel entwertet offene, kontogebundene Aufträge
   if (userId && !localStorage.getItem(KEY) && localStorage.getItem(LEGACY_KEY)) {
     localStorage.setItem(KEY, localStorage.getItem(LEGACY_KEY));
     localStorage.removeItem(LEGACY_KEY);
   }
   state = load();
   persistPrepared();
+  // P0.1c.3a: Safety-Store-Kontext folgt dem App-Kontext (nur bei eingeschalteter Integration wirksam). Keine Übernahme
+  // von Safety-Store-Daten zwischen Gast und Konto.
+  setSafetyContext(userId ? { kind: 'user', userId } : { kind: 'guest' });
+}
+
+/**
+ * P0.1c.3b.1 (B27): Sicherheitsrelevante Altfelder, die ein lokales Zurücksetzen erhalten muss (genaue Liste, SPEC_V7 §7.2).
+ * Nur diese Teilfelder, unverändert (keine neue Bestätigung, keine neue Zeitmarke, keine Aufwertung, keine Migration):
+ *   aiPlanAnswers.{sex, age, phase, pains} · nutrition.profile.{age, at, safety} · mealPlanAnswers.{foodAllergy,
+ *   foodAllergyAt, sleeve} und .extra nur, wenn der Text eine Allergie erwähnt · healthHistory (ganz) · safetyCheck (ganz) ·
+ *   exercises[id] (ganzer Eintrag) nur bei 👎-Bewertung der Art Schmerz, „Darf ich nicht“ oder ungeklärt ·
+ *   mealPlan.sleeve → als bestehender Protokolleintrag in healthHistory (wie health-consistency.rememberHistory).
+ * safetyWarnings und die akuten Angaben von active.safetyCheck laufen weiter über die Warnungsaufbewahrung.
+ * Ist ein vorhandenes Feld davon nicht sicher lesbar (falscher Typ, Zugriff wirft), ist das Ergebnis ok: false (nichts
+ * löschen). Wirft nie. @param {any} src
+ */
+export function safetyRelevantFields(src) {
+  try {
+    const isObj = (/** @type {unknown} */ v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const copy = (/** @type {unknown} */ v) => JSON.parse(JSON.stringify(v));
+    /** @type {Record<string, any>} */
+    const out = {};
+    const pick = (/** @type {any} */ o, /** @type {string[]} */ keys) => { const r = /** @type {Record<string, any>} */ ({}); for (const k of keys) if (Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined) r[k] = copy(o[k]); return r; };
+    const has = (/** @type {string} */ k) => Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined && src[k] !== null;
+    if (has('aiPlanAnswers')) {
+      if (!isObj(src.aiPlanAnswers)) return { ok: false };
+      const a = pick(src.aiPlanAnswers, ['sex', 'age', 'phase', 'pains']);
+      if (Object.keys(a).length) out.aiPlanAnswers = a;
+    }
+    if (has('nutrition')) {
+      if (!isObj(src.nutrition)) return { ok: false };
+      const pr = src.nutrition.profile;
+      if (pr !== undefined && pr !== null) {
+        if (!isObj(pr) || (pr.safety !== undefined && pr.safety !== null && !isObj(pr.safety))) return { ok: false };
+        const p = pick(pr, ['age', 'at', 'safety']);
+        if (Object.keys(p).length) out.nutrition = { profile: p, targets: null, log: [], favorites: [] };
+      }
+    }
+    if (has('mealPlanAnswers')) {
+      if (!isObj(src.mealPlanAnswers)) return { ok: false };
+      const m = pick(src.mealPlanAnswers, ['foodAllergy', 'foodAllergyAt', 'sleeve']);
+      if (mentionsAllergy(src.mealPlanAnswers.extra)) m.extra = src.mealPlanAnswers.extra;
+      if (Object.keys(m).length) out.mealPlanAnswers = m;
+    }
+    let history = null;
+    if (has('healthHistory')) { if (!Array.isArray(src.healthHistory)) return { ok: false }; history = copy(src.healthHistory); }
+    if (has('mealPlan')) {
+      if (!isObj(src.mealPlan)) return { ok: false };
+      if (src.mealPlan.sleeve) {
+        const list = history || [];
+        if (!list.some((/** @type {any} */ x) => x && x.topic === 'bariatric' && x.source === 'mealPlan.sleeve')) {
+          const at = typeof src.mealPlan.createdAt === 'number' && Number.isFinite(src.mealPlan.createdAt) ? src.mealPlan.createdAt : null;
+          history = [...list, { topic: 'bariatric', source: 'mealPlan.sleeve', at, seenAt: null }]; // B27: keine neue Zeitmarke
+        }
+      }
+    }
+    if (history) out.healthHistory = history;
+    if (has('safetyCheck')) out.safetyCheck = copy(src.safetyCheck);
+    if (has('exercises')) {
+      if (!isObj(src.exercises)) return { ok: false };
+      /** @type {Record<string, any>} */
+      const ex = {};
+      for (const [id, e] of Object.entries(src.exercises)) {
+        if (!e || typeof e !== 'object') continue;
+        if (e.feedback !== undefined && e.feedback !== null && !isObj(e.feedback)) return { ok: false };
+        const k = feedbackKind(e.feedback);
+        if (k === 'pain' || k === 'forbidden' || k === 'unclassified') ex[id] = copy(e);
+      }
+      if (Object.keys(ex).length) out.exercises = ex;
+    }
+    return { ok: true, fields: out };
+  } catch { return { ok: false }; }
+}
+
+/**
+ * P0.1c.3a (C-17/C-22): App-Daten GENAU EINES Benutzerkontexts auf diesem Gerät zurücksetzen (Gast: userId null).
+ *  * Betrifft nur den eindeutig bestimmten App-Schlüssel dieses Kontexts (removeItem/setItem), nie localStorage.clear().
+ *  * Andere Konten, Gastdaten, der getrennte lokale Safety-Store und die Anmeldung bleiben unverändert.
+ *  * Bekannte akute Warnmeldungen der Altfelder (state.safetyWarnings, aktiver/globaler Check) gehen dabei nicht still
+ *    verloren: sie bleiben als einzige Daten im zurückgesetzten Stand erhalten (keine Auflösung, keine Migration).
+ *  * Ist der vorhandene Stand nicht sicher lesbar, wird nichts gelöscht (er könnte Warnungen enthalten).
+ *  * Löscht nichts auf dem Server und behauptet das auch nicht.
+ * Rückgabe {ok, error?, keptWarnings}. Wirft nie.
+ * @param {string|null} userId
+ */
+export function resetAppDataFor(userId) {
+  try {
+    if (userId !== null && !(typeof userId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(userId))) return { ok: false, error: 'CONTEXT_INVALID', keptWarnings: 0 };
+    const key = userId ? `${LEGACY_KEY}.${userId}` : LEGACY_KEY;
+    let raw;
+    try { raw = localStorage.getItem(key); } catch { return { ok: false, error: 'READ_FAILED', keptWarnings: 0 }; }
+    let kept = [];
+    /** @type {any} */
+    let safetySrc = null;
+    if (raw !== null && raw !== undefined) {
+      let st;
+      try { st = JSON.parse(raw); } catch { return { ok: false, error: 'UNREADABLE', keptWarnings: 0 }; }
+      if (!st || typeof st !== 'object' || Array.isArray(st)) return { ok: false, error: 'UNREADABLE', keptWarnings: 0 };
+      // P0.1c.3a.1 (B26): auch ein syntaktisch gültiger, aber nicht sicher lesbarer Warnungsbestand wird nie still gelöscht.
+      if (!legacyWarningsReadable(st)) return { ok: false, error: 'UNREADABLE', keptWarnings: 0 };
+      try { retainLocalWarnings(st); } catch { return { ok: false, error: 'UNREADABLE', keptWarnings: 0 }; }
+      kept = st.safetyWarnings === undefined || st.safetyWarnings === null ? [] : Array.isArray(st.safetyWarnings) ? st.safetyWarnings : [st.safetyWarnings];
+      safetySrc = st;
+      if (!safetyRelevantFields(st).ok) return { ok: false, error: 'UNREADABLE', keptWarnings: 0 };
+    }
+    // Ist dieser Kontext gerade geladen, zählen auch noch nicht gespeicherte Warnungen des geladenen Stands.
+    if (key === KEY && state) {
+      if (!legacyWarningsReadable(state)) return { ok: false, error: 'UNREADABLE', keptWarnings: 0 };
+      try { retainLocalWarnings(state); kept = mergeRetainedWarnings(kept, state.safetyWarnings); } catch { return { ok: false, error: 'UNREADABLE', keptWarnings: 0 }; }
+      safetySrc = state; // der geladene Stand ist der aktuelle (auch noch nicht gespeicherte Änderungen)
+    }
+    // P0.1c.3b.1 (B27): sicherheitsrelevante Altfelder unverändert erhalten.
+    const sf = safetySrc ? safetyRelevantFields(safetySrc) : { ok: true, fields: {} };
+    if (!sf.ok) return { ok: false, error: 'UNREADABLE', keptWarnings: 0 };
+    const keepFields = sf.fields || {};
+    kept = JSON.parse(JSON.stringify(Array.isArray(kept) ? kept : [kept]));
+    // P0.1c.3a.1 (B26): Ein Konto behält einen (leeren) eigenen Stand. Fehlte der Schlüssel, würde die bestehende
+    // Gast→Konto-Übernahme in useAccount beim nächsten Login die Gastdaten in dieses Konto verschieben (Gast verlöre sie).
+    /** @type {string|null} */
+    let expect = null;
+    if (kept.length || userId || Object.keys(keepFields).length) {
+      const fresh = empty(); fresh.updatedAt = 0;
+      Object.assign(fresh, keepFields);
+      if (kept.length) fresh.safetyWarnings = kept;
+      expect = JSON.stringify(fresh);
+      localStorage.setItem(key, expect);
+    } else localStorage.removeItem(key);
+    // Nur nach Zurücklesen als erledigt melden (keine Erfolgsmeldung bei Speicherfehler).
+    let back;
+    try { back = localStorage.getItem(key); } catch { return { ok: false, error: 'WRITE_UNVERIFIED', keptWarnings: 0 }; }
+    if (back !== expect) return { ok: false, error: 'WRITE_UNVERIFIED', keptWarnings: 0 };
+    if (key === KEY) state = load();
+    return { ok: true, keptWarnings: kept.length, keptSafetyFields: Object.keys(keepFields).sort() };
+  } catch { return { ok: false, error: 'WRITE_FAILED', keptWarnings: 0 }; }
 }
 
 /** Zwei Datenstände zusammenführen (z. B. iPhone + Server). Nichts Erfasstes geht verloren. */
@@ -253,8 +436,68 @@ export function merge(a, b) {
     for (const x of [...(older.healthHistory || []), ...(newer.healthHistory || [])]) if (x && x.topic) hh.set(`${x.topic}|${x.source}`, hh.get(`${x.topic}|${x.source}`) || x);
     out.healthHistory = [...hh.values()];
   }
+  // P0.2 (P2-02): aufbewahrte Warnungen beider Stände vereinigen (nur hinzufügen, nie auflösen).
+  try {
+    if (older.safetyWarnings !== undefined || newer.safetyWarnings !== undefined) out.safetyWarnings = mergeRetainedWarnings(older.safetyWarnings, newer.safetyWarnings, Date.now());
+  } catch (e) { console.error(e); }
+  // P0.2 (P2-04): abgesonderte Sessions beider Stände vereinigen; eine laufende Session des älteren Stands, die sonst
+  // verloren ginge, wird abgesondert (nie als Training gezählt, je Session-ID nur der jüngste Abzug).
+  try {
+    const q = [];
+    const seen = new Set();
+    for (const x of [...extend(older.quarantinedSessions, []), ...extend(newer.quarantinedSessions, [])]) { const k = JSON.stringify(x); if (!seen.has(k)) { seen.add(k); q.push(x); } }
+    const oa = older.active;
+    if (plain(oa) && (!out.active || out.active.id !== oa.id) && !sessions.has(oa.id) && ((Array.isArray(oa.entries) && oa.entries.length) || hasBackup(oa))) {
+      const i = q.findIndex((x) => plain(x) && x.reason === 'MERGE_SUPERSEDED_ACTIVE' && plain(x.session) && x.session.id === oa.id);
+      const item = { reason: 'MERGE_SUPERSEDED_ACTIVE', parkedAt: older.updatedAt || 0, session: JSON.parse(JSON.stringify(oa)) };
+      if (i >= 0) q[i] = item; else q.push(item);
+    }
+    if (q.length) out.quarantinedSessions = capQuarantine(q);
+  } catch (e) { console.error(e); }
+  // P7: Engine-Zustand (Planversion, Expositionen, Check-ins) – höhere Planversion gewinnt, Ereignisse werden vereinigt.
+  try {
+    if (older.azmEngine !== undefined || newer.azmEngine !== undefined) out.azmEngine = mergeEngineState(older.azmEngine, newer.azmEngine);
+  } catch (e) { console.error(e); }
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return out;
+}
+
+/** P7: Engine-Zustand absichern (fehlende/ungültige Teile → leer; `request` bleibt erhalten). @param {any} v */
+export function normalizeEngineState(v) {
+  const o = plain(v) ? v : {};
+  const arr = (/** @type {any} */ x) => (Array.isArray(x) ? x.filter(plain) : []);
+  return {
+    v: 1, planVersion: Number.isInteger(o.planVersion) && o.planVersion >= 0 ? o.planVersion : 0, plan: plain(o.plan) ? o.plan : null,
+    safetyRevision: typeof o.safetyRevision === 'string' ? o.safetyRevision : null,
+    appliedDecisionIds: Array.isArray(o.appliedDecisionIds) ? o.appliedDecisionIds.filter((/** @type {any} */ x) => typeof x === 'string').slice(-200) : [],
+    exposures: arr(o.exposures), checkins: arr(o.checkins), cardioLogs: arr(o.cardioLogs), history: arr(o.history).slice(-50),
+    ...(plain(o.request) ? { request: o.request } : {}),
+  };
+}
+/** P7: zwei Engine-Zustände zusammenführen. Plan/Version: höhere Planversion (Serverautorität entscheidet beim nächsten Abruf);
+ * Ereignisse je ID vereinigt (gleiche ID: höhere Revision, sonst beide Fassungen bleiben für die Konfliktprüfung der Engine). @param {any} a @param {any} b */
+export function mergeEngineState(a, b) {
+  const x = normalizeEngineState(a); const y = normalizeEngineState(b);
+  const [hi, lo] = y.planVersion >= x.planVersion ? [y, x] : [x, y];
+  const union = (/** @type {any[]} */ l1, /** @type {any[]} */ l2, /** @type {string} */ idKey) => {
+    const seen = new Set(); const out = [];
+    for (const e of [...l1, ...l2]) { const k = JSON.stringify(e); if (!seen.has(k)) { seen.add(k); out.push(e); } }
+    return out.sort((p, q) => String(p[idKey]).localeCompare(String(q[idKey])));
+  };
+  return { ...hi, ...(hi.request ? {} : lo.request ? { request: lo.request } : {}),
+    appliedDecisionIds: [...new Set([...lo.appliedDecisionIds, ...hi.appliedDecisionIds])].slice(-200),
+    exposures: union(lo.exposures, hi.exposures, 'exposureId'), checkins: union(lo.checkins, hi.checkins, 'checkinId'), cardioLogs: union(lo.cardioLogs, hi.cardioLogs, 'logId'),
+    history: union(lo.history, hi.history, 'version').slice(-50) };
+}
+
+/** P0.2 (P2-02): Warnungen anderer Geräte (vom Server) lokal hinzufügen. Nur hinzufügen, nie entfernen. @param {any[]} entries */
+export function addServerWarnings(entries) {
+  if (!Array.isArray(entries) || !entries.length) return false;
+  const before = JSON.stringify(state.safetyWarnings ?? null);
+  state.safetyWarnings = mergeRetainedWarnings(state.safetyWarnings, entries, Date.now());
+  if (JSON.stringify(state.safetyWarnings) === before) return false;
+  save({ silent: true });
+  return true;
 }
 
 export function adopt(next) {
@@ -264,6 +507,44 @@ export function adopt(next) {
   state = prepare(Object.assign(empty(), next));
   keepWarnings(keep);
   save({ silent: true });
+}
+
+/**
+ * P0.2 (P2-12, B4): Backup-Datei oder Serversicherung übernehmen, ohne neuere Sicherheitsangaben zurückzusetzen.
+ * Sicherheitsrelevante Felder des aktuellen Stands (safetyRelevantFields) bleiben erhalten; nur wo der importierte Stand
+ * nachweislich neuer bestätigt ist (nutrition.profile.at, mealPlanAnswers.foodAllergyAt), gilt er. Gesundheitsprotokoll
+ * wird vereinigt, Warnungen bleiben über replaceState erhalten. Ist der aktuelle Stand nicht sicher lesbar, wird nichts
+ * übernommen. Wirft nie. @param {any} next @returns {{ok: boolean, error?: string}}
+ */
+export function replaceStateFromBackup(next) {
+  try {
+    if (!plain(next)) return { ok: false, error: 'IMPORT_INVALID' };
+    const sf = safetyRelevantFields(state);
+    if (!sf.ok) return { ok: false, error: 'CURRENT_UNREADABLE' };
+    const f = /** @type {Record<string, any>} */ (sf.fields);
+    const n = JSON.parse(JSON.stringify(next));
+    const obj = (/** @type {any} */ v) => (plain(v) ? v : {});
+    if (f.aiPlanAnswers) n.aiPlanAnswers = { ...obj(n.aiPlanAnswers), ...f.aiPlanAnswers };
+    if (f.nutrition && f.nutrition.profile) {
+      const cur = f.nutrition.profile, imp = obj(obj(n.nutrition).profile);
+      const importNewer = Number.isFinite(imp.at) && (!Number.isFinite(cur.at) || imp.at > cur.at);
+      if (!importNewer) { n.nutrition = { log: [], favorites: [], ...obj(n.nutrition) }; n.nutrition.profile = { ...imp, ...cur }; }
+    }
+    if (f.mealPlanAnswers) {
+      const cur = f.mealPlanAnswers, imp = obj(n.mealPlanAnswers);
+      const importNewer = Number.isFinite(imp.foodAllergyAt) && (!Number.isFinite(cur.foodAllergyAt) || imp.foodAllergyAt > cur.foodAllergyAt);
+      n.mealPlanAnswers = importNewer ? { ...cur, ...imp } : { ...imp, ...cur };
+    }
+    if (f.healthHistory) {
+      const hh = new Map();
+      for (const x of [...f.healthHistory, ...(Array.isArray(n.healthHistory) ? n.healthHistory : [])]) if (x && x.topic) { const k = `${x.topic}|${x.source}`; if (!hh.has(k)) hh.set(k, x); }
+      n.healthHistory = [...hh.values()];
+    }
+    if (f.safetyCheck !== undefined) n.safetyCheck = f.safetyCheck;
+    if (f.exercises) n.exercises = { ...obj(n.exercises), ...f.exercises };
+    replaceState(n);
+    return { ok: true };
+  } catch (e) { console.error(e); return { ok: false, error: 'IMPORT_FAILED' }; }
 }
 
 export function replaceState(next) {
@@ -643,14 +924,16 @@ function pickBackups(o, keys = BACKUP_KEYS) { /** @type {any} */ const r = {}; f
  * reguläre Ist-Werte (verworfen ist verworfen). @param {any} s */
 function backupsOnly(s) {
   const entries = [];
+  const re = removedPositions(s.quarantinedEntries);
   const list = Array.isArray(s.entries) ? s.entries : [];
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
     if (!hasBackup(e)) continue;
     const sets = [];
     const raw = Array.isArray(e.sets) ? e.sets : [];
-    for (let j = 0; j < raw.length; j++) if (plain(raw[j]) && hasAny(raw[j], SET_BACKUP_KEYS)) sets.push({ index: j, warm: raw[j].warm === true, ...pickBackups(raw[j], SET_BACKUP_KEYS) });
-    entries.push({ index: i, id: e.id, exId: e.exId, ...pickBackups(e), ...(sets.length ? { sets } : {}) });
+    const rs = removedPositions(e.quarantinedSets);
+    for (let j = 0; j < raw.length; j++) if (plain(raw[j]) && hasAny(raw[j], SET_BACKUP_KEYS)) sets.push({ index: j, origIndex: origPos(j, rs), warm: raw[j].warm === true, ...pickBackups(raw[j], SET_BACKUP_KEYS) });
+    entries.push({ index: i, origIndex: origPos(i, re), id: e.id, exId: e.exId, ...pickBackups(e), ...(sets.length ? { sets } : {}) });
   }
   return { id: s.id, start: s.start, ...pickBackups(s), entries };
 }
@@ -658,7 +941,51 @@ function backupsOnly(s) {
 const extend = (v, add) => [...(Array.isArray(v) ? v : v === undefined ? [] : [v]), ...add];
 /** Gesicherte Teile einer Session, die nicht im Verlauf landet, getrennt aufbewahren (nie als Training gezählt). */
 function parkBackups(s, reason) {
-  state.quarantinedSessions = extend(state.quarantinedSessions, [{ reason, parkedAt: Date.now(), session: s }]);
+  // P0.2 (P2-06): Bei DISCARDED_UNREADABLE lässt sich nicht trennen, was Sicherung und was verworfener Ist-Wert ist; die
+  // ganze Session bleibt erhalten und ist ausdrücklich so gekennzeichnet (nie als Training gezählt, nur Anzeige/Export).
+  const item = { reason, parkedAt: Date.now(), session: s, ...(reason === 'DISCARDED_UNREADABLE' ? { containsDiscardedValues: true } : {}) };
+  state.quarantinedSessions = capQuarantine(extend(state.quarantinedSessions, [item]));
+}
+/** P0.2 (P2-08): Obergrenze für abgesonderte Sessions. Älteste werden zu einem Sammeleintrag (Anzahl, Gründe, Zeitraum)
+ * zusammengefasst; Warnungen sind hier nie enthalten (die liegen in safetyWarnings mit eigener Begrenzung ohne Codeverlust). */
+export const QUARANTINE_MAX = 200;
+/** @param {any[]} list */
+export function capQuarantine(list) {
+  if (!Array.isArray(list) || list.length <= QUARANTINE_MAX) return list;
+  const cut = list.length - QUARANTINE_MAX + 1;
+  const old = list.slice(0, cut);
+  /** @type {any} */
+  const prev = old.find((x) => plain(x) && x.reason === 'COLLAPSED') || null;
+  const rest = old.filter((x) => x !== prev);
+  const times = rest.map((x) => (plain(x) && Number.isFinite(x.parkedAt) ? x.parkedAt : null)).filter((t) => t !== null);
+  /** @type {any} */
+  const summary = { reason: 'COLLAPSED', parkedAt: Date.now(),
+    count: (prev ? Number(prev.count) || 0 : 0) + rest.length,
+    reasons: [...new Set([...(prev && Array.isArray(prev.reasons) ? prev.reasons : []), ...rest.map((x) => (plain(x) && typeof x.reason === 'string' ? x.reason : 'UNREADABLE'))])].sort(),
+    from: Math.min(...[prev && prev.from, ...times].filter(Number.isFinite)), to: Math.max(...[prev && prev.to, ...times].filter(Number.isFinite)) };
+  if (!Number.isFinite(summary.from)) { summary.from = null; summary.to = null; }
+  return [summary, ...list.slice(cut)];
+}
+/** P0.2 (P2-09): Übersicht der abgesonderten Daten (nur Anzeige; nie als Training gezählt, keine Wiederherstellung in
+ * den Verlauf ohne Prüfung). Wirft nie. @param {any} st */
+export function quarantineSummary(st) {
+  try {
+    /** @type {any[]} */
+    const list = Array.isArray(st && st.quarantinedSessions) ? st.quarantinedSessions : st && st.quarantinedSessions !== undefined ? [st.quarantinedSessions] : [];
+    const items = list.map((/** @type {any} */ x) => (plain(x) ? { reason: typeof x.reason === 'string' ? x.reason : 'UNREADABLE', parkedAt: Number.isFinite(x.parkedAt) ? x.parkedAt : null,
+      start: plain(x.session) && Number.isFinite(x.session.start) ? x.session.start : null, count: x.reason === 'COLLAPSED' ? Number(x.count) || 0 : 1,
+      containsDiscardedValues: x.containsDiscardedValues === true } : { reason: 'UNREADABLE', parkedAt: null, start: null, count: 1, containsDiscardedValues: false }));
+    /** @type {any} */
+    const a = st && plain(st.active) ? st.active : null;
+    const activeParts = a ? ['quarantinedEntries', 'quarantinedEntriesMore'].reduce((/** @type {number} */ n, /** @type {string} */ k) => n + (Array.isArray(a[k]) ? a[k].length : 0), 0)
+      + (Array.isArray(a.entries) ? a.entries.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + (plain(e) ? ['quarantinedSets', 'quarantinedCardio'].reduce((/** @type {number} */ m, /** @type {string} */ k) => m + (Array.isArray(e[k]) ? e[k].length : e[k] !== undefined ? 1 : 0), 0) : 0), 0) : 0) : 0;
+    return { ok: true, sessions: items.reduce((/** @type {number} */ n, /** @type {any} */ x) => n + x.count, 0), items, activeParts };
+  } catch { return { ok: false, sessions: 0, items: [], activeParts: 0 }; }
+}
+/** P0.2 (P2-09): abgesonderte Daten als Datei-Inhalt (Export, keine Wiederherstellung). @param {any} st */
+export function quarantineExport(st) {
+  return JSON.stringify({ format: 'azm-quarantine-1', exportedAt: new Date().toISOString(), quarantinedSessions: st && st.quarantinedSessions !== undefined ? st.quarantinedSessions : [],
+    activeQuarantine: st && plain(st.active) ? { id: st.active.id, start: st.active.start, ...pickBackups(st.active), entries: (Array.isArray(st.active.entries) ? st.active.entries : []).filter((/** @type {any} */ e) => hasBackup(e) || (plain(e) && (e.quarantinedSets || e.quarantinedCardio))) } : null }, null, 2);
 }
 
 /**

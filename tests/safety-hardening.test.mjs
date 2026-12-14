@@ -635,7 +635,10 @@ test(hn(34, 'Importwächter: synthetische Fabriken und der Core sind in keinem p
   // vollständige Importgraph wird in tests/safety-api-bundle.test.mjs geprüft. Für alle anderen Pfade unverändert.
   const fn = join(ROOT, 'supabase', 'functions', 'generate-plan');
   // GEÄNDERT in P0.1b.2: Die App nutzt den Core über das Browser-Bündel, geladen ausschließlich von js/safety-gate.js.
-  const coreUsers = new Set([join(fn, 'index.ts'), join(fn, 'azm-safety-core.generated.js'), join(ROOT, 'js', 'azm-safety-core.browser.generated.js'), join(ROOT, 'js', 'safety-gate.js')]);
+  // GEÄNDERT in N1 (C-165): Die Edge Function ai-coach nutzt dasselbe Server-Bündel des Core (Import aus generate-plan) für das
+  // gemeinsame Server-Gate; für ihre Hülle gelten dieselben Verbote wie für generate-plan.
+  const coreUsers = new Set([join(fn, 'index.ts'), join(fn, 'azm-safety-core.generated.js'), join(ROOT, 'js', 'azm-safety-core.browser.generated.js'), join(ROOT, 'js', 'safety-gate.js'),
+    join(ROOT, 'supabase', 'functions', 'ai-coach', 'index.ts')]);
   for (const p of prod) {
     const s = readFileSync(p, 'utf8');
     const needles = coreUsers.has(p) ? ['createSyntheticApprovedPolicy', 'syntheticResolver', '@azm-test-only', "}), 'synthetic');", 'synthetic-run-']
