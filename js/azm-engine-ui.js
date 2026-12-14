@@ -278,7 +278,12 @@ const resolutions = () => (isObj(eng().exclusionResolutions) ? eng().exclusionRe
  * Im Testbetrieb auf sim.-IDs abgebildet.
  */
 export function userExclusions() {
-  /** @type {string[]} */ const ids = []; /** @type {string[]} */ const fams = []; /** @type {string[]} */ const unresolved = [];
+  /** @type {string[]} */
+  const ids = [];
+  /** @type {string[]} */
+  const fams = [];
+  /** @type {string[]} */
+  const unresolved = [];
   /** @type {string[]} */ const notInCatalog = []; /** @type {string[]} */ const byUser = [];
   const res = resolutions();
   const add = (/** @type {string} */ id) => { const r = /** @type {any} */ (EXDB.byId(id)); if (!r) return false; if (!ids.includes(r.exerciseId)) ids.push(r.exerciseId); if (!fams.includes(r.familyId)) fams.push(r.familyId); return true; };

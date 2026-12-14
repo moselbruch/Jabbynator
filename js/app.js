@@ -1653,7 +1653,7 @@ function privacyCard() {
   const canDelete = C.serverDeletionAvailable();
   const exportIt = guarded(async () => {
     const r = await C.exportServerData();
-    if (!r.ok) return toast('Export nicht möglich. Bist du online?');
+    if (!r.ok) return toast(r.code === 'NOT_DEPLOYED' ? 'Der Export wird mit dem nächsten Server-Update freigeschaltet. Bis dahin: „Backup speichern“.' : 'Export nicht möglich. Bist du online?');
     await shareFile(`azm-serverdaten-${dayKey()}.json`, JSON.stringify(r.data, null, 2), 'application/json');
   });
   const deleteAll = () => confirmSheet('Konto und alle Daten löschen?',

@@ -226,6 +226,7 @@ export async function removeAllProgressPhotos(cl, uid, { pageSize = 100, maxPage
 export async function deleteServerData(scope) {
   if (!engine || !user) return { ok: false, code: 'DISABLED' };
   const ctx = S.contextToken();
+  /** @type {any} */
   const r = await deleteServerDataVia(client, user.id, scope);
   if (r.ok) saveMeta(ctx, { revision: 0, epoch: r.epoch });
   return r;
@@ -264,6 +265,8 @@ export const serverDeletionAvailable = () => !!engine && !!user;
 export async function exportServerData() {
   if (!client || !user) return { ok: false, code: 'DISABLED' };
   const { data, error } = await client.rpc('export_my_data');
+  // Vor Migration 20261216 fehlt die Funktion auf dem Server (PostgREST PGRST202 bzw. Postgres 42883).
+  if (error && /PGRST202|42883/.test(String(error.code || ''))) return { ok: false, code: 'NOT_DEPLOYED' };
   return error || !data ? { ok: false, code: 'RPC_ERROR' } : { ok: true, data };
 }
 
