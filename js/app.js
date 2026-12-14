@@ -20,7 +20,7 @@ import * as SPU from './safety-profile-ui.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
-  toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti,
+  toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti, guarded,
 } from './ui.js';
 
 const VERSION = '1.70';
@@ -269,7 +269,8 @@ function renderAuth() {
   const email = h('input', { class: 'text-input', type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'name@beispiel.de' });
   const pw = h('input', { class: 'text-input', type: 'password', autocomplete: authMode === 'signup' ? 'new-password' : 'current-password', placeholder: 'mind. 6 Zeichen' });
   const name = h('input', { class: 'text-input', type: 'text', autocomplete: 'given-name', placeholder: 'Vorname' });
-  const invite = h('input', { class: 'text-input', type: 'text', value: inviteCode || '', placeholder: 'aus deinem Einladungslink' });
+  // Release 2.0: Code nicht automatisch groß schreiben/korrigieren lassen (iOS); kürzerer Platzhalter passt auf 320 px.
+  const invite = h('input', { class: 'text-input', type: 'text', value: inviteCode || '', placeholder: 'aus deiner Einladung', autocapitalize: 'off', autocorrect: 'off', autocomplete: 'off', spellcheck: 'false' });
   let gender = sessionStorage.getItem('azm-gender') || '';
   const gWrap = h('div');
   const drawG = () => gWrap.replaceChildren(genderPicker(gender, (k) => { gender = k; sessionStorage.setItem('azm-gender', k); drawG(); }));
@@ -280,18 +281,25 @@ function renderAuth() {
   };
   const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, h('img', { src: 'icons/logo-stack.png', alt: 'AZM' })));
   if (authMode === 'login') {
-    const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => { await C.signIn(email.value.trim(), pw.value); render(); }) }, 'Anmelden');
-    page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Anmelden'), field('E-Mail', email), field('Passwort', pw), msg, btn,
-      h('button', { class: 'btn ghost block', onclick: () => busy(btn, async () => {
-        if (!email.value.trim()) throw new Error('Bitte zuerst deine E-Mail eingeben.');
-        await C.resetPassword(email.value.trim());
-        msg.textContent = 'Wir haben dir einen Link zum Zurücksetzen geschickt.';
-      }) }, 'Passwort vergessen?')),
+    const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => {
+      if (!email.value.trim() || !pw.value) throw new Error('Bitte E-Mail und Passwort eingeben.');
+      await C.signIn(email.value.trim(), pw.value); render();
+    }) }, 'Anmelden');
+    // Release 2.0: Enter/„Los“ auf der iPhone-Tastatur meldet an (Doppelabsendung verhindert busy()).
+    pw.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !btn.disabled) btn.click(); });
+    // Release 2.0: der Knopf selbst ist während des Versands gesperrt (kein zweiter Link per Doppeltipp).
+    const forgot = h('button', { class: 'btn ghost block', onclick: () => busy(forgot, async () => {
+      if (!email.value.trim()) throw new Error('Bitte zuerst deine E-Mail eingeben.');
+      await C.resetPassword(email.value.trim());
+      msg.textContent = 'Wir haben dir einen Link zum Zurücksetzen geschickt.';
+    }) }, 'Passwort vergessen?');
+    page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Anmelden'), field('E-Mail', email), field('Passwort', pw), msg, btn, forgot),
     h('button', { class: 'btn ghost block', onclick: () => { authMode = 'signup'; render(); } }, 'Neues Konto mit Einladung erstellen'));
   } else {
     const btn = h('button', { class: 'btn primary block big', onclick: () => busy(btn, async () => {
       if (!name.value.trim()) throw new Error('Bitte gib deinen Namen ein.');
       if (!gender) throw new Error('Bitte wähle dein Geschlecht.');
+      if (!email.value.trim() || !pw.value) throw new Error('Bitte E-Mail und Passwort eingeben.');
       const r = await C.signUp(name.value.trim(), email.value.trim(), pw.value, invite.value.trim());
       sessionStorage.removeItem('invite');
       if (r.confirm) { authMode = 'login'; render(); toast('Fast fertig: Bestätige den Link in deiner E-Mail.'); }
@@ -309,9 +317,9 @@ function askNewPassword() {
   openSheet('Neues Passwort', (close) => {
     const pw = h('input', { class: 'text-input', type: 'password', autocomplete: 'new-password', placeholder: 'mind. 6 Zeichen' });
     const msg = h('p', { class: 'small error' });
-    return h('div', { class: 'stack' }, pw, msg, h('button', { class: 'btn primary block', onclick: async () => {
+    return h('div', { class: 'stack' }, pw, msg, h('button', { class: 'btn primary block', onclick: guarded(async () => {
       try { await C.setPassword(pw.value); close(); toast('Passwort geändert'); render(); } catch (e) { msg.textContent = e.message; }
-    } }, 'Speichern'));
+    }) }, 'Speichern'));
   });
 }
 
@@ -787,7 +795,7 @@ function entryCard(e, i) {
     // P0.1b.5 (B22): ab S3 keine Ausführungsanleitung (Animation) in der laufenden Aufzeichnung.
     SG.currentNotice(state) ? null : D.demoButton(exo, render),
     !done && !workingSets(e).length ? h('button', { class: 'btn icon', 'aria-label': 'Übung tauschen', onclick: (ev) => { ev.stopPropagation(); swapEntry(e, i); } }, '⇄') : null,
-    h('button', { class: 'btn icon', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
+    h('button', { class: 'btn icon', 'aria-label': 'Optionen', onclick: (ev) => { ev.stopPropagation(); entryMenu(e, i); } }, '⋯')));
   if (!open) return card;
 
   if (exo.note) card.append(h('div', { class: 'note', onclick: () => editNote(exo) }, '📝 ', exo.note));
@@ -1169,7 +1177,8 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
       }
       groups.replaceChildren(...CAT.GROUPS.map(([k, label, icon]) => h('button', { class: `chip ${group === k ? 'sel' : ''}`, onclick: () => { group = k; sub = null; draw(); } }, label)),
         h('button', { class: `chip ${group === 'mine' ? 'sel' : ''}`, onclick: () => { group = 'mine'; sub = null; draw(); } }, '⭐ Eigene'),
-        EXERCISE_DB_V2_PICKER ? h('button', { class: `chip ${group === 'exdb' ? 'sel' : ''}`, 'data-code': 'EXDB_GROUP', onclick: () => { group = 'exdb'; sub = null; draw(); } }, '🧪 Neu (Entwurf)') : null);
+        // Release 2.0: ohne Schalter nichts anhängen (replaceChildren(null) zeigte den Text „null“).
+        ...(EXERCISE_DB_V2_PICKER ? [h('button', { class: `chip ${group === 'exdb' ? 'sel' : ''}`, 'data-code': 'EXDB_GROUP', onclick: () => { group = 'exdb'; sub = null; draw(); } }, '🧪 Neu (Entwurf)')] : []));
       if (group === 'exdb' && EXERCISE_DB_V2_PICKER) {
         // P1: neue Datenbank-Übungen nur manuell wählbar, deutlich als fachlich ungeprüft gekennzeichnet; nie automatisch.
         subs.replaceChildren();
@@ -1557,7 +1566,7 @@ function bodyweightProgress() {
   const pts = state.bodyweight.map((b) => ({ x: new Date(b.date + 'T12:00').getTime(), y: b.kg }));
   const last = state.bodyweight[state.bodyweight.length - 1];
   return h('div', { class: 'card stack' },
-    h('div', { class: 'row between' }, h('h2', {}, 'Körpergewicht'), h('button', { class: 'btn small', onclick: () => askBodyweight(last) }, 'Eintragen')),
+    h('div', { class: 'row between' }, h('h2', {}, 'Körpergewicht'), h('button', { class: 'btn small', onclick: () => askBodyweight(last) }, last && last.date === dayKey() ? 'Ändern' : 'Eintragen')),
     pts.length ? lineChart(pts) : h('p', { class: 'muted small' }, 'Noch keine Einträge.'));
 }
 
@@ -1623,15 +1632,63 @@ function renderSettings() {
     h('p', { class: 'small muted' }, C.user ? 'Deine Daten werden automatisch in deinem Konto gesichert. Zusätzlich kannst du eine Backup-Datei speichern.' : 'Deine Daten liegen auf diesem iPhone. Sichere sie ab und zu als Backup-Datei.'),
     h('button', { class: 'btn block', onclick: exportBackup }, 'Backup speichern'),
     h('button', { class: 'btn block', onclick: importBackup }, 'Backup wiederherstellen'),
-    C.user ? h('button', { class: 'btn block', onclick: serverBackups }, '🗄 Automatische Sicherungen') : null,
+    C.user ? h('button', { class: 'btn block', onclick: guarded(serverBackups) }, '🗄 Automatische Sicherungen') : null,
     quarantineRow(),
-    h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Als Tabelle exportieren (Excel/CSV)'),
+    h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'),
     h('button', { class: 'btn danger block', 'data-code': 'RESET_CONTEXT', onclick: openResetDialog }, 'Lokale App-Daten zurücksetzen')));
+  if (C.user) page.append(privacyCard());
   page.append(installHint());
+  page.append(aboutCard());
+  // Release 2.0: technische Anzeige (Viewport-Maße) entfernt; nur noch die Version.
   page.append(h('p', { class: 'small muted center' }, `AZM ${VERSION}`));
-  const vv = window.visualViewport;
-  page.append(h('p', { class: 'small muted center' }, `Anzeige: ${innerHeight}/${document.documentElement.clientHeight}/${vv ? Math.round(vv.height) : '-'}/${screen.height} · Body ${Math.round(document.body.getBoundingClientRect().height)} · ${navigator.standalone ? 'App' : 'Browser'} · ${getComputedStyle(document.documentElement).getPropertyValue('--safe-t') || ''}`));
   return page;
+}
+
+/**
+ * Release 2.0 (Betroffenenrechte, R1): Auskunft/Export der Serverdaten, Löschung der Serverdaten und des Kontos.
+ * Export: export_my_data (Migration 20261216/20261217), auch für gesperrte Konten. Löschung nur mit Revisionssync
+ * (SERVER_SYNC_V2), sonst würde der alte Upsert-Weg den lokalen Stand sofort wieder hochladen.
+ */
+function privacyCard() {
+  const canDelete = C.serverDeletionAvailable();
+  const exportIt = guarded(async () => {
+    const r = await C.exportServerData();
+    if (!r.ok) return toast('Export nicht möglich. Bist du online?');
+    await shareFile(`azm-serverdaten-${dayKey()}.json`, JSON.stringify(r.data, null, 2), 'application/json');
+  });
+  const deleteAll = () => confirmSheet('Konto und alle Daten löschen?',
+    'Gelöscht werden deine Serverdaten (Training, Ernährung, Fotos, Sicherheitsangaben, Buddy-Verbindungen und Nachrichten, KI-Protokoll) und danach dein Konto. Das lässt sich nicht rückgängig machen. Speichere vorher bei Bedarf den Export.',
+    'Endgültig löschen', guarded(async () => {
+      const t = S.contextToken();
+      const r = await C.deleteServerData('all');
+      if (!r.ok) return toast(r.code === 'PHOTOS_FAILED' ? 'Fotos konnten nicht vollständig gelöscht werden. Es wurde nichts weiter gelöscht. Bitte später erneut versuchen.' : 'Löschen nicht möglich. Bist du online?');
+      const a = await C.deleteAccount();
+      toast(a.ok ? 'Konto und Daten gelöscht.' : 'Deine Daten sind gelöscht. Das Konto selbst entfernt der Admin auf Anfrage.');
+      await resetBoundContext(t);
+    }), true);
+  return h('div', { class: 'card stack', 'data-code': 'PRIVACY_CARD' }, h('h2', {}, 'Meine Daten auf dem Server'),
+    h('p', { class: 'small muted' }, 'Hier bekommst du eine Kopie aller Daten, die zu deinem Konto auf dem Server gespeichert sind, oder löschst sie.'),
+    h('button', { class: 'btn block', 'data-code': 'SERVER_EXPORT', onclick: exportIt }, '📄 Serverdaten exportieren (JSON)'),
+    canDelete ? h('button', { class: 'btn danger block', 'data-code': 'ACCOUNT_DELETE', onclick: deleteAll }, 'Konto und alle Daten löschen')
+      : h('p', { class: 'small muted', 'data-code': 'ACCOUNT_DELETE_PENDING' }, 'Konto löschen: bitte schreib dem Admin. Die Löschung direkt in der App wird mit dem nächsten Server-Update freigeschaltet.'));
+}
+
+/** C-185: Namensnennung der Datenquellen (Lizenzen). Externe Links öffnen in einem neuen Fenster. */
+const SOURCES = [
+  { key: 'bls', text: 'Lebensmitteldaten teilweise aus dem Bundeslebensmittelschlüssel (BLS) 4.0, Max Rubner-Institut, Lizenz ',
+    license: 'CC BY 4.0', href: 'https://creativecommons.org/licenses/by/4.0/deed.de', note: 'Werte ausgewählt, umgerechnet und gerundet.' },
+  { key: 'usda', text: 'Lebensmitteldaten teilweise aus der USDA National Nutrient Database for Standard Reference, Release 28 (in FoodData Central als „SR Legacy“), U.S. Department of Agriculture, gemeinfrei (',
+    license: 'CC0 1.0', href: 'https://creativecommons.org/publicdomain/zero/1.0/deed.de', after: ').' },
+  { key: 'off', text: 'Produktdaten beim Barcode-Scan von Open Food Facts (openfoodfacts.org), Lizenz ',
+    license: 'ODbL 1.0', href: 'https://opendatacommons.org/licenses/odbl/1-0/', after: '.' },
+  { key: 'exdb', text: 'Teil der Übungsbilder aus der Free Exercise DB (github.com/yuhonas/free-exercise-db), gemeinfrei (',
+    license: 'Unlicense', href: 'https://unlicense.org/', after: '). Übrige Übungsbilder: eigene AZM-Aufnahmen.' },
+];
+function aboutCard() {
+  const link = (x) => h('a', { href: x.href, target: '_blank', rel: 'noopener noreferrer', class: 'src-link' }, x.license);
+  return h('div', { class: 'card stack about', 'data-code': 'ABOUT_SOURCES' },
+    h('h2', {}, 'Über AZM / Datenquellen'),
+    h('ul', { class: 'src-list small' }, SOURCES.map((x) => h('li', { 'data-source': x.key }, x.text, link(x), x.after || '. ', x.note ? h('span', { class: 'muted' }, ` ${x.note}`) : null))));
 }
 
 function accountCard() {
@@ -1669,7 +1726,7 @@ function adminCard() {
   loadUsers();
   return h('div', { class: 'card stack' }, h('h2', {}, 'Admin'),
     h('p', { class: 'small muted' }, 'Jeder Einladungslink funktioniert genau einmal. Trainingsdaten anderer Nutzer siehst du nicht.'),
-    h('button', { class: 'btn primary block', onclick: async () => {
+    h('button', { class: 'btn primary block', onclick: guarded(async () => {
       try {
         const link = await C.createInvite();
         const text = `Hier ist deine Einladung zu AZM: ${link}`;
@@ -1678,7 +1735,7 @@ function adminCard() {
         openSheet('Einladungslink', h('div', { class: 'stack' }, h('p', { class: 'small selectable' }, link),
           h('button', { class: 'btn block', onclick: async () => { await navigator.clipboard.writeText(link); toast('Link kopiert'); } }, 'Kopieren')));
       } catch (e) { toast(e.message); }
-    } }, 'Einladungslink erstellen'),
+    }) }, 'Einladungslink erstellen'),
     h('div', { class: 'group-label' }, 'Nutzer'), list,
     h('div', { class: 'group-label' }, 'KI-Anfragen'), aiUsageBlock());
 }
@@ -1709,7 +1766,7 @@ function quarantineRow() {
 
 async function serverBackups() {
   const { data, error } = await C.client.from('user_data_backups').select('week, data, created_at').order('week', { ascending: false });
-  if (error) return openSheet('Sicherungen', h('p', { class: 'small' }, /user_data_backups|relation|schema/i.test(error.message) ? 'Die automatische Sicherung ist noch nicht eingerichtet (update-security-backup.sql).' : error.message));
+  if (error) return openSheet('Sicherungen', h('p', { class: 'small' }, /user_data_backups|relation|schema/i.test(error.message) ? 'Die automatischen Sicherungen sind gerade nicht verfügbar.' : 'Die Sicherungen konnten nicht geladen werden. Bist du online?'));
   openSheet('Automatische Sicherungen', (close) => h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, 'Jeden Sonntag sichert der Server deine Daten. Die letzten 5 Wochen bleiben erhalten. Beim Wiederherstellen bleiben Trainings, die seitdem dazugekommen sind, erhalten.'),
     (data || []).length ? data.map((b) => h('button', { class: 'list-row', onclick: () => {
@@ -1739,14 +1796,14 @@ function remindersCard() {
     timeKey ? h('button', { class: 'btn small', disabled: !r.on, onclick: () => askTime(label, timeKey) }, st[timeKey]) : null);
   return h('div', { class: 'card stack' },
     h('div', { class: 'row between' }, h('h2', {}, '🔔 Erinnerungen'),
-      h('button', { class: `btn small ${r.on ? 'primary' : ''}`, onclick: async () => {
+      h('button', { class: `btn small ${r.on ? 'primary' : ''}`, onclick: guarded(async () => {
         if (!r.on) {
           if (!C.user) return toast('Dafür musst du angemeldet sein.');
           if (!B.pushIsOn() || Notification.permission !== 'granted') await B.enablePush();
           if (!('Notification' in window) || Notification.permission !== 'granted') return;
         }
         r.on = !r.on; save(); render(); toast(r.on ? 'Erinnerungen an 🔔' : 'Erinnerungen aus');
-      } }, r.on ? 'An' : 'Aus')),
+      }) }, r.on ? 'An' : 'Aus')),
     toggle('suppMorning', 'Supplemente morgens', 'remindMorning'),
     toggle('suppEvening', 'Supplemente abends', 'remindEvening'),
     toggle('training', 'Trainingstag', 'remindTraining'),
@@ -1800,7 +1857,7 @@ function renderPlan(dayId) {
   const days = state.days;
   const todayIdx = S.weekdayIndex();
   const page = h('div', { class: 'page' },
-    h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Mehr')),
+    h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Profil')),
     h('h1', {}, 'Trainingsplan'),
     h('p', { class: 'small muted' }, 'Tippe auf einen Wochentag, um ihm eine Einheit zuzuweisen oder ihn dauerhaft mit einem anderen Tag zu tauschen.'),
     h('div', { class: 'card stack ai-card' },
@@ -1823,7 +1880,7 @@ function renderPlan(dayId) {
     unitCard.append(h('div', { class: 'list-row' },
       h('a', { class: 'grow', href: `#/plan/${d.id}` }, h('div', {}, d.name),
         h('div', { class: 'muted small' }, `${d.items.length} Übungen · ${on.length ? on.join(', ') : 'keinem Tag zugewiesen'}`)),
-      h('button', { class: 'btn icon', onclick: () => editDay(d) }, '⋯')));
+      h('button', { class: 'btn icon', 'aria-label': 'Optionen', onclick: () => editDay(d) }, '⋯')));
   });
   unitCard.append(h('button', { class: 'btn block', onclick: () => askText('Neue Einheit', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; days.push(d); save(); go(`#/plan/${d.id}`); }, { placeholder: 'z. B. Brust & Bizeps' }) }, '+ Neue Einheit'));
   page.append(weekCard, unitCard,
@@ -1914,7 +1971,7 @@ function editItem(d, it) {
 // ---------------- Supplemente bearbeiten ----------------
 function renderSuppEditor() {
   const page = h('div', { class: 'page' },
-    h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Mehr')),
+    h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/settings' }, '‹ Profil')),
     h('h1', {}, 'Supplemente'),
     h('p', { class: 'small muted' }, 'Die App zeigt deine Einträge nur an und gibt keine Dosierempfehlungen. Lass Mengen im Zweifel ärztlich prüfen.'));
   const card = h('div', { class: 'card stack' });
@@ -1977,10 +2034,12 @@ function editSupp(s) {
         Object.assign(s, { name: name.value.trim(), amount: amount.value.trim(), time: time.value, days: days.value });
         if (changedAlt) s.start = dayKey();
         readMacros();
-        if (isNew) state.supps.push(s);
+        // Release 2.0: Nach „Etikett fotografieren“/„Von Hand eintragen“ steht ein neues Supplement schon in der Liste
+        // (z. B. Kamera abgebrochen, dann „Speichern“) – nicht ein zweites Mal anlegen.
+        if (!state.supps.includes(s)) state.supps.push(s);
         save(); close(); render();
       } }, 'Speichern'),
-      !isNew && h('button', { class: 'btn danger block', onclick: () => { state.supps = state.supps.filter((x) => x !== s); save(); close(); render(); } }, 'Löschen'));
+      !isNew && h('button', { class: 'btn danger block', onclick: () => confirmSheet('Supplement löschen?', `„${s.name}“ wird aus deiner Liste entfernt.`, 'Löschen', () => { state.supps = state.supps.filter((x) => x !== s); save(); render(); }, true) }, 'Löschen'));
   });
 }
 

@@ -76,7 +76,7 @@ export const CODE_TEXT = Object.freeze({
   PAIN_REPORTED: 'Schmerz gemeldet.', PAIN_REPORTED_IN_HISTORY: 'Schmerz in den letzten 28 Tagen gemeldet.', PAIN_STATUS_UNKNOWN: 'Schmerzangabe fehlt oder ist unklar.',
   PAIN_OR_WARNING_ACTIVE: 'Aktive Warnung oder Schmerzangabe im Profil.', PAIN_OR_WARNING_UNKNOWN: 'Warn-/Schmerzstatus unbekannt.', SAFETY_NOT_RELEASED: 'Training ist nicht freigegeben.',
   SAFETY_PROFILE_UNCONFIRMED: 'Sicherheitsprofil nicht bestätigt.', EXERCISE_EXCLUDED: 'Übung ist ausgeschlossen.', EXCLUSION_STATUS_UNKNOWN: 'Ausschlussstatus unbekannt.',
-  TECHNIQUE_NOT_OK: 'Technik nicht sauber.', TECHNIQUE_UNCONFIRMED: 'Technik nicht bestätigt.', FAILURE_REPORTED: 'Muskelversagen gemeldet.', EXPOSURE_ABORTED: 'Einheit abgebrochen.',
+  TECHNIQUE_NOT_OK: 'Technik nicht sauber.', TECHNIQUE_UNCONFIRMED: 'Technik nicht bestätigt.', FAILURE_REPORTED: 'Muskelversagen gemeldet.', FAILURE_STATUS_UNKNOWN: 'Angabe zum Muskelversagen fehlt.', EXPOSURE_ABORTED: 'Einheit abgebrochen.',
   SETS_INCOMPLETE: 'Nicht alle geplanten Arbeitssätze erfasst.', LOAD_NOT_CONSTANT: 'Last innerhalb der Arbeitssätze nicht konstant.', RIR_MISSING: 'Reserve (RIR) fehlt.',
   RIR_CONTRADICTORY: 'Reserveangabe widersprüchlich.', RIR_CONFIDENCE_LOW: 'Reserveangabe unsicher.', RIR_CONFIDENCE_UNKNOWN: 'Sicherheit der Reserveangabe fehlt.',
   TARGET_RESERVE_MISSING: 'Zielreserve im Plan fehlt.', REST_MISSING: 'Pause fehlt.', REST_NOT_COMPARABLE: 'Pause weicht mehr als 15 % ab.', SET_INVALID: 'Satzdaten ungültig.',

@@ -34,10 +34,11 @@ export function openSheet(title, body, { onClose } = {}) {
     el.innerHTML = '';
     onClose && onClose();
   };
+  // Release 2.0: Sheet als modaler Dialog auszeichnen (VoiceOver liest Titel vor); keine Verhaltensänderung.
   el.append(
     h('div', { class: 'sheet-bg', onclick: close }),
-    h('div', { class: 'sheet-card' },
-      h('div', { class: 'sheet-head' }, h('h3', {}, title), h('button', { class: 'btn ghost', onclick: close }, 'Schließen')),
+    h('div', { class: 'sheet-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
+      h('div', { class: 'sheet-head' }, h('h3', { id: 'sheet-title' }, title), h('button', { class: 'btn ghost', onclick: close }, 'Schließen')),
       typeof body === 'function' ? body(close) : body)
   );
   el.hidden = false;
@@ -80,6 +81,23 @@ export function askText(title, value, onOk, { placeholder = '', multiline = fals
 export function confirmSheet(title, text, okLabel, onOk, danger = false) {
   openSheet(title, (close) => h('div', { class: 'stack' }, h('p', {}, text),
     h('button', { class: `btn ${danger ? 'danger' : 'primary'} block`, onclick: () => { close(); onOk(); } }, okLabel)));
+}
+
+/**
+ * Release 2.0: Doppelte Absendung verhindern. Solange die (asynchrone) Aktion läuft, ist der angetippte Knopf
+ * deaktiviert und weitere Aufrufe werden ignoriert; danach wird er wieder freigegeben (falls noch im Dokument).
+ * @template {any[]} A @param {(...a: A) => any} fn @returns {(...a: A) => Promise<any>}
+ */
+export function guarded(fn) {
+  let running = false;
+  return async (...a) => {
+    if (running) return undefined;
+    running = true;
+    const ev = /** @type {any} */ (a[0]);
+    const btn = ev && ev.currentTarget && 'disabled' in ev.currentTarget ? ev.currentTarget : null;
+    if (btn) btn.disabled = true;
+    try { return await fn(...a); } finally { running = false; if (btn) btn.disabled = false; }
+  };
 }
 
 // ---------- Hinweis ----------

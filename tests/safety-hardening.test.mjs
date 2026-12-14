@@ -639,6 +639,8 @@ test(hn(34, 'Importwächter: synthetische Fabriken und der Core sind in keinem p
   // gemeinsame Server-Gate; für ihre Hülle gelten dieselben Verbote wie für generate-plan.
   const coreUsers = new Set([join(fn, 'index.ts'), join(fn, 'azm-safety-core.generated.js'), join(ROOT, 'js', 'azm-safety-core.browser.generated.js'), join(ROOT, 'js', 'safety-gate.js'),
     join(ROOT, 'supabase', 'functions', 'ai-coach', 'index.ts')]);
+  // Release 2.0: der erzeugte Release-SW nennt das Browser-Bündel nur in der Vorladeliste (kein Import) → wie Core-Nutzer prüfen.
+  if (/ERZEUGT von scripts\/build-sw-release\.mjs/.test(readFileSync(join(ROOT, 'sw.js'), 'utf8'))) coreUsers.add(join(ROOT, 'sw.js'));
   for (const p of prod) {
     const s = readFileSync(p, 'utf8');
     const needles = coreUsers.has(p) ? ['createSyntheticApprovedPolicy', 'syntheticResolver', '@azm-test-only', "}), 'synthetic');", 'synthetic-run-']

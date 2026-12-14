@@ -21,7 +21,8 @@ const base = ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-h', HOST, '-p',
 // photos.sql vor update-security-backup.sql (das die Foto-Policies verschärft); reminders.sql vor update-security-backup.sql.
 const LEGACY = ['supabase/setup.sql', 'supabase/buddies.sql', 'supabase/photos.sql', 'supabase/nutrition.sql', 'supabase/reminders.sql',
   'supabase/update-security-backup.sql'];
-const EXPECTED_MIGRATIONS = ['20261213_p02_data_integrity.sql', '20261214_p7_integration.sql', '20261215_n1_server.sql', '20261216_n2_privacy.sql'];
+const EXPECTED_MIGRATIONS = ['20261213_p02_data_integrity.sql', '20261214_p7_integration.sql', '20261215_n1_server.sql', '20261216_n2_privacy.sql',
+  '20261217_release.sql'];
 const MIGRATIONS = readdirSync(path.join(ROOT, 'supabase/migrations')).filter((f) => f.endsWith('.sql')).sort();
 const CATALOG = 'supabase/catalog/azm-exercise-catalog.generated.sql';
 const CHAIN = [...LEGACY, ...MIGRATIONS.map((f) => `supabase/migrations/${f}`), CATALOG];
@@ -313,7 +314,8 @@ test('N2-DB-07 export_my_data: vollständig (jede Nutzer-Tabelle abgebildet), ma
   assert.equal(JSON.stringify(e).includes('p256dh'), false);
   assert.equal(e.reminderLog.length, 1);
   assert.deepEqual(e.photos.map((p) => [p.path, p.size, p.mimetype]), [[`${a}/2026-11.jpg`, 1234, 'image/jpeg'], [`${a}/2026-12.jpg`, 2345, 'image/jpeg']]);
-  assert.equal(e.invites.redeemedAt !== null, true); assert.deepEqual(e.openDecisions, ['C-166']);
+  assert.equal(e.invites.redeemedAt !== null, true); assert.deepEqual(e.openDecisions, [], 'Release (C-166): keine internen Registerkennungen');
+  assert.match(e.notes[0], /^aiRequests: .*Inhalte von Anfragen und Antworten werden nicht gespeichert\.$/);
   // abwärtskompatibel zu azm-export-1 (alle alten Schlüssel vorhanden)
   for (const k of ['userData', 'backups', 'safety', 'deletions', 'planHead', 'plans', 'aiRequests']) assert.ok(k in e);
   // Kontotrennung: ein unbeteiligter Nutzer sieht nichts von a
@@ -332,6 +334,8 @@ test('N2-DB-07 export_my_data: vollständig (jede Nutzer-Tabelle abgebildet), ma
   // anon / gesperrt
   assert.equal(tryAs(null, 'select public.export_my_data()', 'anon').ok, false);
   assert.equal(tryAs(null, `select public.delete_my_data('all')`, 'anon').ok, false);
+  // Release (C-192): gesperrte Konten dürfen exportieren (und löschen, siehe tests/db/release-db.test.mjs), sonst nichts.
   psql(`update public.profiles set blocked = true where id = '${x}'`);
-  assert.match(tryAs(x, 'select public.export_my_data()').err, /NOT_ACTIVE/);
+  assert.equal(as(x, 'select public.export_my_data()').profile.blocked, true);
+  assert.match(tryAs(x, 'select public.sync_get()').err, /NOT_ACTIVE/);
 });

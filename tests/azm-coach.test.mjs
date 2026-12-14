@@ -251,3 +251,19 @@ test('N2-17 Rein: keine DOM-/Netz-/KI-/Zeit-/Zufallszugriffe in js/azm-coach/', 
     for (const bad of [/\bdocument\./, /\bwindow\./, /\bfetch\(/, /localStorage/, /Date\.now\(/, /new Date\(\)/, /Math\.random/, /ai-adapter|coachExplain|runAiStep|runNutritionAiStep/]) assert.ok(!bad.test(src), `${f}: ${bad}`);
   }
 });
+
+test('AZM20-COACH-01 C-150: Entlastung läuft die vorgesehene Dauer → Vorschlag „Entlastungswoche beenden“ (Bestätigung, phase_end); vorher nicht; Wiedereinstieg nie automatisch', () => {
+  const dplan = { ...PLAN_HYP, phase: 'deload', phaseStartedOn: dayStr(7), phaseDurationDays: 7 };
+  const base = { goal: CO.resolveGoal('muscle_gain'), stored: { trainingGoal: 'hypertrophy', nutritionGoal: 'gain' }, safety: {}, week: week(), progress: progress({}) };
+  const r = CO.recommend({ ...base, training: { plan: dplan, planVersion: 2, phaseDays: 7 } });
+  const pe = r.proposals.find((x) => x.id === 'training_phase_end');
+  assert.ok(pe); assert.equal(pe.requiresConfirmation, true); assert.equal(pe.automaticChange, false);
+  assert.deepEqual(pe.action, { engine: 'training', kind: 'commitPlan', planKind: 'phase_end', phase: 'deload' });
+  assert.match(pe.bindingText, /nicht automatisch erhöht/);
+  assert.ok(!CO.recommend({ ...base, training: { plan: dplan, planVersion: 2, phaseDays: 6 } }).proposals.some((x) => x.id === 'training_phase_end'));
+  assert.ok(!CO.recommend({ ...base, training: { plan: { ...dplan, phase: 'reentry' }, planVersion: 2, phaseDays: 30 } }).proposals.some((x) => x.id === 'training_phase_end'));
+  // Sicherheitslage dominiert auch hier.
+  const s = CO.recommend({ ...base, safety: { trainingBlocked: true }, training: { plan: dplan, planVersion: 2, phaseDays: 9 } });
+  assert.deepEqual(s.proposals.map((x) => x.id), ['safety_review']);
+  assert.ok(s.suppressed.some((x) => x.id === 'training_phase_end' && x.rule === 'SAFETY_DOMINATES'));
+});

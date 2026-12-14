@@ -1,7 +1,7 @@
 // Deno-Laufzeitprüfung (P0.1d.1, ins Repo übernommen in N2): echte Edge Function generate-plan unter Deno, npm-Importe per
 // Import-Map auf die Test-Attrappen umgeleitet (keine echte KI, kein Supabase, kein Netz: ohne --allow-net gestartet).
 // Aufruf (Hauptordner):
-//   ANTHROPIC_API_KEY=test-key-not-real SUPABASE_URL=http://localhost.invalid SUPABASE_SERVICE_ROLE_KEY=test \
+//   ANTHROPIC_API_KEY=test-key-not-real AZM_AI_MODEL=claude-opus-5-5 SUPABASE_URL=http://localhost.invalid SUPABASE_SERVICE_ROLE_KEY=test \
 //   deno run --no-config --allow-read --allow-env --import-map=tests/deno/import_map.json tests/deno/generate-plan.run.ts
 // deno-lint-ignore-file no-explicit-any
 (Deno as any).serve = (fn: any) => { (globalThis as any).__handler = fn; };

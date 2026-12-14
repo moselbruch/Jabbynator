@@ -7,7 +7,15 @@
 import { buildAiContext, validateAiResponse } from './training-engine/ai-interface.js';
 
 export const INTEGRATION_VERSION = 'azm-integration-0.1.0-dev';
-export const PLAN_KINDS = Object.freeze(['generate', 'swap', 'deload', 'reentry', 'frequency', 'cardio', 'progression']);
+export const PLAN_KINDS = Object.freeze(['generate', 'swap', 'deload', 'reentry', 'frequency', 'cardio', 'progression', 'phase_end']);
+/**
+ * C-174: Client-Arten, die der Server (plan_commit, Migrationen P7/N1) nicht eigens kennt, werden mit der fachlich nächsten
+ * Serverart übertragen. Lokal (Historie) bleibt die eigene Art sichtbar. Eine eigene Serverart braucht eine Migration (offen).
+ * phase_end = Entlastung beenden / Wiedereinstieg abschließen (Rückkehr zum regulären Plan) → Server-Art „reentry“.
+ */
+export const SERVER_KIND = Object.freeze({ phase_end: 'reentry' });
+/** Art, mit der ein Vorschlag an den Server geht. @param {string} kind */
+export const serverKind = (kind) => /** @type {Record<string, string>} */ (SERVER_KIND)[kind] || kind;
 /** Client-Gesamtfrist für einen Coach-Aufruf (H; Server hat eigene Frist, Client wartet etwas länger). */
 export const CLIENT_LIMITS = Object.freeze({ coachDeadlineMs: 25000, rpcDeadlineMs: 10000, status: 'H_DEV_DEFAULT_NOT_RELEASED' });
 
@@ -101,7 +109,7 @@ export function createIntegration(deps) {
           history: [...s.history, { version, kind: proposal.kind, decisionId: proposal.decisionId, at: now(), local: true }].slice(-50) });
         return { applied: true, code: 'APPLIED_LOCAL_ONLY', version, serverAuthority: false };
       }
-      const r = await call('plan_commit', { p_base_version: proposal.baseVersion, p_decision_id: proposal.decisionId, p_kind: proposal.kind, p_plan: proposal.plan, p_safety_revision: Number(proposal.safetyRevision) });
+      const r = await call('plan_commit', { p_base_version: proposal.baseVersion, p_decision_id: proposal.decisionId, p_kind: serverKind(proposal.kind), p_plan: proposal.plan, p_safety_revision: Number(proposal.safetyRevision) });
       if (deps.accountId() !== accountId) return { applied: false, code: 'ACCOUNT_CHANGED' };
       if (!r.ok) return { applied: false, code: r.code === 'OFFLINE' ? 'OFFLINE_NOT_APPLIED' : 'SERVER_UNAVAILABLE_NOT_APPLIED' };
       const d = r.data || {};
@@ -109,7 +117,7 @@ export function createIntegration(deps) {
       const cur = st();
       deps.setEngineState({ ...cur, planVersion: d.version, plan: proposal.plan, safetyRevision: d.safetyRevision != null ? String(d.safetyRevision) : cur.safetyRevision,
         appliedDecisionIds: [...cur.appliedDecisionIds.filter((/** @type {string} */ x) => x !== proposal.decisionId), proposal.decisionId].slice(-200),
-        history: [...cur.history, { version: d.version, kind: proposal.kind, decisionId: proposal.decisionId, at: now(), replay: d.replay === true }].slice(-50) });
+        history: [...cur.history, { version: d.version, kind: proposal.kind, ...(serverKind(proposal.kind) !== proposal.kind ? { serverKind: serverKind(proposal.kind) } : {}), decisionId: proposal.decisionId, at: now(), replay: d.replay === true }].slice(-50) });
       return { applied: true, code: d.replay ? 'APPLIED_REPLAY' : 'APPLIED', version: d.version, serverAuthority: true };
     } finally { inFlight.delete(proposal.decisionId); }
   }

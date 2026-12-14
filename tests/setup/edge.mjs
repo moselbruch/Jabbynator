@@ -1,7 +1,7 @@
 // Lädt die echte Edge Function generate-plan mit einer Deno-Attrappe und gibt den Request-Handler zurück.
 globalThis.Deno = {
   serve: (fn) => { globalThis.__handler = fn; },
-  env: { get: (k) => ({ SUPABASE_URL: 'http://localhost.invalid', SUPABASE_SERVICE_ROLE_KEY: 'test-service-role', ANTHROPIC_API_KEY: 'test-key-not-real' })[k] },
+  env: { get: (k) => ({ SUPABASE_URL: 'http://localhost.invalid', SUPABASE_SERVICE_ROLE_KEY: 'test-service-role', ANTHROPIC_API_KEY: 'test-key-not-real', AZM_AI_MODEL: 'claude-opus-5-5' })[k] },
 };
 export const mod = await import('../../supabase/functions/generate-plan/index.ts');
 export const anthropic = globalThis.__anthropic;

@@ -49,6 +49,36 @@ export const MEAL_CODES = Object.freeze({
   WEEK_PLAN_FAILED: 'WEEK_PLAN_FAILED', PLAN_INVALID: 'PLAN_INVALID', SLOT_INVALID: 'SLOT_INVALID', NO_ALTERNATIVES: 'NO_ALTERNATIVES', CANDIDATE_UNKNOWN: 'CANDIDATE_UNKNOWN',
 });
 
+/**
+ * C-179: Deutsche Texte zu den Codes der Mahlzeitenplanung – zentral in der Engine, die Oberflächen (Essen-Tab, Coach) nutzen sie.
+ * ENTWURF (sprachlich/fachlich ungeprüft). Erfolgs-Codes haben keinen Text.
+ */
+export const MEAL_TEXTS = Object.freeze({
+  NO_RELEASED_FOODS: 'Es gibt noch keine fachlich freigegebenen Lebensmitteldaten. Deshalb erstellt AZM noch keine automatischen Mahlzeitenpläne.',
+  NO_FOODS_AFTER_EXCLUSIONS: 'Nach deinen Ausschlüssen bleiben keine passenden Lebensmittel übrig.',
+  NO_CANDIDATES_FOR_SLOT: 'Für mindestens eine Mahlzeit gibt es keine passenden Bausteine.',
+  TARGETS_NOT_REACHABLE: 'Mit den verfügbaren Lebensmitteln lässt sich dieses Tagesziel nicht genau genug treffen. AZM erstellt dann lieber keinen ungenauen Plan.',
+  WEEK_PLAN_FAILED: 'Mindestens ein Tag ließ sich nicht planen. AZM erstellt keinen unvollständigen Wochenplan.',
+  SAFETY_BLOCKED: 'Die Sicherheitsprüfung sperrt automatische Mahlzeitenpläne.',
+  EXCLUSIONS_BLOCKED: 'Deine Angaben zu Ernährungsform, Allergien oder Wünschen sind nicht eindeutig. Deshalb plant AZM nicht automatisch.',
+  TARGETS_INVALID: 'Die Tagesziele sind für die Planung ungültig.',
+  MEALS_PER_DAY_UNSUPPORTED: 'Diese Mahlzeitenzahl wird nicht unterstützt.',
+  DISTRIBUTION_INVALID: 'Die Verteilung auf die Mahlzeiten ist ungültig.',
+  TOLERANCE_INVALID: 'Die Toleranz der Tagesziele ist ungültig.',
+  NO_ALTERNATIVES: 'Für diese Mahlzeit gibt es keine geprüfte Alternative, die das Tagesziel einhält.',
+  PLAN_INVALID: 'Der Plan hat sich geändert. Bitte neu berechnen.',
+  SLOT_INVALID: 'Diese Mahlzeit gibt es im Plan nicht.',
+  CANDIDATE_UNKNOWN: 'Diese Alternative gibt es nicht mehr. Bitte neu laden.',
+});
+/** Was der Nutzer tun kann (Entwurf), wenn ein Tag nicht planbar ist – keine Fehlermeldung, sondern Wege. */
+export const MEAL_HINTS = Object.freeze({
+  TARGETS_NOT_REACHABLE: 'Das liegt meist an der kleinen Auswahl an Lebensmitteldaten oder an der Mahlzeitenzahl. Du kannst eine andere Mahlzeitenzahl wählen, Ausschlüsse prüfen oder deinen Plan wie bisher selbst zusammenstellen. Deine Tagesziele bleiben gültig.',
+  NO_CANDIDATES_FOR_SLOT: 'Eine andere Mahlzeitenzahl oder weniger Ausschlüsse können helfen. Deine Tagesziele bleiben gültig.',
+  NO_FOODS_AFTER_EXCLUSIONS: 'Prüfe deine Angaben im Ernährungsplan-Assistenten. Deine Tagesziele bleiben gültig.',
+});
+/** Text zu einem Code der Mahlzeitenplanung oder null. @param {string} code */
+export const mealTextOf = (code) => /** @type {Record<string, string>} */ (MEAL_TEXTS)[String(code).split(':')[0]] || null;
+
 const isNum = (/** @type {any} */ v) => typeof v === 'number' && Number.isFinite(v);
 const isObj = (/** @type {any} */ v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const r1 = (/** @type {number} */ x) => Math.round(x * 10) / 10;

@@ -171,19 +171,98 @@ export async function keepLocalAsNew() {
   if (r.ok) { status.deletedElsewhere = null; status.error = null; }
   return r;
 }
-/** Serverdaten löschen (scope 'training' | 'all'); Fotos/Buddy-Daten sind nicht enthalten (Register C-108). */
-/** @param {'training'|'all'} scope */
+const PHOTO_BUCKET = 'progress-photos';
+/**
+ * C-191: alle Fortschrittsfotos eines Kontos über die Storage-API entfernen (Objektspeicher UND Metadaten; ein SQL-DELETE auf
+ * storage.objects entfernt die Datei nicht zwingend bzw. wird von Supabase gesperrt). Seitenweise; nie stilles Scheitern:
+ * nicht entfernte Pfade stehen in failed. Ein fehlender Bucket gilt als „keine Fotos“.
+ * @param {any} cl Supabase-Client @param {string} uid
+ * @returns {Promise<{ ok: boolean, code?: string, removed: number, failed: string[] }>}
+ */
+export async function removeAllProgressPhotos(cl, uid, { pageSize = 100, maxPages = 200 } = {}) {
+  if (!cl || !cl.storage || typeof uid !== 'string' || !uid) return { ok: false, code: 'DISABLED', removed: 0, failed: [] };
+  const bucket = cl.storage.from(PHOTO_BUCKET);
+  let removed = 0, offset = 0;
+  /** @type {string[]} */
+  const failed = [];
+  for (let page = 0; page < maxPages; page++) {
+    /** @type {any} */ let res;
+    try { res = await bucket.list(uid, { limit: pageSize, offset, sortBy: { column: 'name', order: 'asc' } }); } catch (e) { res = { error: e }; }
+    if (res.error) {
+      if (page === 0 && /bucket not found|not found/i.test(String(res.error.message || ''))) return { ok: true, removed: 0, failed: [] };
+      return { ok: false, code: 'LIST_FAILED', removed, failed };
+    }
+    const entries = Array.isArray(res.data) ? res.data : [];
+    if (!entries.length) return failed.length ? { ok: false, code: 'PARTIAL', removed, failed } : { ok: true, removed, failed };
+    // Ordner (id null) enthalten keine Fotos dieser App; sie werden gemeldet, nicht verschwiegen.
+    const folders = entries.filter((f) => !f || f.id === null || typeof f.name !== 'string');
+    for (const f of folders) failed.push(`${uid}/${f && f.name}/`);
+    const paths = entries.filter((f) => !folders.includes(f)).map((f) => `${uid}/${f.name}`);
+    let gone = 0;
+    if (paths.length) {
+      /** @type {any} */ let del;
+      try { del = await bucket.remove(paths); } catch (e) { del = { error: e }; }
+      if (del.error) failed.push(...paths);
+      else {
+        const ok = new Set((Array.isArray(del.data) ? del.data : []).map((o) => o && o.name));
+        for (const p of paths) { if (ok.has(p)) gone++; else failed.push(p); }
+      }
+    }
+    removed += gone;
+    // Entfernte Einträge verschwinden aus der Liste; nicht entfernte überspringen.
+    offset += entries.length - gone;
+  }
+  return { ok: false, code: 'TOO_MANY', removed, failed };
+}
+
+/**
+ * Serverdaten löschen (scope 'training' | 'all'). 'all' entfernt ZUERST alle Fortschrittsfotos über die Storage-API (C-191);
+ * gelingt das nicht vollständig, wird NICHTS weiter gelöscht ({ok:false, code:'PHOTOS_FAILED', photos}) – sonst blieben Dateien
+ * ohne Metadaten im Objektspeicher zurück, die niemand mehr findet. Danach delete_my_data (Buddy, KI, Safety, …).
+ * Meldet der Server noch offene Fotopfade (photos.pending), ist das Ergebnis {ok:true, incomplete:true, code:'PHOTOS_PENDING'}.
+ * Funktioniert auch für gesperrte Konten (C-192, serverseitig erlaubt).
+ * @param {'training'|'all'} scope
+ */
 export async function deleteServerData(scope) {
   if (!engine || !user) return { ok: false, code: 'DISABLED' };
   const ctx = S.contextToken();
-  const { data, error } = await client.rpc('delete_my_data', { p_scope: scope });
-  if (error || !data || data.ok !== true) return { ok: false, code: (data && data.code) || 'RPC_ERROR' };
-  saveMeta(ctx, { revision: 0, epoch: data.epoch });
-  return { ok: true, epoch: data.epoch };
+  const r = await deleteServerDataVia(client, user.id, scope);
+  if (r.ok) saveMeta(ctx, { revision: 0, epoch: r.epoch });
+  return r;
 }
-/** Eigene Serverdaten als JSON (Auskunft/Export). */
+/** Kern von deleteServerData mit injiziertem Client (für Tests). @param {any} cl @param {string} uid @param {'training'|'all'} scope */
+export async function deleteServerDataVia(cl, uid, scope) {
+  /** @type {any} */
+  let photos = null;
+  if (scope === 'all') {
+    photos = await removeAllProgressPhotos(cl, uid);
+    if (!photos.ok) return { ok: false, code: 'PHOTOS_FAILED', photos };
+  }
+  const { data, error } = await cl.rpc('delete_my_data', { p_scope: scope });
+  if (error || !data || data.ok !== true) return { ok: false, code: (data && data.code) || 'RPC_ERROR', ...(photos ? { photos } : {}) };
+  const pending = data.photos && Array.isArray(data.photos.pending) ? data.photos.pending : [];
+  return { ok: true, epoch: data.epoch, ...(photos ? { photos } : {}), ...(pending.length ? { incomplete: true, code: 'PHOTOS_PENDING', pending } : {}) };
+}
+
+/**
+ * Art. 17: eigenes Konto vollständig löschen (VORBEREITET; Edge Function delete-account, serverseitig standardmäßig aus →
+ * {ok:false, code:'FEATURE_NOT_RELEASED'}). Nicht in der Oberfläche verdrahtet. Nach Erfolg abmelden und lokale Daten entfernen.
+ * @returns {Promise<{ ok: boolean, code: string }>}
+ */
+export async function deleteAccount() {
+  if (!client || !user) return { ok: false, code: 'DISABLED' };
+  const { data, error } = await client.functions.invoke('delete-account', { body: { confirm: 'DELETE_ACCOUNT' } });
+  /** @type {any} */
+  let body = data;
+  if (error && error.context && typeof error.context.json === 'function') { try { body = await error.context.json(); } catch { body = null; } }
+  const code = body && typeof body.code === 'string' ? body.code : error ? 'RPC_ERROR' : 'UNKNOWN';
+  return { ok: !error && !!body && body.ok === true, code: !error && body && body.ok === true ? 'OK' : code };
+}
+/** Löschung in der App nur mit Revisionssync (sonst lädt der Upsert-Weg den lokalen Stand wieder hoch). */
+export const serverDeletionAvailable = () => !!engine && !!user;
+/** Eigene Serverdaten als JSON (Auskunft/Export); unabhängig vom Sync-Weg. */
 export async function exportServerData() {
-  if (!engine || !user) return { ok: false, code: 'DISABLED' };
+  if (!client || !user) return { ok: false, code: 'DISABLED' };
   const { data, error } = await client.rpc('export_my_data');
   return error || !data ? { ok: false, code: 'RPC_ERROR' } : { ok: true, data };
 }

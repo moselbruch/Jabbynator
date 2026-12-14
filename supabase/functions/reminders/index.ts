@@ -2,7 +2,7 @@
 // und schickt fällige Erinnerungen (Supplemente morgens/abends, Trainingstag, Wasser, Essen, Wochenrückblick) als Push.
 // Schutz: Header x-cron-secret muss zum Wert in public.app_secrets (key 'cron_secret') passen.
 import webpush from "npm:web-push@3.6.7";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 
 const SITE = "https://moselbruch.github.io/Jabbynator/";
 const WINDOW_MIN = 15;

@@ -34,6 +34,25 @@ export const EXCLUSION_CODES = Object.freeze({
   SAFETY_ACCESS_BLOCKED: 'SAFETY_ACCESS_BLOCKED',
   INPUT_INVALID: 'EXCLUSIONS_INPUT_INVALID',
 });
+/** C-179: Deutsche Texte zu den Ausschluss-Codes (zentral; Oberflächen nutzen sie). ENTWURF (sprachlich/fachlich ungeprüft). */
+export const EXCLUSION_TEXTS = Object.freeze({
+  ALLERGY_ANSWER_MISSING: 'Die Frage nach Lebensmittelallergien ist nicht beantwortet. Ohne Antwort plant AZM keine Mahlzeiten automatisch.',
+  ALLERGY_UNSPECIFIED: 'Du hast eine Lebensmittelallergie angegeben, aber nicht genau welche. AZM plant dann keine Mahlzeiten automatisch.',
+  ALLERGY_ANSWER_INCONSISTENT: 'Deine Angaben zu Allergien widersprechen sich. AZM plant dann keine Mahlzeiten automatisch.',
+  ALLERGEN_NOT_STRUCTURED: 'Eine Allergieangabe lässt sich nicht eindeutig zuordnen. AZM plant dann keine Mahlzeiten automatisch.',
+  INTOLERANCE_NOT_STRUCTURED: 'Eine Unverträglichkeit lässt sich nicht eindeutig zuordnen. AZM plant dann keine Mahlzeiten automatisch.',
+  FREE_TEXT_ALLERGY: 'Dein Freitext erwähnt eine Allergie. Allergien wertet AZM nicht aus Freitext aus – die automatische Planung bleibt gesperrt. Prüfe Zutaten bitte immer selbst.',
+  FREE_TEXT_UNMAPPED: 'Ein Teil deines Freitexts lässt sich nicht eindeutig zuordnen. Damit nichts übersehen wird, plant AZM nicht automatisch.',
+  FREE_TEXT_MEDICAL: 'Dein Freitext enthält einen gesundheitlichen Begriff. Den legt AZM nicht selbst aus – die automatische Planung bleibt gesperrt.',
+  DIET_MISSING: 'Deine Ernährungsform ist nicht angegeben.',
+  DIET_UNKNOWN: 'Deine Ernährungsform ist unbekannt.',
+  AUTOMATIC_PLANNING_BLOCKED: 'Die automatische Planung ist gesperrt.',
+  SAFETY_ACCESS_BLOCKED: 'Die Sicherheitsprüfung sperrt automatische Mahlzeitenpläne.',
+  EXCLUSIONS_INPUT_INVALID: 'Deine Angaben sind nicht lesbar.',
+});
+/** Text zu einem Ausschluss-Code (auch „SAFETY_ACCESS_BLOCKED:…“) oder null. @param {string} code */
+export const exclusionTextOf = (code) => /** @type {Record<string, string>} */ (EXCLUSION_TEXTS)[String(code).split(':')[0]] || null;
+
 
 // Freitext-Wörterbuch (H_DEV, Entwurf): nur eindeutige Begriffe. Alles andere ist „nicht abbildbar“ → Sperre.
 // target: intolerance | diet | dislikeCategory | dislikeFood | dislikePork | preferFood | preferCategory

@@ -4,29 +4,35 @@
 //   1. AI_CALLS_ENABLED === true im Kern (js/training-engine/ai-interface.js; heute false → der Kern weist jeden
 //      nicht simulierten Transport mit REAL_CALLS_DISABLED ab, bevor überhaupt reserviert wird),
 //   2. Umgebungsvariable AI_COACH_REAL_TRANSPORT === "true" (Standard: nicht gesetzt),
-//   3. Umgebungsvariable ANTHROPIC_API_KEY gesetzt (nur aus der Umgebung, nie aus dem Request).
+//   3. Umgebungsvariable ANTHROPIC_API_KEY gesetzt (nur aus der Umgebung, nie aus dem Request),
+//   zusätzlich (Release): Modell nur aus AZM_AI_MODEL mit Allowlist (../_shared/ai-config.ts) – kein stiller Standard.
 // Bedingungen 1–3 werden beim Erzeugen UND bei jedem send() erneut geprüft (ein Umschalten zur Laufzeit greift sofort; ist
 // eine Sperre aktiv, wird nichts gesendet und der Fehler NOT_SENT gemeldet). Standard bleibt der simulierte Transport.
 //
-// Anfrage (Messages API, rohes fetch, minimal): model claude-opus-5-5, max_tokens, system = Systemtext aus buildCoachPrompt,
+// Anfrage (Messages API, rohes fetch, minimal): model = AZM_AI_MODEL, max_tokens/Timeout/Effort zentral (Zweck „coach“), system = Systemtext aus buildCoachPrompt,
 // eine user-Nachricht = übriger Prompt als JSON (Aufgabe, Regeln, Ausgabevertrag, Nutzlast, ggf. Repair-Hinweis),
-// output_config.effort = "low" (Denken ist bei diesem Modell immer adaptiv aktiv und nicht abschaltbar; „low“ hält Laufzeit
+// output_config.effort (Zweck „coach“: "low"; Denken ist bei diesem Modell immer adaptiv aktiv und nicht abschaltbar; „low“ hält Laufzeit
 // und Kosten innerhalb der 20-s-Gesamtdeadline klein). Keine Sampling-Parameter (API-Version 2026-10-21 lehnt sie ab).
 // Antwort: Textblöcke zusammengefügt (Markdown-Codezaun entfernt) → als String an den Kern, der Größe, JSON und Vertrag mit
 // validateAiResponse prüft (Antwort = untrusted data). stop_reason "refusal" → Fehler REFUSAL (kein automatischer Neuversuch).
-// AbortSignal des Kerns (Gesamtdeadline) wird an fetch durchgereicht.
+// AbortSignal des Kerns (Gesamtdeadline) wird – kombiniert mit dem zentralen Timeout – an fetch durchgereicht.
+// Fehler: HTTP-Status → AI_RATE_LIMITED | AI_UNAVAILABLE | AI_AUTH | AI_BAD_REQUEST (../_shared/ai-config.ts), Abbruch → TIMEOUT,
+// Netzwerk → NETWORK. Je Antwort ein Protokollwert (Tokens, Kostenschätzung) über o.log – ohne Inhalte.
 // Datenschutz: keinerlei Protokollierung von Prompt, Antwort oder Schlüssel; Fehler tragen nur Codes (z. B. HTTP_429).
 
-export const ANTHROPIC_MODEL = "claude-opus-5-5";
+import { aiErrorFromStatus, aiLogEntry, readAiConfig } from "../_shared/ai-config.ts";
+import type { AiConfig } from "../_shared/ai-config.ts";
+
 export const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 export const ANTHROPIC_VERSION = "2026-10-21";
-export const ANTHROPIC_TRANSPORT_LIMITS = Object.freeze({ maxTokens: 2048, maxResponseBytes: 262_144, effort: "low" });
+export const ANTHROPIC_TRANSPORT_LIMITS = Object.freeze({ maxResponseBytes: 262_144 });
 
 export type EnvLike = { get(key: string): string | undefined };
 export type FetchLike = (input: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<Response>;
 export type CoachPrompt = { system: string; task: string; locale?: string; immutableRules?: unknown; outputContract?: unknown; payload?: unknown; repair?: unknown; version?: string };
 export type CoachTransport = { kind: string; send: (r: { requestKey: string; prompt: CoachPrompt; signal: AbortSignal }) => Promise<unknown> };
-export type GateResult = { ok: true; key: string } | { ok: false; code: "AI_CALLS_DISABLED" | "REAL_TRANSPORT_NOT_ENABLED" | "API_KEY_MISSING" };
+export type GateResult = { ok: true; key: string; cfg: AiConfig }
+  | { ok: false; code: "AI_CALLS_DISABLED" | "REAL_TRANSPORT_NOT_ENABLED" | "API_KEY_MISSING" | "AI_MODEL_NOT_CONFIGURED" | "AI_MODEL_NOT_ALLOWED" | "AI_PURPOSE_UNKNOWN" | "AI_PRICE_INVALID" };
 
 /** Fehler mit Code (der Kern ordnet TIMEOUT/NOT_SENT zu, alles andere gilt als unsicher gesendet). */
 function transportError(code: string): Error & { code: string } {
@@ -39,18 +45,20 @@ export function realTransportGate(env: EnvLike, aiCallsEnabled: boolean): GateRe
   if (env.get("AI_COACH_REAL_TRANSPORT") !== "true") return { ok: false, code: "REAL_TRANSPORT_NOT_ENABLED" };
   const key = env.get("ANTHROPIC_API_KEY");
   if (typeof key !== "string" || key.trim() === "") return { ok: false, code: "API_KEY_MISSING" };
-  return { ok: true, key };
+  const cfg = readAiConfig(env, "coach");
+  if (!cfg.ok) return { ok: false, code: cfg.code };
+  return { ok: true, key, cfg };
 }
 
 /** Request-Body (ohne Schlüssel) aus dem Coach-Prompt. Exportiert für Tests. */
-export function buildAnthropicRequest(prompt: CoachPrompt, maxTokens: number = ANTHROPIC_TRANSPORT_LIMITS.maxTokens) {
+export function buildAnthropicRequest(prompt: CoachPrompt, cfg: Pick<AiConfig, "model" | "maxTokens" | "effort">) {
   const { system, version: _v, ...rest } = prompt;
   return {
-    model: ANTHROPIC_MODEL,
-    max_tokens: maxTokens,
+    model: cfg.model,
+    max_tokens: cfg.maxTokens,
     system: String(system ?? ""),
     messages: [{ role: "user", content: JSON.stringify(rest) }],
-    output_config: { effort: ANTHROPIC_TRANSPORT_LIMITS.effort },
+    output_config: { effort: cfg.effort },
   };
 }
 
@@ -70,12 +78,15 @@ export function extractAnthropicText(msg: unknown): string {
  * Echten Transport erzeugen. Liefert {ok:false, code}, solange eine Sperre aktiv ist (dann bleibt der Aufrufer beim simulierten
  * Transport). fetchImpl nur für Tests injizierbar.
  */
-export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled: boolean; fetchImpl?: FetchLike; maxTokens?: number }):
+export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled: boolean; fetchImpl?: FetchLike; log?: (entry: unknown) => void; now?: () => number }):
   { ok: true; transport: CoachTransport } | { ok: false; code: string } {
   const g0 = realTransportGate(o.env, o.aiCallsEnabled);
   if (!g0.ok) return { ok: false, code: g0.code };
   const doFetch: FetchLike = o.fetchImpl ?? ((input, init) => fetch(input, init));
-  const maxTokens = Number.isSafeInteger(o.maxTokens) && (o.maxTokens as number) > 0 ? (o.maxTokens as number) : ANTHROPIC_TRANSPORT_LIMITS.maxTokens;
+  const now = o.now ?? (() => Date.now());
+  const log = (cfg: AiConfig, code: string, t0: number, usage?: unknown) => {
+    try { o.log?.(aiLogEntry({ fn: "ai-coach", cfg, usage, code, ms: now() - t0 })); } catch { /* Protokoll darf nie stören */ }
+  };
   const transport: CoachTransport = {
     kind: "anthropic",
     async send(r) {
@@ -84,21 +95,28 @@ export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled:
       if (!g.ok) throw transportError("NOT_SENT");
       if (!r || !r.prompt || typeof r.prompt !== "object" || !(r.signal instanceof AbortSignal)) throw transportError("NOT_SENT");
       if (r.signal.aborted) throw transportError("NOT_SENT");
-      const body = JSON.stringify(buildAnthropicRequest(r.prompt, maxTokens));
+      const body = JSON.stringify(buildAnthropicRequest(r.prompt, g.cfg));
+      // Gesamtdeadline des Kerns UND zentrales Timeout je Zweck.
+      const signal = AbortSignal.any([r.signal, AbortSignal.timeout(g.cfg.timeoutMs)]);
+      const t0 = now();
       let res: Response;
       try {
         res = await doFetch(ANTHROPIC_URL, {
           method: "POST",
           headers: { "content-type": "application/json", "x-api-key": g.key, "anthropic-version": ANTHROPIC_VERSION },
           body,
-          signal: r.signal,
+          signal,
         });
       } catch {
-        throw transportError(r.signal.aborted ? "TIMEOUT" : "NETWORK");
+        const code = signal.aborted ? "TIMEOUT" : "NETWORK";
+        log(g.cfg, code, t0);
+        throw transportError(code);
       }
       if (!res.ok) {
         await res.body?.cancel().catch(() => {});
-        throw transportError(`HTTP_${res.status}`);
+        const code = aiErrorFromStatus(res.status);
+        log(g.cfg, code, t0);
+        throw transportError(code);
       }
       const declared = Number(res.headers.get("content-length"));
       if (Number.isFinite(declared) && declared > ANTHROPIC_TRANSPORT_LIMITS.maxResponseBytes) {
@@ -109,7 +127,7 @@ export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled:
       try {
         text = await res.text();
       } catch {
-        throw transportError(r.signal.aborted ? "TIMEOUT" : "NETWORK");
+        throw transportError(signal.aborted ? "TIMEOUT" : "NETWORK");
       }
       if (new TextEncoder().encode(text).length > ANTHROPIC_TRANSPORT_LIMITS.maxResponseBytes) throw transportError("RESPONSE_TOO_LARGE");
       let msg: unknown;
@@ -118,6 +136,8 @@ export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled:
       } catch {
         throw transportError("RESPONSE_SHAPE");
       }
+      // deno-lint-ignore no-explicit-any
+      log(g.cfg, (msg as any)?.stop_reason === "refusal" ? "REFUSAL" : "OK", t0, (msg as any)?.usage);
       return extractAnthropicText(msg);
     },
   };
@@ -125,7 +145,7 @@ export function createAnthropicCoachTransport(o: { env: EnvLike; aiCallsEnabled:
 }
 
 /** Auswahl für index.ts: echter Transport nur bei offener Sperre, sonst (Standard) der simulierte. */
-export function selectCoachTransport(o: { env: EnvLike; aiCallsEnabled: boolean; simulated: () => CoachTransport; fetchImpl?: FetchLike }): CoachTransport {
-  const real = createAnthropicCoachTransport({ env: o.env, aiCallsEnabled: o.aiCallsEnabled, fetchImpl: o.fetchImpl });
+export function selectCoachTransport(o: { env: EnvLike; aiCallsEnabled: boolean; simulated: () => CoachTransport; fetchImpl?: FetchLike; log?: (entry: unknown) => void }): CoachTransport {
+  const real = createAnthropicCoachTransport({ env: o.env, aiCallsEnabled: o.aiCallsEnabled, fetchImpl: o.fetchImpl, log: o.log });
   return real.ok ? real.transport : o.simulated();
 }

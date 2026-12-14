@@ -128,7 +128,11 @@ export async function handleLink() {
   load(true);
 }
 
+// Release 2.0: Doppeltipp erzeugt keinen zweiten Teilen-Dialog bzw. keine zweite Nachricht (eine Aktion zur Zeit).
+let inviting = false;
 async function invite() {
+  if (inviting) return;
+  inviting = true;
   try {
     const { data, error } = await C.client.rpc('my_buddy_code', { renew: false });
     if (error) throw error;
@@ -139,18 +143,25 @@ async function invite() {
     toast('Link kopiert, schick ihn deinem Kumpel');
   } catch (e) {
     toast('Buddy-Link konnte nicht erstellt werden.');
-  }
+  } finally { inviting = false; }
 }
 
 // ---------- motivieren ----------
+let sending = false;
 async function send(b, kind) {
-  const { data, error } = await C.client.functions.invoke('push', { body: { action: 'buddy', to: b.id, kind } });
-  if (error) {
-    let msg = 'Konnte nicht gesendet werden.';
-    try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
-    return toast(msg);
-  }
-  toast(data && data.pushed ? `An ${b.name} gesendet` : `Gesendet. ${b.name} sieht es beim nächsten Öffnen.`);
+  if (sending) return;
+  sending = true;
+  try {
+    const { data, error } = await C.client.functions.invoke('push', { body: { action: 'buddy', to: b.id, kind } });
+    if (error) {
+      let msg = 'Konnte nicht gesendet werden.';
+      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) { /* ignorieren */ }
+      return toast(msg);
+    }
+    toast(data && data.pushed ? `An ${b.name} gesendet` : `Gesendet. ${b.name} sieht es beim nächsten Öffnen.`);
+  } catch (e) {
+    toast('Konnte nicht gesendet werden.');
+  } finally { sending = false; }
 }
 
 async function dismiss(m) {
@@ -206,10 +217,10 @@ export async function enablePush() {
     toast('Benachrichtigungen sind an 🔔');
     rerender();
   } catch (e) {
+    // Release 2.0: verständliche Meldung zuerst; technische Angaben nur klein darunter (für den Support).
     openSheet('Hat nicht geklappt', h('div', { class: 'stack' },
-      h('p', {}, `Schritt: ${step}`),
-      h('p', { class: 'small muted' }, `Fehler: ${(e && e.message) || e}`),
-      h('p', { class: 'small' }, 'Schick mir gern einen Screenshot davon.')));
+      h('p', {}, 'Benachrichtigungen konnten nicht eingeschaltet werden. Bitte versuch es später noch einmal.'),
+      h('p', { class: 'small muted' }, `Technische Info: ${step} – ${(e && e.message) || e}`)));
   }
 }
 

@@ -40,9 +40,11 @@ export function moduleGraph(entries, root = ROOT) {
 /** FILES-Liste aus sw.js lesen (ohne Ausführung). */
 export function currentSwFiles(root = ROOT) {
   const src = readFileSync(join(root, 'sw.js'), 'utf8');
-  const m = src.match(/const FILES = \[([\s\S]*?)\];/);
   const version = (src.match(/const VERSION = '([^']+)'/) || [])[1] || null;
-  return { version, files: m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [] };
+  const pick = (name) => { const m = src.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`)); return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : null; };
+  // Release 2.0: nach der Aktivierung (scripts/release-activate.mjs) hat sw.js die Listen REQUIRED + OPTIONAL statt FILES.
+  const files = pick('FILES') || [...(pick('REQUIRED') || []), ...(pick('OPTIONAL') || [])];
+  return { version, files, generated: /ERZEUGT von scripts\/build-sw-release\.mjs/.test(src) };
 }
 
 export function buildProposal(root = ROOT) {
@@ -54,7 +56,8 @@ export function buildProposal(root = ROOT) {
   const modules = g.modules.filter((f) => !SERVER_ONLY.includes(f));
   const files = [...assets, ...modules];
   return {
-    note: 'Vorbereitet in P7, NICHT aktiv. sw.js bleibt unverändert (VERSION ' + sw.version + ') bis zur Release-Freigabe.',
+    note: sw.generated ? 'AKTIV: sw.js ist der erzeugte Release-Service-Worker (VERSION ' + sw.version + ').'
+      : 'Vorbereitet in P7, NICHT aktiv. sw.js bleibt unverändert (VERSION ' + sw.version + ') bis zur Release-Freigabe.',
     currentVersion: sw.version,
     files,
     addedVsCurrent: modules.filter((f) => !sw.files.includes(f)),

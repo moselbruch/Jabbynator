@@ -302,8 +302,28 @@ await appScenario(id(15, 'C-163 Ausschlüsse: 👎 „Schmerzen“ geht als excl
     await reload(); await planner(page);
     const b = page.locator('[data-code="AZM_PLANNER_BLOCKED"]');
     assert.equal(await b.getAttribute('data-reason'), 'EXCLUSIONS_UNRESOLVED');
-    assert.ok((await b.innerText()).includes('Meine Spezialübung'));
+    assert.equal(await page.locator('[data-unresolved-name="Meine Spezialübung"]').count(), 1, 'Name sichtbar und auflösbar');
     assert.ok(await page.locator('[data-action="azm-generate"]').isDisabled());
+    // C-174: Nutzer ordnet zu → Übung (+ Familie) ausgeschlossen, Planer wieder frei; kein stilles Ignorieren.
+    await page.locator('[data-unresolved-name="Meine Spezialübung"] [data-action="azm-exclusion-resolve"]').click();
+    await page.waitForSelector('[data-dialog="azm-exclusion"]');
+    await sheet.locator('[data-f="search"]').fill('Bankdr');
+    await sheet.locator('[data-exercise-id]').first().waitFor();
+    const picked = await sheet.locator('[data-exercise-id]').first().getAttribute('data-exercise-id');
+    await sheet.locator('[data-exercise-id]').first().click();
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"]').count(), 0);
+    assert.equal(await ex.getAttribute('data-unresolved'), '0');
+    assert.ok((await ex.getAttribute('data-excluded')).split(',').includes(`sim.${picked}`));
+    assert.equal((await stored()).azmEngine.exclusionResolutions['meine spezialübung'].exerciseId, picked);
+    // „ändern“ hebt die Zuordnung auf → wieder gesperrt; „Kommt im Katalog nicht vor“ (nur diese Katalogversion) gibt frei.
+    await page.locator('[data-resolved-name="Meine Spezialübung"] [data-action="azm-exclusion-reset"]').click();
+    await page.waitForSelector('[data-code="AZM_PLANNER_BLOCKED"]');
+    await page.locator('[data-action="azm-exclusion-resolve"]').click();
+    await sheet.locator('[data-action="azm-exclusion-none"]').click();
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"]').count(), 0);
+    assert.equal((await stored()).azmEngine.exclusionResolutions['meine spezialübung'].notInCatalog, true);
   }, TEST);
 
 await appScenario(id(16, 'C-163 Vorher-Check-in im Training: Angaben → Engine-Einschätzung (stark müde → keine Steigerung), gespeichert als phase pre'), baseState(), '#/training', async ({ page, sheet, stored }) => {
@@ -333,7 +353,8 @@ await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expo
   assert.equal(st.exposures.length, 1);
   const x = st.exposures[0];
   assert.equal(x.sessionId, 'app-a7'); assert.equal(x.protocol.exerciseId, 'sim.hack_squat_machine'); assert.equal(x.source, 'app_session');
-  assert.deepEqual(x.sets.map((t) => [t.load, t.reps, t.rir, 'rirConfidence' in t, t.technique, t.pain]), [[80, 10, null, false, 'unsure', 'unknown'], [80, 9, null, false, 'unsure', 'unknown']]);
+  // C-174: Muskelversagen erfasst die App nicht → null (unbekannt), nicht „nein“.
+  assert.deepEqual(x.sets.map((t) => [t.load, t.reps, t.rir, 'rirConfidence' in t, t.technique, t.pain, t.failure]), [[80, 10, null, false, 'unsure', 'unknown', null], [80, 9, null, false, 'unsure', 'unknown', null]]);
   assert.ok(x.startedAt < x.endedAt);
   await page.evaluate(async () => (await import('/js/ui.js')).closeSheet()); // Zusammenfassung schließen
   await go('#/training');
@@ -354,7 +375,7 @@ await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expo
   assert.equal((await stored()).azmEngine.exposures.length, 1, 'idempotent');
 }, TEST);
 
-await appScenario(id(18, 'C-163 Deload erreichbar: Leistungsrückgang + Post-Check-ins an zwei Tagen → Vorschlag → Bestätigung → kind deload; „Entlastung beenden“ → kind reentry, regulärer Plan'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
+await appScenario(id(18, 'C-163 Deload erreichbar: Leistungsrückgang + Post-Check-ins an zwei Tagen → Vorschlag → Bestätigung → kind deload; „Entlastung beenden“ → kind phase_end (C-174), regulärer Plan'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
   await generate(page, sheet, '1');
   const now = nowMinus(5 * 60e3);
   await logExposure(page, sheet, 0, dayAgo(4), 60, { reps: 12 });
@@ -378,25 +399,29 @@ await appScenario(id(18, 'C-163 Deload erreichbar: Leistungsrückgang + Post-Che
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '2');
   await page.waitForSelector('[data-code="AZM_DELOAD_ACTIVE"]');
   let st = (await stored()).azmEngine;
-  assert.equal(st.history.at(-1).kind, 'deload'); assert.equal(st.plan.phase, 'deload'); assert.equal(st.plan.basePlan.sessions.length, 3);
+  assert.equal(st.history.at(-1).kind, 'deload'); assert.equal(st.plan.phase, 'deload'); assert.equal(st.plan.phaseRestore.sessions.length, 3);
+  // C-174: kein vollständiger Regulärplan im Deload-Plan (nur überlagerte Ausgangswerte).
+  assert.ok(!st.plan.basePlan); assert.ok(!('alternatives' in st.plan.phaseRestore.sessions[0].exercises[0]) && !('load' in st.plan.phaseRestore.sessions[0].exercises[0]));
   assert.deepEqual(st.plan.consumedSessionIds.slice().sort(), [`azm-s0-${dayAgo(2)}`, `azm-s0-${now.day}`].sort());
   const setsOf = (p) => p.sessions.reduce((n, s) => n + s.exercises.reduce((m, e) => m + e.sets, 0), 0);
-  const regularSets = setsOf(st.plan.basePlan);
+  const regularSets = st.plan.phaseRestore.sessions.reduce((n, s) => n + s.exercises.reduce((m, e) => m + e.sets, 0), 0);
   assert.ok(setsOf(st.plan) < regularSets);
   await page.click('[data-action="azm-deload-end-open"]');
   await page.waitForSelector('[data-dialog="azm-deload-end"]');
   await sheet.locator('[data-action="azm-deload-end-accept"]').click();
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '3');
   st = (await stored()).azmEngine;
-  assert.deepEqual(st.history.map((x) => x.kind), ['generate', 'deload', 'reentry']);
-  assert.ok(!st.plan.phase); assert.equal(st.plan.phaseEnded, 'deload'); assert.ok(!st.plan.basePlan);
+  // C-174: Phasenende als eigene Art (an den Server als „reentry“); Lasten bleiben „prüfen“ (keine automatische Rückkehr).
+  assert.deepEqual(st.history.map((x) => x.kind), ['generate', 'deload', 'phase_end']);
+  assert.ok(!st.plan.phase); assert.equal(st.plan.phaseEnded, 'deload'); assert.ok(!st.plan.basePlan); assert.ok(!st.plan.phaseRestore);
+  assert.ok(st.plan.sessions.every((s) => s.exercises.every((e) => e.load.mode === 'review')));
   assert.equal(setsOf(st.plan), regularSets, 'regulärer Ausgangsplan wiederhergestellt');
   assert.equal(await page.locator('[data-code="AZM_DELOAD_OFFER"]').count(), 0, 'verbrauchte Einheiten lösen keinen neuen Vorschlag aus');
   assert.ok((await page.locator('[data-code="AZM_PLAN"]').innerText()).includes('Zurück zum regulären Plan'));
 }, TEST);
 
 const old = (d) => ({ id: `o${d}`, start: Date.now() - d * 864e5, end: Date.now() - d * 864e5 + 3600e3, dayId: 'd1', entries: [{ id: `oe${d}`, exId: 'bp', targets: [10], sets: [{ w: 60, r: 10, done: true }] }] });
-await appScenario(id(19, 'C-163 Wiedereinstieg nach > 28 Tagen: erst nach Bereitschaft → kind reentry; „Wiedereinstieg abschließen“ → regulärer Plan'), baseState({ sessions: [old(45), old(40)] }), '#/training', async ({ page, sheet, stored }) => {
+await appScenario(id(19, 'C-163 Wiedereinstieg nach > 28 Tagen: erst nach Bereitschaft → kind reentry; „Wiedereinstieg abschließen“ → kind phase_end, regulärer Plan'), baseState({ sessions: [old(45), old(40)] }), '#/training', async ({ page, sheet, stored }) => {
   await generate(page, sheet, '1');
   assert.equal(await page.locator('[data-code="AZM_REENTRY_BLOCKED"]').count(), 1);
   await page.click('[data-action="azm-ready"]');
@@ -412,8 +437,9 @@ await appScenario(id(19, 'C-163 Wiedereinstieg nach > 28 Tagen: erst nach Bereit
   await sheet.locator('[data-action="azm-reentry-end-accept"]').click();
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '3');
   st = (await stored()).azmEngine;
-  assert.deepEqual(st.history.map((x) => x.kind), ['generate', 'reentry', 'reentry']);
+  assert.deepEqual(st.history.map((x) => x.kind), ['generate', 'reentry', 'phase_end']);
   assert.ok(!st.plan.phase); assert.equal(st.plan.phaseEnded, 'reentry');
+  assert.ok(st.plan.sessions.every((s) => s.exercises.every((e) => e.load.mode === 'calibrate')), 'keine automatische Rückkehr zur alten Last');
 }, TEST);
 
 /** Cardio-Einheit über die Oberfläche erfassen. */

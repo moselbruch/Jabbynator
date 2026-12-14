@@ -441,3 +441,16 @@ test('N1-AI-05 Gate nach Verbuchung vor Rückgabe: Safety geändert → Ergebnis
   assert.equal(r.code, 'BINDING_CHANGED_DISCARD'); assert.equal(r.gate, 'SAFETY_REVISION_CHANGED'); assert.equal(r.result, undefined);
   assert.equal(h.transport.sent.length, 1); assert.equal(h.db.row(KEY).outcome, 'OK'); assert.equal(r.attemptsCounted, 1);
 });
+
+test('REL-AI-02 Anbieterfehler (429/5xx/Auth/Anfrage/Ablehnung) → definierter Code, Versuch verbucht, kein Repair/Neuversuch', async () => {
+  const cases = { AI_RATE_LIMITED: 'AI_RATE_LIMITED', AI_UNAVAILABLE: 'AI_UNAVAILABLE', AI_AUTH: 'AI_AUTH', AI_BAD_REQUEST: 'AI_BAD_REQUEST', REFUSAL: 'AI_REFUSED' };
+  for (const [code, expected] of Object.entries(cases)) {
+    const h = setup({ script: [() => { throw Object.assign(new Error(code), { code }); }] });
+    const r = await h.run(explainBody());
+    assert.equal(r.code, expected, code); assert.equal(r.attemptsCounted, 1); assert.equal(h.transport.sent.length, 1);
+    assert.equal(h.db.row(KEY).state, 'committed'); assert.equal(h.db.row(KEY).outcome, code); assert.equal(r.engineResultStands, true);
+  }
+  // unbekannter Code bleibt unsicher (Netzwerk)
+  const h = setup({ script: [() => { throw Object.assign(new Error('x'), { code: 'HTTP_418' }); }] });
+  assert.equal((await h.run(explainBody())).code, 'AI_NETWORK_UNCERTAIN');
+});

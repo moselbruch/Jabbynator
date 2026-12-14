@@ -207,3 +207,22 @@ test('N1-INT-01 Serverseitige Planvalidierung (plan_commit): Ablehnung wird unve
   reject = false;
   assert.equal((await h.integ.commitPlan(p)).code, 'APPLIED');
 });
+
+test('AZM20-INT-01 C-174: Phasenende als eigene Art „phase_end“ – lokal sichtbar, an den Server als „reentry“; Zuordnungen von Ausschlüssen bleiben erhalten', async () => {
+  const server = fakeServer();
+  const calls = [];
+  const orig = server.rpc;
+  server.rpc = async (name, a) => { if (name === 'plan_commit') calls.push(a.p_kind); return orig(name, a); };
+  const h = setup({ server });
+  const g = await h.integ.gateState();
+  const r = await h.integ.commitPlan(h.integ.propose('phase_end', plan(), g));
+  assert.equal(r.applied, true);
+  assert.deepEqual(calls, ['reentry'], 'Server kennt die Art (noch) nicht – Migration offen');
+  assert.equal(h.state.history.at(-1).kind, 'phase_end'); assert.equal(h.state.history.at(-1).serverKind, 'reentry');
+  // Store: Zuordnungen nicht auflösbarer Ausschlussnamen überleben Normalisierung und Zusammenführung (jüngere gewinnt).
+  const a = normalizeEngineState({ exclusionResolutions: { x: { exerciseId: 'a', at: 1 }, y: { notInCatalog: true, at: 5 }, bad: 3 } });
+  assert.deepEqual(Object.keys(a.exclusionResolutions), ['x', 'y']);
+  const m = mergeEngineState(a, { exclusionResolutions: { x: { exerciseId: 'b', at: 2 } } });
+  assert.equal(m.exclusionResolutions.x.exerciseId, 'b'); assert.equal(m.exclusionResolutions.y.notInCatalog, true);
+  assert.equal('exclusionResolutions' in normalizeEngineState({}), false);
+});

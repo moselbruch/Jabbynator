@@ -40,11 +40,13 @@ const GOAL_LABEL_T = { hypertrophy: 'Muskelaufbau', max_strength: 'Kraft', gener
 const GOAL_LABEL_N = { gain: 'Muskeln aufbauen', keep: 'Gewicht halten', lose: 'Abnehmen' };
 
 /** Modulzustand (flüchtig). @type {any} */
-const U = { rerender: () => {}, goal: null, msg: null, busy: false };
+const U = { rerender: () => {}, goal: null, tgoal: null, ngoal: null, msg: null, busy: false };
 
 /** @param {{ rerender: () => void }} o */
 export function init(o) {
   U.rerender = o && typeof o.rerender === 'function' ? o.rerender : U.rerender;
+  // Dialoge der Trainingsengine (Check-in, Ausdauer, Phasenende) zeichnen auch ohne AZM_ENGINE_UI neu.
+  EUI.ensureRerender(() => U.rerender());
   // Die bestehenden Module (azm-engine-ui, nutrition-engine-ui) behalten ihre eigene Initialisierung durch app.js/nutrition.js;
   // der Coach zeichnet nach jeder Übernahme selbst neu.
 }
@@ -83,7 +85,12 @@ function model() {
   const fallback = /** @type {any} */ (CO.inferGoal(req.goal, null));
   const coachGoal = U.goal || (inferred.ok ? inferred.coachGoal : fallback.ok ? fallback.coachGoal : 'general_fitness');
   // Ohne neue Wahl gelten die gespeicherten Einzelziele (inferGoal hat sie bereits gegen das Coach-Ziel geprüft).
-  const goal = /** @type {any} */ (!U.goal && inferred.ok ? inferred : CO.resolveGoal(coachGoal));
+  // Feinauswahl (Trainingsschwerpunkt/Ernährung) nur innerhalb der zum Coach-Ziel erlaubten Werte (GOAL_MAP, H_DEV).
+  const ov = { ...(U.tgoal ? { trainingGoal: U.tgoal } : {}), ...(U.ngoal ? { nutritionGoal: U.ngoal } : {}) };
+  const sel = /** @type {any} */ (!U.goal && !U.tgoal && !U.ngoal && inferred.ok ? inferred : CO.resolveGoal(coachGoal, ov));
+  // Unzulässige Feinauswahl: sichtbarer Grund, Übersicht mit dem Standard des Coach-Ziels (nichts gespeichert).
+  const goalInvalid = sel.ok ? null : sel;
+  const goal = /** @type {any} */ (sel.ok ? sel : CO.resolveGoal(coachGoal));
   const storedConsistent = inferred.ok === true;
   const preview = !storedConsistent || goal.nutritionGoal !== ns.goal || goal.trainingGoal !== req.goal;
   // Ernährungs-Eingabe exakt wie im Essen-Tab (gleiche gespeicherte Einstellungen; Safety-Entscheidung des App-Gates).
@@ -116,10 +123,10 @@ function model() {
   const rec = /** @type {any} */ (CO.recommend({
     goal, stored: { trainingGoal: req.goal, nutritionGoal: ns.goal },
     safety: { trainingBlocked: !!notice, nutritionBlocked: access.blocked === true, nutritionCode: access.code },
-    week, progress, training: { plan, planVersion: eng.planVersion, safetyRevision: eng.safetyRevision },
+    week, progress, training: { plan, planVersion: eng.planVersion, safetyRevision: eng.safetyRevision, phaseDays: plan ? EUI.phaseDays(plan) : null },
     progressions: progressions.map((/** @type {any} */ p) => ({ exerciseId: p.exerciseId, name: p.name, decision: p.decision })), currentTargets: t,
   }));
-  return { eng, req, ns, access, notice, asOf, goal, coachGoal, inferred, storedConsistent, preview, week, current, progress, progressions, rec, today, intake };
+  return { eng, req, ns, access, notice, asOf, goal, goalInvalid, coachGoal, inferred, storedConsistent, preview, week, current, progress, progressions, rec, today, intake };
 }
 
 // ───────────────────────── Start: Karte ─────────────────────────
@@ -155,7 +162,10 @@ function coachView(m) {
     h('div', { class: 'top' }, h('a', { class: 'btn ghost', href: '#/' }, '‹ Start'), h('h1', {}, 'Coach')),
     h('div', { class: 'light-banner small', 'data-code': 'N2_BANNER' }, N2_BANNER));
   if (U.msg) { page.append(h('p', { class: U.msg.kind === 'ok' ? 'note' : 'warnbox', 'data-n2-msg': U.msg.code }, U.msg.text)); U.msg = null; }
-  page.append(goalCard(m), proposalsCard(m), todayCard(m), weekCard(m), jointProgressCard(m), rulesCard());
+  // Rückmeldungen der Engine-Dialoge (nicht während einer laufenden Übernahme – die liest apply() selbst).
+  const em = U.busy ? null : EUI.takeMessage('coach');
+  if (em) page.append(h('p', { class: em.kind === 'ok' ? 'note' : 'warnbox', 'data-n2-msg': em.code || '' }, em.text));
+  page.append(goalCard(m), proposalsCard(m), logCard(m), todayCard(m), weekCard(m), jointProgressCard(m), rulesCard());
   return page;
 }
 
@@ -164,13 +174,35 @@ function goalCard(m) {
   const c = h('div', { class: 'card stack', 'data-code': 'N2_GOAL', 'data-goal': m.coachGoal, 'data-preview': m.preview ? '1' : '0' },
     h('h2', {}, 'Gemeinsames Ziel'),
     h('div', { class: 'chips' }, CO.COACH_GOALS.map((g) => h('button', { class: `chip ${g === m.coachGoal ? 'sel' : ''}`, 'data-coach-goal': g,
-      onclick: () => { U.goal = g; U.rerender(); } }, /** @type {any} */ (CO.GOAL_MAP)[g].label))),
-    h('div', { class: 'list-row small' }, h('span', { class: 'grow' }, 'Training'), h('span', { 'data-n2-tgoal': m.goal.trainingGoal }, GOAL_LABEL_T[m.goal.trainingGoal] || m.goal.trainingGoal)),
-    h('div', { class: 'list-row small' }, h('span', { class: 'grow' }, 'Ernährung'), h('span', { 'data-n2-ngoal': m.goal.nutritionGoal }, GOAL_LABEL_N[m.goal.nutritionGoal] || m.goal.nutritionGoal)));
+      onclick: () => { U.goal = g; U.tgoal = null; U.ngoal = null; U.rerender(); } }, /** @type {any} */ (CO.GOAL_MAP)[g].label))),
+    goalDetail(m, 'training'), goalDetail(m, 'nutrition'));
+  if (m.goalInvalid) c.append(h('p', { class: 'warnbox small', 'data-code': 'N2_GOAL_INVALID', 'data-reason': m.goalInvalid.code }, m.goalInvalid.text || 'Diese Kombination ist nicht möglich.'));
   if (!m.storedConsistent) c.append(h('p', { class: 'warnbox small', 'data-code': 'N2_GOALS_INCONSISTENT' }, m.inferred.text));
   if (m.preview) c.append(h('p', { class: 'small muted', 'data-code': 'N2_GOAL_PREVIEW' }, `Gespeichert: Training „${GOAL_LABEL_T[m.req.goal] || m.req.goal}“, Ernährung „${GOAL_LABEL_N[m.ns.goal] || m.ns.goal}“. Die Übersicht zeigt eine Vorschau mit dem gewählten Ziel; übernommen wird erst über den Vorschlag unten.`));
-  else c.append(h('p', { class: 'small muted' }, 'Vorbelegt aus deinen gespeicherten Einstellungen (Training und Ernährung) – keine doppelte Eingabe.'));
+  else c.append(h('p', { class: 'small muted' }, `Vorbelegt aus deinen gespeicherten Angaben – keine doppelte Eingabe. Ernährung: ${m.ns.goalSource === 'profile' ? 'Bedarfsrechner' : 'Ernährungsengine'}, Training: Planungsangaben im Tab Training. Eine Änderung hier gilt für beide.`));
+  // Gleiche Datengrundlage wie der Essen-Tab: Gewicht aus dem Bedarfsrechner; abweichende letzte Wiegung nur als Hinweis.
+  const wb = /** @type {any} */ (NUI.weightBasis());
+  if (wb.profileKg !== null) c.append(h('div', { class: 'list-row small', 'data-n2-weight-basis': wb.differs ? 'differs' : 'ok' },
+    h('span', { class: 'grow' }, `Ernährungsziele berechnet mit ${fmt(wb.profileKg, 1)} kg${wb.differs ? ` · letzte Wiegung ${fmt(wb.lastKg, 1)} kg` : ''}`),
+    wb.differs ? h('button', { class: 'btn small', 'data-action': 'n2-weight-basis', onclick: () => NUI.openQuestionnaire() }, 'ändern') : null));
   return c;
+}
+
+/**
+ * Eine Zeile je Bereich: gewählter Wert und – wenn das Coach-Ziel mehrere zulässt – Auswahl. Gespeichert wird nur über den
+ * Vorschlag „Gemeinsames Ziel übernehmen“ (Training: Planungsanfrage; Ernährung: Bedarfsrechner-Profil = gleiche Quelle wie Essen-Tab).
+ * @param {any} m @param {'training'|'nutrition'} area
+ */
+function goalDetail(m, area) {
+  const map = /** @type {any} */ (CO.GOAL_MAP)[m.coachGoal];
+  const opts = map ? (area === 'training' ? map.training : map.nutrition) : [];
+  const labels = area === 'training' ? GOAL_LABEL_T : GOAL_LABEL_N;
+  const cur = area === 'training' ? m.goal.trainingGoal : m.goal.nutritionGoal;
+  const row = h('div', { class: 'list-row small' }, h('span', { class: 'grow' }, area === 'training' ? 'Training' : 'Ernährung'),
+    h('span', area === 'training' ? { 'data-n2-tgoal': cur || '' } : { 'data-n2-ngoal': cur || '' }, labels[cur] || cur || '–'));
+  if (opts.length < 2) return row;
+  return h('div', { class: 'stack' }, row, h('div', { class: 'chips', 'data-n2-goal-detail': area }, opts.map((/** @type {string} */ g) => h('button', { class: `chip ${g === cur ? 'sel' : ''}`, 'data-goal-option': g,
+    onclick: () => { if (!U.goal) U.goal = m.coachGoal; if (area === 'training') U.tgoal = g; else U.ngoal = g; U.rerender(); } }, labels[g] || g))));
 }
 
 /** @param {any} m @param {any} d */
@@ -268,6 +300,44 @@ function jointProgressCard(m) {
   return c;
 }
 
+// ───────────────────────── Erfassen (C-150): bestehende Dialoge der Trainingsengine ─────────────────────────
+/**
+ * Bedienwege im Coach: Check-in nach der Einheit, Ausdauer erfassen, reduzierte Phase beenden. Es sind dieselben Dialoge und
+ * Speicherwege wie im Tab Training (azm-engine-ui); Planänderungen nur nach Bestätigung über commitPlan. Ohne Engine-Plan: Hinweis.
+ * @param {any} m
+ */
+function logCard(m) {
+  const c = h('div', { class: 'card stack', 'data-code': 'N2_LOG' }, h('h2', {}, 'Erfassen'));
+  const plan = m.eng.plan && m.eng.plan.ok ? m.eng.plan : null;
+  if (m.rec.dominant === 'safety') { c.append(h('p', { class: 'small muted' }, 'Bitte zuerst die Sicherheitslage klären.')); return c; }
+  const open = /** @type {any[]} */ (EUI.openPostSessions());
+  c.append(h('div', { class: 'group-label' }, 'Nach dem Training'));
+  if (open.length) {
+    c.append(h('p', { class: 'small muted' }, 'Freiwillig, bis 24 Stunden nach dem Ende: Ermüdung, Beschwerden und Anstrengung der Einheit. Automatisch geändert wird nichts.'));
+    for (const sess of open) c.append(h('div', { class: 'list-row small', 'data-n2-post': sess.sessionId }, h('span', { class: 'grow' }, sess.label),
+      h('button', { class: 'btn small', 'data-action': 'n2-post-open', onclick: () => EUI.openPostCheckin(sess, 'coach') }, 'Einschätzen')));
+  } else c.append(h('p', { class: 'small muted', 'data-n2-post': 'none' }, 'Keine Einheit in den letzten 24 Stunden mit bekanntem Ende.'));
+  if (!plan) { c.append(h('p', { class: 'small muted' }, 'Sätze, Ausdauer und Phasen erfasst du, sobald es einen Engine-Plan gibt (Tab Training).')); return c; }
+  c.append(h('div', { class: 'list-row small' }, h('span', { class: 'grow' }, 'Krafteinheit mit Sätzen, Reserve, Schmerz und Muskelversagen'),
+    h('a', { class: 'btn small', href: '#/training', 'data-action': 'n2-log-strength' }, 'Im Training')));
+  const blocks = /** @type {any[]} */ (EUI.cardioBlocks());
+  if (blocks.length) {
+    c.append(h('div', { class: 'group-label' }, 'Ausdauer'));
+    for (const b of blocks) c.append(h('div', { class: 'list-row small', 'data-n2-cardio': b.block.blockId },
+      h('span', { class: 'grow' }, `${b.weekday === null ? 'Einheit' : DAYS[b.weekday]}: ${b.minutes ?? '–'} Min Hauptteil`),
+      h('button', { class: 'btn small', 'data-action': 'n2-cardio-log', onclick: () => EUI.openCardioLog(plan, b.block, 'coach') }, 'Erfassen')));
+    const logs = /** @type {any[]} */ (EUI.documentedCardioLogs());
+    if (logs.length) c.append(h('p', { class: 'small muted', 'data-n2-cardio-logs': String(logs.length) }, `${logs.length} Ausdauer-Einheit${logs.length === 1 ? '' : 'en'} erfasst (dokumentiert).`));
+  }
+  if (plan.phase === 'deload' || plan.phase === 'reentry') {
+    const d = EUI.phaseDays(plan);
+    c.append(h('div', { class: 'group-label' }, plan.phase === 'deload' ? 'Entlastungswoche' : 'Wiedereinstieg'),
+      h('p', { class: 'small', 'data-n2-phase': plan.phase }, `${plan.phase === 'deload' ? 'Entlastung' : 'Wiedereinstieg'} aktiv${d !== null ? ` seit ${d} Tag${d === 1 ? '' : 'en'}` : ''}.`),
+      h('button', { class: 'btn block', 'data-action': 'n2-phase-end-open', disabled: U.busy, onclick: () => EUI.openEndPhase(plan.phase, 'coach') }, plan.phase === 'deload' ? 'Entlastung beenden …' : 'Wiedereinstieg abschließen …'));
+  }
+  return c;
+}
+
 // ───────────────────────── Vorschläge ─────────────────────────
 /** @param {any} m */
 function proposalsCard(m) {
@@ -321,12 +391,17 @@ async function apply(m, p) {
     if (a.kind === 'set_goals') {
       NUI.setSettings({ goal: a.nutritionGoal, adjustment: null });
       EUI.setRequestGoal(a.trainingGoal);
-      U.goal = null;
+      U.goal = null; U.tgoal = null; U.ngoal = null;
       setMsg('ok', 'N2_GOALS_SET', 'Gemeinsames Ziel übernommen (Training und Ernährung).');
     } else if (a.kind === 'commitPlan' && a.planKind === 'deload') {
       const r = /** @type {any} */ (await EUI.acceptAdaptation('deload', p.engineResult, p.candidate, EUI.newDecisionId(), 'coach'));
       const msg = EUI.takeMessage('coach');
       if (r && r.applied) setMsg('ok', 'N2_DELOAD_APPLIED', msg ? msg.text : 'Entlastungswoche übernommen.');
+      else setMsg('block', (msg && msg.code) || 'NOT_APPLIED', msg ? msg.text : 'Nicht übernommen.');
+    } else if (a.kind === 'commitPlan' && a.planKind === 'phase_end') {
+      const r = /** @type {any} */ (await EUI.endPhase(a.phase, EUI.newDecisionId(), 'coach'));
+      const msg = EUI.takeMessage('coach');
+      if (r && r.applied) setMsg('ok', 'N2_PHASE_END_APPLIED', msg ? msg.text : 'Zurück zum regulären Plan.');
       else setMsg('block', (msg && msg.code) || 'NOT_APPLIED', msg ? msg.text : 'Nicht übernommen.');
     } else if (a.kind === 'commitPlan' && a.planKind === 'progression') {
       const pr = m.progressions.find((/** @type {any} */ x) => x.exerciseId === a.exerciseId);

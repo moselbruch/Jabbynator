@@ -370,3 +370,33 @@ test('P6-01 KI-Schnittstelle: Engine maßgeblich, nur IDs/Text, keine Zahlen/Reg
   assert.equal(n0.exerciseId, alt); assert.equal(n0.sets, e0.sets); assert.deepEqual(n0.repRange, e0.repRange); assert.equal(n0.restSec, e0.restSec); assert.equal(n0.load.mode, 'calibrate'); assert.equal(ap.requiresValidator, true);
   assert.equal(TE.AI_CALLS_ENABLED, false); assert.equal(TE.AI_INTEGRATION_RELEASED, false);
 });
+
+test('AZM20-TE-01 C-174: Muskelversagen „unbekannt“ (null) ist zulässig, zählt aber nie als Vergleich; ungültige Werte abgewiesen', () => {
+  const ok = { kind: 'work', reps: 10, load: 60, rir: 2, rirConfidence: 'medium', technique: 'confirmed', pain: 'none_confirmed', restSec: 120, failure: false };
+  assert.deepEqual(TE.validateSetLog({ ...ok, failure: null }), []);
+  assert.deepEqual(TE.validateSetLog({ ...ok, failure: 'unknown' }), ['failure']);
+  assert.deepEqual(TE.validateSetLog({ ...ok, failure: undefined }), ['failure']);
+  const proto = { exerciseId: 'e', variantVersion: 1, equipmentInstance: 'default', loadSemantics: 'total_external', unit: 'kg', sideContext: 'bilateral', protocolVersion: 'p', sets: 1, targetKind: 'reps', repMin: 8, repMax: 12, targetRir: 2, restSec: 120, orderSlot: 'a', rirMin: 2 };
+  const x = { exposureId: 'x1', performedOn: '2026-12-01', kind: 'regular', status: 'completed', revision: 1, protocol: proto, sets: [{ ...ok, failure: null }] };
+  const a = TE.assessExposure(x, proto, '2026-12-02');
+  assert.ok(a.data.includes('FAILURE_STATUS_UNKNOWN')); assert.notEqual(a.class, 'top');
+  assert.ok(!TE.assessExposure({ ...x, sets: [ok] }, proto, '2026-12-02').codes.includes('FAILURE_STATUS_UNKNOWN'));
+  assert.equal(TE.CODE_TEXT.FAILURE_STATUS_UNKNOWN, 'Angabe zum Muskelversagen fehlt.');
+});
+
+test('AZM20-TE-02 C-175: Cardio-Modalitäten in plan.cardio gegen den Katalog (unbekannt, keine Ausdauer, nicht empfehlbar, Gate)', () => {
+  const w = CC({});
+  assert.equal(w.ok, true, w.code);
+  const cardio = { preference: 'included', modality: w.modality, blocks: w.cardioBlocks };
+  assert.deepEqual(TE.validateCardioPlanModalities(cardio, SIM), { ok: true, code: 'OK' });
+  assert.equal(TE.validateCardioPlanModalities(null, SIM).ok, true);
+  assert.equal(TE.validateCardioPlanModalities({ preference: 'none', blocks: [] }, SIM).ok, true);
+  assert.equal(TE.validateCardioPlanModalities({ preference: 'none', blocks: w.cardioBlocks }, SIM).code, 'CARDIO_PLAN_INVALID');
+  assert.deepEqual(TE.validateCardioPlanModalities({ ...cardio, modality: { exerciseId: 'sim.gibt_es_nicht' } }, SIM), { ok: false, code: 'CARDIO_MODALITY_UNKNOWN', path: 'cardio.modality' });
+  const strength = SIM.exercises().find((e) => e.category === 'resistance');
+  assert.equal(TE.validateCardioPlanModalities({ ...cardio, blocks: [{ ...w.cardioBlocks[0], modalityId: strength.exerciseId }] }, SIM).code, 'CARDIO_MODALITY_NOT_CARDIO');
+  const notRec = { ...SIM, recommendable: () => false };
+  assert.equal(TE.validateCardioPlanModalities(cardio, notRec).code, 'CARDIO_MODALITY_NOT_ALLOWED');
+  const vig = { ...w.cardioBlocks[0], segments: w.cardioBlocks[0].segments.map((s) => (s.kind === 'work' ? { ...s, intensity: 'vigorous' } : s)) };
+  assert.equal(TE.validateCardioPlanModalities({ ...cardio, blocks: [vig] }, SIM).code, 'HIIT_NOT_AVAILABLE');
+});

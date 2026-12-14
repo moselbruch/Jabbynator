@@ -943,6 +943,46 @@ body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
 .pick-row { gap: 12px; align-items: center; }
 .pick-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 12px; background: #2e1d13; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--c-cream, #f7f2ea); }
 
+/* Release 2.0 – Bedienbarkeit auf dem iPhone (kein neues Design): Tippziele ≥ 44 px, kein seitliches Scrollen
+   bis 320 px Breite, Safe-Area auch im Querformat, Eingaben ≥ 16 px (sonst zoomt iOS beim Antippen). */
+.btn { min-width: 44px; }
+.btn.small, .chip { min-height: 44px; }
+.hero-link { padding: 13px 0; margin: -11px 0; }
+.row > a.small.muted[href] { display: inline-flex; align-items: center; min-height: 44px; margin: -10px 0; padding-left: 12px; }
+.water .row > button.plain { min-height: 44px; margin: -10px 0; text-align: right; }
+.list-row > a.grow { display: flex; flex-direction: column; justify-content: center; min-height: 44px; }
+.list-row > button.plain.grow { min-height: 44px; }
+input[type="checkbox"] { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--c-dark); }
+label.row.gap, label.ack { min-height: 44px; gap: 10px; }
+.compare select { font-size: 16px; }
+.top > div:first-child { min-width: 0; }
+.top h1 { overflow-wrap: anywhere; }
+.badges { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.badge { overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
+.water-btns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+.sheet-card { padding-left: max(18px, env(safe-area-inset-left, 0px)); padding-right: max(18px, env(safe-area-inset-right, 0px)); }
+#timer { left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); }
+.src-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.src-link { text-decoration: underline; font-weight: 600; display: inline-block; padding: 4px 0; }
+/* Satzzeile: Wert zwischen − und + bleibt lesbar und antippbar (vorher bei 375 px nur ~26 px, bei 320 px 0 px breit). */
+@media (max-width: 399px) {
+  .page.training { padding-left: 14px; padding-right: 14px; }
+  .entry > :not(.entry-head) { margin: 0 10px 12px; }
+  .set { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) 48px; gap: 4px; padding: 6px 4px; }
+  .check { width: 48px; }
+  .sbtn { width: 32px; }
+  .sval span { font-size: 18px; }
+}
+@media (max-width: 359px) {
+  .set { grid-template-columns: 24px minmax(0, 1fr) 48px; }
+  .set > :nth-child(1) { grid-row: 1 / span 2; }
+  .set > :nth-child(4) { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+  .sbtn { width: 44px; }
+  .badges { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .water-btns .btn { padding: 0 6px; font-size: 14px; }
+}
+
 /* P0.1c.3b.1 – Erfassung aktueller Sicherheitsangaben (nur hinter Entwicklungs-Flag sichtbar) */
 .sc-field { border: 1px solid rgba(75,46,31,.25); border-radius: 16px; padding: 12px; margin: 0; }
 .sc-q { font-weight: 600; padding: 0; float: left; width: 100%; margin: 0 0 10px; }
@@ -963,3 +1003,16 @@ body.kb-open #view { padding-bottom: calc(var(--kb, 0px) + 60px); }
 .sc-answers .sc-a[disabled] { opacity: .75; cursor: not-allowed; }
 .sc-clar { border-left: 4px solid #C8A98A; }
 [data-code="SAFETY_PROFILE_LIVE"]:focus { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+/* ==== AZM 2.0 – Coach/Engine-Ansichten mobil (Agent Coach; nur angehängt) ==== */
+/* Tippziele ≥ 44 px auch für kurze Chips (Tage, Minuten, Zahlen) und aufklappbare Abschnitte. */
+[data-code^="AZM_"] .chip, [data-code^="N1_"] .chip, [data-code^="N2_"] .chip, [data-n1] .chip, [data-n2] .chip, #sheet [data-dialog^="azm-"] .chip { min-width: 44px; min-height: 44px; justify-content: center; }
+[data-code^="AZM_"] summary, [data-code^="N1_"] summary, [data-code^="N2_"] summary, [data-n2] summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+[data-code^="AZM_"] .btn.small, [data-code^="N1_"] .btn.small, [data-code^="N2_"] .btn.small, [data-n2] .btn.small, #sheet [data-dialog^="azm-"] .btn.small { min-height: 44px; min-width: 44px; }
+/* Eingabefelder im Erfassungsdialog: zwei Spalten statt abgeschnittener Viererreihe. */
+.azm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.azm-grid .field { min-width: 0; }
+[data-dialog^="azm-"] select.text-input, [data-dialog^="azm-"] input.text-input { min-width: 0; max-width: 100%; box-sizing: border-box; }
+/* Zeilen mit Text + Knopf: Text darf umbrechen, Knopf bleibt sichtbar. */
+[data-code="N2_LOG"] .list-row .grow, [data-code="AZM_EXCLUSIONS"] .list-row .grow, [data-n1-basis] .list-row .grow, [data-n2-weight-basis] .grow { min-width: 0; overflow-wrap: anywhere; }
+[data-code="N2_LOG"] .list-row > .btn, [data-code="AZM_EXCLUSIONS"] .list-row > .btn, [data-n1-goal] > .btn, [data-azm-goal] > .btn, [data-n2-weight-basis] > .btn { flex: none; }
+/* ==== Ende AZM 2.0 Coach-Block ==== */

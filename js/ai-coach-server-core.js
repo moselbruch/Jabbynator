@@ -21,6 +21,8 @@ export const AI_COACH_SERVER_VERSION = 'ai-coach-server-0.1.0-dev';
 export const COACH_LIMITS = Object.freeze({ maxBodyBytes: 16000, maxPromptBytes: 12000, maxResponseBytes: 6000, deadlineMs: 20000, cleanupMs: 3000,
   dailyLimit: 30, adminLimit: 100, maxKeyLength: 80, status: 'H_DEV_DEFAULT_NOT_RELEASED' });
 const KEY_RE = /^[A-Za-z0-9_-]{8,80}$/;
+/** Fehlercodes des echten Transports mit eindeutiger Anbieterantwort (supabase/functions/_shared/ai-config.ts). */
+const COACH_PROVIDER_ERRORS = Object.freeze(['AI_RATE_LIMITED', 'AI_UNAVAILABLE', 'AI_AUTH', 'AI_BAD_REQUEST', 'REFUSAL']);
 const REV_RE = /^(0|[1-9][0-9]{0,17})$/;
 
 const coachEnc = (/** @type {any} */ v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v) ?? '').length;
@@ -249,7 +251,7 @@ export async function handleCoachRequest(req, deps) {
         if (remaining() <= 0) { ac.abort(); outcome = 'TIMEOUT'; raw = null; }
       } catch (e) {
         const c = /** @type {any} */ (e) && /** @type {any} */ (e).code;
-        outcome = c === 'TIMEOUT' ? 'TIMEOUT' : c === 'NOT_SENT' ? 'NOT_SENT' : 'NETWORK_UNCERTAIN';
+        outcome = c === 'TIMEOUT' ? 'TIMEOUT' : c === 'NOT_SENT' ? 'NOT_SENT' : COACH_PROVIDER_ERRORS.includes(c) ? c : 'NETWORK_UNCERTAIN';
       } finally { if (h !== null) timer.clear(h); }
     }
     const durationMs = Math.max(0, now() - t0);
@@ -278,6 +280,9 @@ export async function handleCoachRequest(req, deps) {
     }
     if (outcome === 'TIMEOUT') return done(remaining() <= 0 ? 'DEADLINE_EXCEEDED' : 'AI_TIMEOUT', { lastError });
     if (outcome === 'NOT_SENT' || outcome === 'NETWORK_UNCERTAIN') return done('AI_NETWORK_UNCERTAIN', { lastError }); // kein automatischer Neuversuch
+    // Release: eindeutige Antwort des Anbieters (429, 5xx, Auth, Anfragefehler, Ablehnung) → definierter Code, kein Neuversuch.
+    // Der Versuch bleibt gezählt (nach mark_sent ist Storno ausgeschlossen; Grundsatz oben).
+    if (COACH_PROVIDER_ERRORS.includes(outcome)) return done(outcome === 'REFUSAL' ? 'AI_REFUSED' : outcome, { lastError });
     if (!v || !v.ok) { lastError = v ? v.code : 'AI_RESPONSE_SCHEMA_INVALID'; continue; }
 
     // 9) Erneutes Gate vor Rückgabe (MASTER-T22): Bindung muss weiterhin dem Serverstand entsprechen.

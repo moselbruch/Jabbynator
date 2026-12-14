@@ -472,6 +472,8 @@ export function normalizeEngineState(v) {
     appliedDecisionIds: Array.isArray(o.appliedDecisionIds) ? o.appliedDecisionIds.filter((/** @type {any} */ x) => typeof x === 'string').slice(-200) : [],
     exposures: arr(o.exposures), checkins: arr(o.checkins), cardioLogs: arr(o.cardioLogs), history: arr(o.history).slice(-50),
     ...(plain(o.request) ? { request: o.request } : {}),
+    // C-174: vom Nutzer bestätigte Zuordnung nicht auflösbarer Ausschlussnamen (Schlüssel = normalisierter Name).
+    ...(plain(o.exclusionResolutions) ? { exclusionResolutions: Object.fromEntries(Object.entries(o.exclusionResolutions).filter(([k, x]) => typeof k === 'string' && k.length <= 200 && plain(x)).slice(0, 200)) } : {}),
   };
 }
 /** P7: zwei Engine-Zustände zusammenführen. Plan/Version: höhere Planversion (Serverautorität entscheidet beim nächsten Abruf);
@@ -484,7 +486,11 @@ export function mergeEngineState(a, b) {
     for (const e of [...l1, ...l2]) { const k = JSON.stringify(e); if (!seen.has(k)) { seen.add(k); out.push(e); } }
     return out.sort((p, q) => String(p[idKey]).localeCompare(String(q[idKey])));
   };
-  return { ...hi, ...(hi.request ? {} : lo.request ? { request: lo.request } : {}),
+  // Zuordnungen je Name: die jüngere Bestätigung (at) gewinnt.
+  /** @type {Record<string, any>} */
+  const res = { ...(lo.exclusionResolutions || {}) };
+  for (const [k, x] of Object.entries(hi.exclusionResolutions || {})) if (!res[k] || (Number(x.at) || 0) >= (Number(res[k].at) || 0)) res[k] = x;
+  return { ...hi, ...(hi.request ? {} : lo.request ? { request: lo.request } : {}), ...(Object.keys(res).length ? { exclusionResolutions: res } : {}),
     appliedDecisionIds: [...new Set([...lo.appliedDecisionIds, ...hi.appliedDecisionIds])].slice(-200),
     exposures: union(lo.exposures, hi.exposures, 'exposureId'), checkins: union(lo.checkins, hi.checkins, 'checkinId'), cardioLogs: union(lo.cardioLogs, hi.cardioLogs, 'logId'),
     history: union(lo.history, hi.history, 'version').slice(-50) };

@@ -17,13 +17,15 @@ const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g,
 // AZM Safety Core (kanonisch in js/core/, hier als generiertes Bündel, siehe scripts/build-safety-core.mjs).
 // Default-off: Ohne Serverautorität (P0.2), freigegebene Policy, Katalog und Feature wird jede automatische
 // Trainingsgenerierung gesperrt – auch für Standardprofile und Admins. Ernährungsplan und Rezept bleiben unverändert.
-import Anthropic from "npm:@anthropic-ai/sdk";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import * as AZM from "./azm-safety-core.generated.js";
 import * as EXDB from "./azm-exercise-db.generated.js";
 // N1 (C-165): gemeinsames Server-Gate (erzeugt aus js/server-gate-core.js, auch im KI-Coach). Für Trainingsanfragen ist es
 // exakt das bisherige Safety-Gate des Core (gleiche Eingabe, gleiches Ergebnis) – Verhalten von generate-plan unverändert.
 import * as GATE from "./azm-server-gate.generated.js";
+// Release: zentrale KI-Konfiguration (Modell nur aus AZM_AI_MODEL mit Allowlist, Max-Tokens/Timeouts, Kosten, Fehlercodes).
+import { AI_ERROR_STATUS, AI_SDK_MAX_RETRIES, aiLogEntry, apiKeyFrom, mapAiError, readAiConfig } from "../_shared/ai-config.ts";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -1252,30 +1254,42 @@ async function handle(req: Request): Promise<Response> {
   }
 
   // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
-  const rawKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
-  const apiKey = (rawKey.match(/sk-ant-[A-Za-z0-9_\-]+/) || [rawKey.trim()])[0];
+  const apiKey = apiKeyFrom(Deno.env);
   if (!apiKey) { console.error("generate-plan: Secret ANTHROPIC_API_KEY fehlt"); return json({ error: "Die KI ist noch nicht eingerichtet.", code: "AI_CONFIG" }, 500); }
+  // Release: ohne AZM_AI_MODEL (Allowlist) kein Aufruf und keine Reservierung (kein stiller Modell-Standard).
+  const cfg = readAiConfig(Deno.env, isRecipe ? "recipe" : isMeal ? "plan_meal" : "plan_training");
+  if (!cfg.ok) { console.error("generate-plan: KI nicht konfiguriert:", cfg.code); return json({ error: "Die KI ist noch nicht eingerichtet.", code: cfg.code }, 503); }
   // P0.2: Kontingent atomar reservieren (ersetzt Lesen + späteres Überschreiben; parallele Anfragen können das
   // Limit nicht mehr überschreiten). Jede Reservierung einer nicht erfolgreichen Anfrage wird wieder freigegeben.
   const firstSlot = await reserveQuota(admin, userId, today, profile.is_admin === true);
   if (firstSlot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Anfragen erreicht. Morgen geht es weiter.`, code: "DAILY_LIMIT" }, 429);
   if (firstSlot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen.", code: "QUOTA_UNAVAILABLE" }, 503);
   let reserved = 1, committed = false;
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
   const started = Date.now();
   // Ein KI-Aufruf; Ergebnis: geparstes JSON oder eine fertige Fehlerantwort.
   const ask = async (content: string): Promise<{ ok: true; result: unknown } | { ok: false; res: Response }> => {
+    const t0 = Date.now();
     // deno-lint-ignore no-explicit-any
-    const response: any = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 21000,
+    let response: any;
+    try {
+      response = await client.beta.messages.create({
+      model: cfg.model,
+      max_tokens: cfg.maxTokens,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: isRecipe ? RECIPE_SYSTEM : isMeal ? MEAL_SYSTEM : SYSTEM,
-      output_config: { effort: isRecipe || isMeal ? "low" : "medium", format: { type: "json_schema", schema: isRecipe ? RECIPE_SCHEMA : isMeal ? MEAL_SCHEMA : SCHEMA } },
+      output_config: { effort: cfg.effort, format: { type: "json_schema", schema: isRecipe ? RECIPE_SCHEMA : isMeal ? MEAL_SCHEMA : SCHEMA } },
       messages: [{ role: "user", content }],
     // deno-lint-ignore no-explicit-any
     } as any);
+    } catch (e) {
+      console.log("generate-plan ki:", JSON.stringify(aiLogEntry({ fn: "generate-plan", cfg, code: mapAiError(e), ms: Date.now() - t0 })));
+      throw e;
+    }
+    // Protokollwert je Aufruf (nur Metadaten: Zweck, Modell, Tokens, Kostenschätzung, Code, Dauer).
+    console.log("generate-plan ki:", JSON.stringify(aiLogEntry({ fn: "generate-plan", cfg, usage: response?.usage,
+      code: response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK", ms: Date.now() - t0 })));
     if (response.stop_reason === "refusal") return { ok: false, res: json({ error: "Die KI konnte keinen Plan erstellen." }, 422) };
     if (response.stop_reason === "max_tokens") return { ok: false, res: json({ error: "Der Plan wurde zu lang. Bitte nochmal versuchen." }, 502) };
     const textBlock = response.content.find((x: { type: string }) => x.type === "text");
@@ -1309,9 +1323,12 @@ async function handle(req: Request): Promise<Response> {
   } catch (e) {
     // Öffentliche Meldungen ohne interne Details; Einzelheiten (ohne Schlüssel) nur ins Function-Log.
     console.error("generate-plan KI:", clean((e as Error)?.message ?? e));
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen.", code: "AI_BUSY" }, 429);
-    if (e instanceof Anthropic.AuthenticationError) return json({ error: "Die KI ist noch nicht richtig eingerichtet.", code: "AI_CONFIG" }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: "Die KI ist gerade nicht erreichbar. Bitte später nochmal versuchen.", code: "AI_UNAVAILABLE" }, 502);
+    // Zentrale Fehlerabbildung; öffentliche Codes wie bisher (AI_BUSY/AI_CONFIG/AI_UNAVAILABLE), neu AI_TIMEOUT.
+    const code = mapAiError(e);
+    if (code === "AI_RATE_LIMITED") return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen.", code: "AI_BUSY" }, AI_ERROR_STATUS[code]);
+    if (code === "AI_AUTH") return json({ error: "Die KI ist noch nicht richtig eingerichtet.", code: "AI_CONFIG" }, AI_ERROR_STATUS[code]);
+    if (code === "AI_TIMEOUT") return json({ error: "Die KI hat zu lange gebraucht. Bitte später nochmal versuchen.", code: "AI_TIMEOUT" }, AI_ERROR_STATUS[code]);
+    if (code !== "AI_UNKNOWN") return json({ error: "Die KI ist gerade nicht erreichbar. Bitte später nochmal versuchen.", code: "AI_UNAVAILABLE" }, 502);
     return json({ error: "Interner Fehler bei der KI. Bitte später nochmal versuchen.", code: "INTERNAL" }, 500);
   } finally {
     // Fehlversuche zählen wie bisher nicht: alle nicht verbrauchten Reservierungen zurückgeben.

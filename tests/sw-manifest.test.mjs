@@ -21,6 +21,8 @@ test('P7-SW-02 Keine Server-, Test- oder Generatordateien im Client-Cache', () =
 });
 
 test('P7-SW-03 sw.js unverändert (Version jabby-v72); Importparser erkennt statische, dynamische und Re-Exporte', () => {
-  assert.equal(currentSwFiles().version, 'jabby-v72');
+  const a = currentSwFiles(); // Release 2.0: nach scripts/release-activate.mjs ist sw.js der erzeugte Release-SW
+  if (!a.generated) assert.equal(a.version, 'jabby-v72');
+  else assert.match(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /AKTIV als \.\/sw\.js/);
   assert.deepEqual(importSpecifiers("import a from './a.js';\nexport { b } from './b.js';\nconst c = await import('./c.js');\n// import x from './x.js'\nimport * as d from '../d.js';").sort(), ['../d.js', './a.js', './b.js', './c.js']);
 });

@@ -67,7 +67,8 @@ export function runPlanWizard() {
   const SEXC_STEP = { when: () => a.sex === 'm' && (a.phase === 'pregnant' || a.phase === 'postpartum' || nutriPregnant()), run: sexConflict };
   const steps = [
     { run: () => choice('Bist du ein Mann oder eine Frau?', SEX, 'sex', 'Damit Übungsauswahl und Schwerpunkte passen.') },
-    { run: () => choice('Wie alt bist du?', AGES, 'age') },
+    // Release 2.0: Angabe aus dem Bedarfsrechner nur als Hinweis zeigen (keine Vorauswahl, Bestätigung bleibt nötig).
+    { run: () => choice('Wie alt bist du?', AGES, 'age', nutriAge() != null ? `Im Bedarfsrechner hast du ${nutriAge()} Jahre angegeben.` : undefined) },
     { when: ageConflict, run: ageCheck },
     PHASE_STEP,
     // Das Geschlechtsfeld ist kein Nachweis: Gibt es eine gespeicherte Schwangerschaft/Geburt (hier oder im

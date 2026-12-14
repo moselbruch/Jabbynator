@@ -82,7 +82,8 @@ export function validateSetLog(s) {
   if (!TECHNIQUE.includes(s.technique)) f.push('technique');
   if (!PAIN.includes(s.pain)) f.push('pain');
   if (!(s.restSec === null || num(s.restSec, 0, 3600))) f.push('restSec');
-  if (typeof s.failure !== 'boolean') f.push('failure');
+  // C-174: Muskelversagen ja/nein oder null = unbekannt (nie erfinden). Unbekannt ist zulässig, zählt aber nicht als Vergleich.
+  if (!(s.failure === null || typeof s.failure === 'boolean')) f.push('failure');
   return f;
 }
 
@@ -161,6 +162,7 @@ export function assessExposure(x, protocol, asOf) {
     if (s.technique === 'not_ok') add(safety, 'TECHNIQUE_NOT_OK');
     else if (s.technique !== 'confirmed') add(safety, 'TECHNIQUE_UNCONFIRMED');
     if (s.failure === true) add(safety, 'FAILURE_REPORTED');
+    else if (s.failure !== false) add(data, 'FAILURE_STATUS_UNKNOWN');
   }
   if (x && x.status === 'aborted') add(safety, 'EXPOSURE_ABORTED');
   if (x && x.kind !== 'regular') add(data, 'NOT_REGULAR_' + String(x.kind).toUpperCase());

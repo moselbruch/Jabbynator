@@ -6,14 +6,14 @@
 //   * Feature-Flag AI_COACH_SERVER_ENABLED muss "true" sein, sonst 503 FEATURE_NOT_RELEASED (Standard: aus).
 //   * Transport simuliert (keine KI-Aufrufe). N2: ein echter Anthropic-Transport liegt vorbereitet in anthropic-transport.ts,
 //     wird aber nur gewählt, wenn AI_CALLS_ENABLED (Kern, heute false) UND AI_COACH_REAL_TRANSPORT="true" UND
-//     ANTHROPIC_API_KEY gesetzt sind; zusätzlich weist der Kern jeden echten Transport ab, solange AI_CALLS_ENABLED=false.
+//     ANTHROPIC_API_KEY gesetzt sind und AZM_AI_MODEL ein Modell der Allowlist nennt (../_shared/ai-config.ts); zusätzlich weist der Kern jeden echten Transport ab, solange AI_CALLS_ENABLED=false.
 //   * Tageslimit 30, Admin-Limit ausdrücklich 100 (kein unendlicher Pfad).
 //   * N1 (C-165): gemeinsames Server-Gate wie generate-plan (Safety Core aus dessen Server-Bündel, Exercise Database 2.0):
 //     akute Warnmeldung im Request, Policy-Gate je Aufgabe (nur Entwurfs-Policy des Servers, Vertrauenskontext aus dem
 //     Auth-Pfad → derzeit immer gesperrt, AI_POLICY_BLOCKED), Kandidaten-IDs gegen den Serverkatalog. Kein Bypass,
 //     simulierte Katalogeinträge sind hier nie erlaubt.
 // Telemetrie nur Codes/Zeiten/Bytezahlen ins Function-Log, nie Prompt oder Antwort.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import * as COACH from "./azm-ai-coach.generated.js";
 import * as AZM from "../generate-plan/azm-safety-core.generated.js";
 import * as EXDB from "../generate-plan/azm-exercise-db.generated.js";
@@ -110,7 +110,8 @@ async function handle(req: Request): Promise<Response> {
     },
     readPlanHead: async () => ({ version: (await gateState()).planVersion }),
     // Standard simuliert; echter Transport nur bei offener Doppelsperre (siehe anthropic-transport.ts).
-    transport: selectCoachTransport({ env: Deno.env, aiCallsEnabled: (COACH.AI_CALLS_ENABLED as boolean) === true, simulated: () => COACH.createSimulatedCoachTransport() }),
+    transport: selectCoachTransport({ env: Deno.env, aiCallsEnabled: (COACH.AI_CALLS_ENABLED as boolean) === true, simulated: () => COACH.createSimulatedCoachTransport(),
+      log: (e: unknown) => console.log("ai-coach ki:", JSON.stringify(e)) }),
     // Gemeinsames Server-Gate: Policy = Entwurfs-Policy des Core (Standard), Vertrauenskontext aus dem Auth-Pfad.
     serverGate: {
       core: AZM,

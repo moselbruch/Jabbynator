@@ -37,7 +37,11 @@ test(bn(3, 'Produktiver Importgraph: index.ts importiert nur die beiden npm-Pake
   // Importe und ohne I/O – unten mitgeprüft).
   // GEÄNDERT in N1 (C-165): zusätzlich das gemeinsame Server-Gate (erzeugte Kopie von js/server-gate-core.js, ohne Importe und
   // ohne I/O – unten mitgeprüft; Safety Core und Katalog werden injiziert).
-  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk', 'npm:@supabase/supabase-js@2', './azm-safety-core.generated.js', './azm-exercise-db.generated.js', './azm-server-gate.generated.js']);
+  // GEÄNDERT im Release (C-194): npm-Pakete auf konkrete Versionen gepinnt; zentrale KI-Konfiguration ../_shared/ai-config.ts
+  // (rein, ohne I/O – unten mitgeprüft).
+  assert.deepEqual(imports, ['npm:@anthropic-ai/sdk@1.20.0', 'npm:@supabase/supabase-js@2.120.0', './azm-safety-core.generated.js', './azm-exercise-db.generated.js', './azm-server-gate.generated.js', '../_shared/ai-config.ts']);
+  const aicfg = read('supabase/functions/_shared/ai-config.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/]) assert.equal(n.test(aicfg), false, `ai-config ${n}`);
   const sgate = read('supabase/functions/generate-plan/azm-server-gate.generated.js').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   for (const n of [/^\s*import\s/m, /\bimport\s*\(/, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\bdocument\./, /supabase/i, /anthropic/i, /\beval\(/, /new Function/, /Math\.random/, /Date\.now/]) assert.equal(n.test(sgate), false, `server-gate ${n}`);
   const exdb = read('supabase/functions/generate-plan/azm-exercise-db.generated.js').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
@@ -47,7 +51,8 @@ test(bn(3, 'Produktiver Importgraph: index.ts importiert nur die beiden npm-Pake
   for (const n of [/^\s*import\s/m, /\brequire\(/, /\bfetch\(/, /\bDeno\./, /localStorage/, /\bdocument\./, /XMLHttpRequest/, /supabase/i, /anthropic/i, /\beval\(/, /new Function/]) assert.equal(n.test(code), false, String(n));
   // P0.1b.2 (geänderte Erwartung): Die App lädt den Core NUR über js/safety-gate.js und das Browser-Bündel, nie js/core/
   // direkt. app.js/aiplan.js/store.js/coach.js/insights.js referenzieren das Bündel nicht selbst (siehe [P01B2-B03]).
-  for (const f of ['index.html', 'sw.js', 'js/app.js', 'js/aiplan.js']) assert.equal(/azm-safety-core|js\/core\/|\.\/core\//.test(read(f)), false, f);
+  const swGen0 = /ERZEUGT von scripts\/build-sw-release\.mjs/.test(read('sw.js')); // Release 2.0: Vorladeliste, kein Import
+  for (const f of ['index.html', ...(swGen0 ? [] : ['sw.js']), 'js/app.js', 'js/aiplan.js']) assert.equal(/azm-safety-core|js\/core\/|\.\/core\//.test(read(f)), false, f);
 });
 
 test(bn(4, 'Generator ist deterministisch und lehnt unsaubere Quellen ab (offener Test-only-Block, fremder Import, doppelter Export)'), () => {
@@ -118,7 +123,9 @@ test(b2(2, 'Exportliste je Ziel = Vereinigung der Modul-Exporte ohne synthetisch
 
 test(b2(3, 'Importgraph der App: nur js/safety-gate.js lädt das Browser-Bündel; kein App-Modul lädt js/core/ direkt; Bündel ohne I/O'), () => {
   const files = ['js/app.js', 'js/aiplan.js', 'js/store.js', 'js/coach.js', 'js/insights.js', 'js/cloud.js', 'js/ui.js', 'index.html', 'sw.js'];
-  for (const f of files) assert.equal(/azm-safety-core|js\/core\/|\.\/core\//.test(read(f)), false, f);
+  // Release 2.0: erzeugter Release-SW listet Module nur zum Vorladen (kein Import) und ist daher ausgenommen.
+  const swGen = /ERZEUGT von scripts\/build-sw-release\.mjs/.test(read('sw.js'));
+  for (const f of files) if (!(swGen && f === 'sw.js')) assert.equal(/azm-safety-core|js\/core\/|\.\/core\//.test(read(f)), false, f);
   const sg = read('js/safety-gate.js');
   const imports = [...sg.matchAll(/^import\s[^;]*?from\s+'([^']+)';/gm)].map((m) => m[1]);
   // P0.1c.3a: zusätzlich die Entwicklungs-Konfiguration; Store und Erfassungsbaustein nur dynamisch (nur bei Flag an).

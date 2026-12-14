@@ -3,9 +3,11 @@ const clean = (m: unknown) => String(m ?? "").replace(/sk-ant-[A-Za-z0-9_\-]+/g,
 
 // Supabase Edge Function "analyze-food":
 // Schätzt Nährwerte aus einem Foto oder einer Textbeschreibung mit Claude.
-// Benötigt das Secret ANTHROPIC_API_KEY. SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
-import Anthropic from "npm:@anthropic-ai/sdk";
-import { createClient } from "npm:@supabase/supabase-js@2";
+// Benötigt das Secret ANTHROPIC_API_KEY und die Variable AZM_AI_MODEL (Modell aus der Allowlist in ../_shared/ai-config.ts;
+// ohne sie kein KI-Aufruf). SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase selbst bereit.
+import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+import { AI_ERROR_STATUS, AI_SDK_MAX_RETRIES, aiLogEntry, apiKeyFrom, mapAiError, readAiConfig } from "../_shared/ai-config.ts";
 
 const DAILY_LIMIT = 30;
 const cors = {
@@ -124,9 +126,11 @@ Deno.serve(async (req) => {
   });
 
   // Nur den eigentlichen Schlüssel verwenden, auch wenn versehentlich mehr Text im Secret steht.
-  const rawKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
-  const apiKey = (rawKey.match(/sk-ant-[A-Za-z0-9_\-]+/) || [rawKey.trim()])[0];
+  const apiKey = apiKeyFrom(Deno.env);
   if (!apiKey) return json({ error: "KI-Schlüssel fehlt (Secret ANTHROPIC_API_KEY)." }, 500);
+  // Release: Modell, Max-Tokens, Timeout und Effort zentral; ohne AZM_AI_MODEL (Allowlist) kein Aufruf, kein Kontingent.
+  const cfg = readAiConfig(Deno.env, isLabel ? "label" : "food");
+  if (!cfg.ok) { console.error("analyze-food: KI nicht konfiguriert:", cfg.code); return json({ error: "Die KI ist noch nicht eingerichtet.", code: cfg.code }, 503); }
 
   // Tageslimit (Admins ohne Limit). P0.2: erst nach gültiger Anfrage, atomar reserviert (ai_quota_reserve);
   // eine fehlgeschlagene Erkennung gibt ihre Reservierung wieder frei.
@@ -139,19 +143,25 @@ Deno.serve(async (req) => {
   if (slot === "limit") return json({ error: `Tageslimit von ${DAILY_LIMIT} KI-Erkennungen erreicht. Morgen geht es weiter.` }, 429);
   if (slot === "error") return json({ error: "Das Tageslimit kann gerade nicht geprüft werden. Bitte später nochmal versuchen." }, 503);
   let committed = false;
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: cfg.timeoutMs, maxRetries: AI_SDK_MAX_RETRIES });
+  const t0 = Date.now();
+  let logCode = "INTERNAL";
+  // deno-lint-ignore no-explicit-any
+  let usage: any = null;
   try {
     // deno-lint-ignore no-explicit-any
     const response: any = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 16000,
+      model: cfg.model,
+      max_tokens: cfg.maxTokens,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: isLabel ? "Du liest Etiketten von Nahrungsergänzungsmitteln in einer deutschen Fitness-App genau ab. Erfinde keine Werte. Antworte nur mit dem verlangten JSON." : SYSTEM,
-      output_config: { effort: "low", format: { type: "json_schema", schema: isLabel ? LABEL_SCHEMA : SCHEMA } },
+      output_config: { effort: cfg.effort, format: { type: "json_schema", schema: isLabel ? LABEL_SCHEMA : SCHEMA } },
       messages: [{ role: "user", content }],
     } as any);
 
+    usage = response?.usage ?? null;
+    logCode = response?.stop_reason === "refusal" ? "REFUSAL" : response?.stop_reason === "max_tokens" ? "MAX_TOKENS" : "OK";
     if (response.stop_reason === "refusal") return json({ error: "Die KI konnte dieses Bild nicht auswerten." }, 422);
     if (response.stop_reason === "max_tokens") return json({ error: "Die Antwort der KI war zu lang. Bitte nochmal versuchen." }, 502);
     const textBlock = response.content.find((b: { type: string }) => b.type === "text");
@@ -161,12 +171,18 @@ Deno.serve(async (req) => {
     committed = true;
     return json(result);
   } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen." }, 429);
-    if (e instanceof Anthropic.AuthenticationError) return json({ error: "KI-Schlüssel fehlt oder ist ungültig." }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: `KI-Fehler (${e.status ?? "?"}): ${clean(e.message)}` }, 502);
-    console.error(e);
+    // Zentrale Fehlerabbildung (429 / 5xx / Timeout / Netzwerk / Auth). Öffentliche Texte ohne interne Details.
+    const code = mapAiError(e);
+    logCode = code;
+    if (code === "AI_RATE_LIMITED") return json({ error: "Die KI ist gerade ausgelastet. Bitte gleich nochmal versuchen.", code }, AI_ERROR_STATUS[code]);
+    if (code === "AI_AUTH") return json({ error: "KI-Schlüssel fehlt oder ist ungültig.", code }, AI_ERROR_STATUS[code]);
+    if (code === "AI_TIMEOUT") return json({ error: "Die KI hat zu lange gebraucht. Bitte nochmal versuchen.", code }, AI_ERROR_STATUS[code]);
+    if (code !== "AI_UNKNOWN") return json({ error: `KI-Fehler (${(e as { status?: number })?.status ?? "?"}): ${clean((e as Error)?.message)}`, code }, AI_ERROR_STATUS[code]);
+    console.error("analyze-food:", clean((e as Error)?.message ?? e));
     return json({ error: `Unbekannter Fehler bei der KI: ${clean((e as Error)?.message ?? e)}` }, 500);
   } finally {
+    // Protokollwert (nur Metadaten: Zweck, Modell, Tokens, Kostenschätzung, Code, Dauer).
+    console.log("analyze-food ki:", JSON.stringify(aiLogEntry({ fn: "analyze-food", cfg, usage, code: logCode, ms: Date.now() - t0 })));
     if (!committed) {
       try { await admin.rpc("ai_quota_release", { p_user: userId, p_day: today }); } catch { console.error("analyze-food: Kontingent-Freigabe fehlgeschlagen"); }
     }

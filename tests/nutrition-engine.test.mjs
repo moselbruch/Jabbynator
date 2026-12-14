@@ -293,3 +293,31 @@ test('N1-20 Deterministisch und eingefroren', () => {
   assert.ok(Object.isFrozen(N.SOURCES) && Object.isFrozen(N.PARAMS) && Object.isFrozen(N.dayTargets(input())));
   for (const code of Object.values(N.N_CODES)) assert.ok(typeof N.N_TEXTS[code] === 'string', code);
 });
+
+test('AZM20-N-01 C-179: Deutsche Texte für alle Fehler-Codes der Mahlzeitenplanung und der Ausschlüsse zentral in der Engine', () => {
+  for (const code of Object.values(N.MEAL_CODES)) {
+    if (code === 'OK' || code === 'OK_DRAFT_TEST_ONLY') continue;
+    assert.equal(typeof N.mealTextOf(code), 'string', code);
+  }
+  for (const code of Object.values(N.EXCLUSION_CODES)) if (code !== 'OK') assert.equal(typeof N.exclusionTextOf(code), 'string', code);
+  assert.equal(N.exclusionTextOf('SAFETY_ACCESS_BLOCKED:X'), N.EXCLUSION_TEXTS.SAFETY_ACCESS_BLOCKED);
+  assert.equal(typeof N.exclusionTextOf('ALLERGY_ANSWER_INCONSISTENT'), 'string');
+  assert.match(N.MEAL_HINTS.TARGETS_NOT_REACHABLE, /Tagesziele bleiben gültig/);
+  assert.equal(N.mealTextOf('GIBT_ES_NICHT'), null);
+});
+
+test('AZM20-N-02 C-178: Engine-Tagesziele haben eigenen Status „engine“; alter Stand (manual + origin) wird beim Lesen umgestellt', async () => {
+  await import('./setup/dom.mjs');
+  const S = await import('../js/store.js');
+  const F = await import('../js/nutrition.js');
+  if (!S.state.nutrition) S.state.nutrition = { profile: null, targets: null, log: [], favorites: [] };
+  const origin = { kind: 'nutrition_engine', estimated: true, date: '2026-12-01', accounting: 'PAL_INCLUDES_TRAINING', goal: 'keep' };
+  S.state.nutrition.targets = { kcal: 2400, protein: 150, carbs: 280, fat: 70, source: 'manual', at: 1, origin };
+  assert.equal(F.N().targets.source, 'engine');
+  assert.deepEqual(F.N().targets.origin, origin);
+  assert.equal(F.targetsStatus().status, 'engine');
+  S.state.nutrition.targets = { kcal: 2400, protein: 150, carbs: 280, fat: 70, source: 'manual', at: 1 };
+  assert.equal(F.targetsStatus().status, 'manual', 'eigene Werte bleiben eigene Werte');
+  S.state.nutrition.targets = { kcal: 1000, protein: 300, carbs: 280, fat: 70, source: 'engine', at: 1, origin };
+  assert.equal(F.targetsStatus().status, 'invalid');
+});

@@ -34,7 +34,20 @@ export const MACROS = [['kcal', 'Kalorien', 'kcal'], ['protein', 'Eiweiß', 'g']
 
 export function N() {
   if (!state.nutrition) state.nutrition = { profile: null, targets: null, log: [], favorites: [] };
+  migrateTargets(state.nutrition);
   return state.nutrition;
+}
+
+/**
+ * C-178: Aus der Ernährungsengine übernommene Tagesziele haben einen eigenen Status (source 'engine' + origin). Ältere Stände
+ * (N1: source 'manual' + origin.kind 'nutrition_engine') werden beim Lesen umgestellt; Werte und Herkunft bleiben unverändert.
+ * Ältere App-Versionen ohne 'engine' zeigen solche Ziele als „noch nicht geprüft“ an (nichts geht verloren).
+ */
+export const TARGET_SOURCES = Object.freeze(['calc', 'manual', 'engine']);
+export function migrateTargets(n) {
+  const t = n && n.targets;
+  if (t && typeof t === 'object' && t.source === 'manual' && t.origin && typeof t.origin === 'object' && t.origin.kind === 'nutrition_engine') n.targets = { ...t, source: 'engine' };
+  return n;
 }
 
 const r0 = (n) => Math.round(n || 0);
@@ -83,12 +96,15 @@ const TITLES = {
 /**
  * Zustand der gespeicherten Tagesziele (nichts wird überschrieben):
  * none · calc (nach aktuellen Regeln berechnet und passend zum Profil) · manual (eigene Werte, mathematisch geprüft)
+ * · engine (aus der Ernährungsengine übernommen, geschätzt, mathematisch geprüft; C-178)
  * · unchecked (aus einer älteren Version) · outdated (passt nicht mehr zu Profil/Regeln) · invalid (widersprüchlich).
  */
 export function targetsStatus(n = N()) {
   const t = n.targets;
   if (!t) return { status: 'none', issues: [] };
   if (t.source === 'manual') { const c = NR.checkTargets(t, 'manual'); return { status: c.ok ? 'manual' : 'invalid', issues: c.issues }; }
+  // C-178: Engine-Ziele (geschätzt, bestätigt übernommen) – rechnerisch geprüft wie eigene Werte, aber eigener Status.
+  if (t.source === 'engine' && t.origin && t.origin.kind === 'nutrition_engine') { const c = NR.checkTargets(t, 'manual'); return { status: c.ok ? 'engine' : 'invalid', issues: c.issues }; }
   if (t.source === 'calc' && t.rules === NR.NUTRITION_RULES_VERSION) {
     const pr = n.profile || {};
     const r = NR.assessNutrition(profileOf(pr), pr.safety ? { ...safetyOf(pr.safety), confirmed: true } : null);
@@ -777,7 +793,7 @@ function microCard(k, entries) {
   });
   card.append(h('p', { class: 'small muted' },
     `Richtwerte für Erwachsene (DGE), ${sex === 'f' ? 'Frau' : 'Mann'}. Die Werte aus Essen sind KI-Schätzungen${entries.length > withMicros.length ? ` (${entries.length - withMicros.length} ältere Einträge ohne Werte)` : ''}. Keine medizinische Beratung.`),
-    hasSupp ? h('div', { class: 'small' }, h('span', { class: 'dot-micro' }), ' Essen  ', h('span', { class: 'dot-supp' }), ' Supplemente') : null);
+    hasSupp ? h('div', { class: 'small' }, h('span', { class: 'dot-micro' }), ' Essen  ', h('span', { class: 'dot-supp' }), ' Supplemente') : '');
   return card;
 }
 

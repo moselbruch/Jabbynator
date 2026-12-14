@@ -191,6 +191,38 @@ export function cardioModalities(db, req) {
   return { pool, dropped };
 }
 
+/**
+ * C-175: Cardio-Teil eines gespeicherten Plans (plan.cardio) gegen den Katalog prüfen, bevor er übernommen wird.
+ * Jede Modalität (cardio.modality.exerciseId und blocks[].modalityId) muss im Katalog existieren, Kategorie „cardio“ haben,
+ * empfehlbar sein (fachlich geprüft bzw. simuliert im Testbetrieb) und kontinuierliche Ausdauer unterstützen; jeder Block
+ * muss das Freigabe-Gate bestehen. „kein Cardio“ ohne Blöcke ist gültig. Gleiche Regeln wie cardioModalities/cardioBlockGate.
+ * @param {any} cardio @param {any} db
+ * @returns {{ok: boolean, code: string, path?: string}}
+ */
+export function validateCardioPlanModalities(cardio, db) {
+  if (cardio === null || cardio === undefined) return { ok: true, code: 'OK' };
+  if (!isObj(cardio)) return { ok: false, code: 'CARDIO_PLAN_INVALID', path: 'cardio' };
+  const blocks = cardio.blocks === undefined ? [] : cardio.blocks;
+  if (!Array.isArray(blocks)) return { ok: false, code: 'CARDIO_PLAN_INVALID', path: 'cardio.blocks' };
+  if (cardio.preference === 'none') return blocks.length ? { ok: false, code: 'CARDIO_PLAN_INVALID', path: 'cardio.blocks' } : { ok: true, code: 'OK' };
+  /** @type {[string, any][]} */
+  const ids = [];
+  if (cardio.modality !== null && cardio.modality !== undefined) ids.push(['cardio.modality', isObj(cardio.modality) ? cardio.modality.exerciseId : null]);
+  blocks.forEach((/** @type {any} */ b, /** @type {number} */ i) => ids.push([`cardio.blocks[${i}].modalityId`, isObj(b) ? b.modalityId : null]));
+  for (const [path, id] of ids) {
+    const e = typeof id === 'string' && db && typeof db.byId === 'function' ? db.byId(id) : null;
+    if (!e) return { ok: false, code: 'CARDIO_MODALITY_UNKNOWN', path };
+    if (e.category !== 'cardio') return { ok: false, code: 'CARDIO_MODALITY_NOT_CARDIO', path };
+    if (!db.recommendable(e)) return { ok: false, code: 'CARDIO_MODALITY_NOT_ALLOWED', path };
+    if (!e.cardioProfile || !Array.isArray(e.cardioProfile.supportedMethods) || !e.cardioProfile.supportedMethods.includes('steady_state')) return { ok: false, code: 'CARDIO_MODALITY_NOT_ALLOWED', path };
+  }
+  for (let i = 0; i < blocks.length; i++) {
+    const g = cardioBlockGate(blocks[i]);
+    if (!g.ok) return { ok: false, code: g.code, path: `cardio.blocks[${i}]` };
+  }
+  return { ok: true, code: 'OK' };
+}
+
 // ───────────────────────── Logs, Dosis, Leistungsdaten ─────────────────────────
 const LOG_STATUS = ['completed', 'partial', 'stopped', 'skipped', 'unknown'];
 /** @param {any} l */

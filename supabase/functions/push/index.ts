@@ -1,7 +1,7 @@
 // Supabase Edge Function "push": Buddy-Motivation senden und als Push-Benachrichtigung zustellen.
 // Die Push-Schlüssel (VAPID) erzeugt die Funktion beim ersten Aufruf selbst und speichert sie in public.app_secrets.
 import webpush from "npm:web-push@3.6.7";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 
 const SITE = "https://moselbruch.github.io/Jabbynator/";
 const cors = {

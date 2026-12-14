@@ -36,13 +36,18 @@ test('N2-SWR-03 Kandidat-Logik: keine fremden Herkünfte im Cache, Rückfall nur
   assert.match(src, /addEventListener\('push'/, 'B9 push-Handler');
   assert.match(src, /addEventListener\('notificationclick'/);
   assert.match(src, /raw\.startsWith\(scope\) \? raw : scope/, 'nur URLs im Scope öffnen');
-  assert.equal(currentSwFiles().version, 'jabby-v72', 'aktiver sw.js unverändert');
+  // Vor der Aktivierung: sw.js v72 (Altstand). Nach scripts/release-activate.mjs: sw.js = erzeugter Kandidat.
+  const a = currentSwFiles();
+  if (!a.generated) assert.equal(a.version, 'jabby-v72', 'aktiver sw.js unverändert');
+  else assert.ok(versionNumber(a.version) > 72);
 });
 
 test('N2-SWR-04 release/sw.candidate.js (falls vorhanden) ist aktuell', () => {
   if (!existsSync(DEFAULT_OUT)) return;
   const cur = readFileSync(DEFAULT_OUT, 'utf8');
   const v = candidateVersion(cur);
-  assert.ok(versionNumber(v) > versionNumber(currentSwFiles().version), 'Kandidat muss höhere Version als sw.js haben');
+  const a = currentSwFiles();
+  if (a.generated) assert.ok(versionNumber(v) >= versionNumber(a.version), 'Kandidat nicht älter als aktive sw.js');
+  else assert.ok(versionNumber(v) > versionNumber(a.version), 'Kandidat muss höhere Version als sw.js haben');
   assert.equal(cur, renderCandidate({ version: v, files: buildProposal().files }), `node scripts/build-sw-release.mjs --version ${v}`);
 });

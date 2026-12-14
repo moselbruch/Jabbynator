@@ -491,7 +491,9 @@ test(pn(24, 'Quelltext Store: keine direkten Browser-/Netz-/Cloud-/KI-Zugriffe; 
     const t = readFileSync(new URL(`js/${f}`, root), 'utf8');
     assert.equal(/safety-capture|safety-local-store|azm\.safety\./.test(t), false, f);
   }
-  for (const f of ['index.html', 'sw.js']) assert.equal(/safety-capture|safety-local-store/.test(readFileSync(new URL(f, root), 'utf8')), false, f);
+  // Release 2.0: der erzeugte Release-SW listet alle Module nur zum Vorladen (kein Import, keine Ausführung).
+  const swGen = /ERZEUGT von scripts\/build-sw-release\.mjs/.test(readFileSync(new URL('sw.js', root), 'utf8'));
+  for (const f of swGen ? ['index.html'] : ['index.html', 'sw.js']) assert.equal(/safety-capture|safety-local-store/.test(readFileSync(new URL(f, root), 'utf8')), false, f);
 });
 
 test(pn(25, 'Bündel-Parität: Store mit Browser-Bündel und js/core verhält sich gleich (Laden, Aufbewahren, Übernahme)'), async () => {

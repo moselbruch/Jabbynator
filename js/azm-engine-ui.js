@@ -13,6 +13,7 @@ import * as AI from './aiplan.js';
 import { simulatedDb } from './p6-preview/sim-catalog.js';
 import { createIntegration, emptyEngineState, explanationForDisplay } from './azm-integration.js';
 import { AZM_TEST_CATALOG, PLAN_SERVER_V1, AI_COACH_CLIENT } from './p7-dev-config.js';
+import { AZM_COACH_UI } from './n2-dev-config.js';
 
 export const TEST_BANNER = 'Testbetrieb · simulierter Katalog · keine Freigabe';
 export const LOCAL_LABEL = 'nur lokal, keine Serverautorität';
@@ -78,7 +79,7 @@ const REASONS = {
   GOAL_POLICY_MISSING: 'Für dieses Ziel gibt es noch keine Planungsregeln.',
   REVIEW_REQUIRED_7_DAYS: 'Sieben Trainingstage werden nicht automatisch geplant.',
   INPUT_INVALID: 'Angaben unvollständig – bitte Tage, Minuten, Ort und Ziel wählen.',
-  EXCLUSIONS_UNRESOLVED: 'Ausschlüsse sind ungeklärt – der Planer ist gesperrt.',
+  EXCLUSIONS_UNRESOLVED: 'Mindestens ein Ausschluss lässt sich keiner Katalogübung zuordnen – die Engine plant erst nach deiner Zuordnung.',
   NO_FEASIBLE_ALTERNATIVE: 'Keine passende Alternative – nichts geändert.',
   SWAP_TIME_CONFLICT: 'Die Alternative passt nicht ins Zeitbudget – nichts geändert.',
   ALTERNATIVE_NO_LONGER_ELIGIBLE: 'Die Alternative ist nicht mehr zulässig – nichts geändert.',
@@ -97,6 +98,12 @@ const REASONS = {
   PLAN_SCHEMA_INVALID: 'Der Plan hat ein ungültiges Format – nichts gespeichert.',
   PLAN_VALUE_IMPLAUSIBLE: 'Der Plan enthält unplausible Werte – nichts gespeichert.',
   AI_POLICY_BLOCKED: 'KI-Unterstützung ist noch nicht freigegeben – es gilt das Engine-Ergebnis.',
+  // C-175: Cardio-Modalitäten gegen den Katalog (Entwurf).
+  CARDIO_MODALITY_UNKNOWN: 'Die Ausdauerform ist im Übungskatalog nicht vorhanden – nichts übernommen.',
+  CARDIO_MODALITY_NOT_CARDIO: 'Die gewählte Übung ist keine Ausdauerform – nichts übernommen.',
+  CARDIO_MODALITY_NOT_ALLOWED: 'Die Ausdauerform ist nicht fachlich geprüft oder nicht für lockere/moderate Ausdauer vorgesehen – nichts übernommen.',
+  CARDIO_PLAN_INVALID: 'Der Ausdauerteil des Plans ist ungültig – nichts übernommen.',
+  EXCLUSION_RESOLVED: 'Zuordnung gespeichert.',
 };
 /** @param {string} code */
 export const reasonText = (code) => REASONS[code] || `Nicht übernommen (Code ${code}).`;
@@ -126,6 +133,7 @@ const U = {
 /** Einstieg aus app.js. @param {{ rerender: () => void }} o */
 export function init(o) {
   U.rerender = o && typeof o.rerender === 'function' ? o.rerender : () => {};
+  U.rerenderSet = true;
   if (PLAN_SERVER_V1 && !U.pulled) { U.pulled = true; reloadFromServer(false); }
 }
 
@@ -203,6 +211,11 @@ async function applyChange(kind, plan, decisionId, where) {
   try {
     const ga = /** @type {any} */ (await applyGate());
     if (!ga.ok) { setMsg(where, 'block', reasonText(ga.code), ga.code); return null; }
+    // C-175: Ausdauerteil vor der Übernahme gegen den Katalog prüfen (gleiche Regeln wie die Engine-Auswahl).
+    if (kind === 'cardio') {
+      const cv = /** @type {any} */ (TE.validateCardioPlanModalities(plan.cardio, db()));
+      if (!cv.ok) { setMsg(where, 'block', reasonText(cv.code), cv.code); return null; }
+    }
     const proposal = { ...integ().propose(kind, plan, ga.gate), decisionId };
     const r = /** @type {any} */ (await integ().commitPlan(proposal));
     if (r.applied) setMsg(where, 'ok', `Übernommen – Planversion ${r.version}${r.serverAuthority ? '' : ` (Testbetrieb, ${LOCAL_LABEL})`}`, r.code);
@@ -250,18 +263,81 @@ function setRequest(patch) { setEngineState({ ...eng(), request: { ...request(),
 /** Gültige Expositionen (für Vertrautheit/Last aus bestätigter Historie). */
 const exposures = () => eng().exposures.filter((/** @type {any} */ x) => TE.validateExposure(x).length === 0);
 
+/** Als ausgeschlossen markierte Übungen der App (👎 „Schmerzen“ / „Darf ich nicht machen“, aiplan.js EXCLUSION_KEYS). */
+const excludedAppExercises = () => Object.values(isObj(app().exercises) ? app().exercises : {})
+  .filter((/** @type {any} */ e) => e && e.feedback && AI.EXCLUSION_KEYS.includes(/** @type {any} */ (AI.feedbackCategory(e.feedback))) && typeof e.name === 'string')
+  .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+/** Gespeicherte Zuordnungen (state.azmEngine.exclusionResolutions, Schlüssel = normalisierter Name). */
+const resolutions = () => (isObj(eng().exclusionResolutions) ? eng().exclusionResolutions : {});
+
 /**
- * C-163: Verbindliche Ausschlüsse der App (👎 mit Grund „Schmerzen“ oder „Darf ich nicht machen“, siehe aiplan.js EXCLUSION_KEYS)
- * → gleiche ID-/Familienauflösung wie planContext().exclusionRefs (EXDB.resolveExclusions). Nicht auflösbare Namen bleiben
- * „unresolved“ und sperren die automatische Auswahl (Engine-Vertrag), nie still ignoriert. Im Testbetrieb auf sim.-IDs abgebildet.
+ * C-163/C-174: Verbindliche Ausschlüsse der App → Katalog-IDs und Familien. Zuordnung je Übung wie im übrigen Engine-Weg
+ * (EXDB.resolveUserExercise: gespeicherte ID › Bild › exakter Name). Nicht zuordenbare Namen bleiben „unresolved“ und sperren
+ * die automatische Auswahl (Engine-Vertrag M12 §2.6), bis der Nutzer sie selbst zuordnet (→ ausgeschlossen) oder bestätigt, dass
+ * die Übung im aktuellen Katalog nicht vorkommt (gilt nur für diese Katalogversion). Nie still ignoriert.
+ * Im Testbetrieb auf sim.-IDs abgebildet.
  */
 export function userExclusions() {
-  const names = Object.values(isObj(app().exercises) ? app().exercises : {})
-    .filter((/** @type {any} */ e) => e && e.feedback && AI.EXCLUSION_KEYS.includes(/** @type {any} */ (AI.feedbackCategory(e.feedback))) && typeof e.name === 'string')
-    .map((/** @type {any} */ e) => e.name).sort();
-  const r = EXDB.resolveExclusions(names);
+  /** @type {string[]} */ const ids = []; /** @type {string[]} */ const fams = []; /** @type {string[]} */ const unresolved = [];
+  /** @type {string[]} */ const notInCatalog = []; /** @type {string[]} */ const byUser = [];
+  const res = resolutions();
+  const add = (/** @type {string} */ id) => { const r = /** @type {any} */ (EXDB.byId(id)); if (!r) return false; if (!ids.includes(r.exerciseId)) ids.push(r.exerciseId); if (!fams.includes(r.familyId)) fams.push(r.familyId); return true; };
+  for (const e of excludedAppExercises()) {
+    const r = EXDB.resolveUserExercise(e);
+    if (r.exerciseId && add(r.exerciseId)) continue;
+    const x = res[EXDB.normName(e.name)];
+    if (isObj(x) && typeof x.exerciseId === 'string' && add(x.exerciseId)) { byUser.push(e.name); continue; }
+    if (isObj(x) && x.notInCatalog === true && x.catalogVersion === EXDB.EXDB_VERSION) { notInCatalog.push(e.name); continue; }
+    if (!unresolved.includes(e.name)) unresolved.push(e.name);
+  }
   const sim = AZM_TEST_CATALOG ? (/** @type {string} */ id) => `sim.${id}` : (/** @type {string} */ id) => id;
-  return { exerciseIds: r.exerciseIds.map(sim), familyIds: r.familyIds.map(sim), unresolved: r.unresolved };
+  return { exerciseIds: ids.map(sim), familyIds: fams.map(sim), unresolved, notInCatalog, byUser };
+}
+
+/** Zuordnung eines Ausschlussnamens speichern (nur nach Auswahl im Dialog). @param {string} name @param {any} value */
+function setResolution(name, value) {
+  const cur = eng();
+  const res = { ...(isObj(cur.exclusionResolutions) ? cur.exclusionResolutions : {}) };
+  if (value === null) delete res[EXDB.normName(name)]; else res[EXDB.normName(name)] = { ...value, name, at: Date.now() };
+  setEngineState({ ...cur, exclusionResolutions: res });
+}
+/** Katalogvorschläge für einen Namen: gemeinsame Wortteile (ab 4 Zeichen), sonst leer. @param {string} name */
+function similarExercises(name) {
+  const words = EXDB.normName(name).split(/[^a-zäöüß0-9]+/).filter((w) => w.length >= 4);
+  if (!words.length) return [];
+  return EXDB.exercises().filter((/** @type {any} */ e) => e.category === 'resistance' && words.some((w) => EXDB.normName(e.names.de).includes(w))).slice(0, 8);
+}
+/**
+ * Dialog: nicht zuordenbaren Ausschluss auflösen. Wahl einer Katalogübung schließt sie (und ihre Familie) aus; „kommt nicht vor“
+ * gilt nur für die aktuelle Katalogversion. Entwurf (Texte); fachliche Prüfung offen (C-174).
+ * @param {string} name
+ */
+export function openResolveExclusion(name) {
+  let q = '';
+  openSheet('Ausschluss zuordnen', (/** @type {() => void} */ close) => {
+    const wrap = h('div', { class: 'stack', 'data-dialog': 'azm-exclusion', 'data-name': name });
+    const pick = (/** @type {any} */ e) => { close(); setResolution(name, { exerciseId: e.exerciseId }); setMsg('training', 'ok', `„${name}“ → ${e.names.de}: wird nie automatisch eingeplant (auch ähnliche Varianten derselben Familie).`, 'EXCLUSION_RESOLVED'); U.rerender(); };
+    const list = h('div', { class: 'stack', 'data-code': 'AZM_EXCLUSION_CANDIDATES' });
+    const draw = () => {
+      const needle = EXDB.normName(q);
+      const items = needle.length >= 2 ? EXDB.exercises().filter((/** @type {any} */ e) => e.category === 'resistance' && EXDB.normName(e.names.de).includes(needle)).slice(0, 12) : similarExercises(name);
+      list.replaceChildren(...(items.length ? items.map((/** @type {any} */ e) => h('button', { class: 'btn block left', 'data-exercise-id': e.exerciseId, onclick: () => pick(e) }, e.names.de))
+        : [h('p', { class: 'small muted' }, needle.length >= 2 ? 'Keine passende Übung gefunden.' : 'Kein ähnlicher Name im Katalog – bitte suchen.')]));
+    };
+    const input = h('input', { class: 'text-input', type: 'search', placeholder: 'Übung im Katalog suchen', 'data-f': 'search', oninput: (/** @type {Event} */ ev) => { q = /** @type {HTMLInputElement} */ (ev.target).value; draw(); } });
+    draw();
+    wrap.append(
+      h('p', { class: 'small' }, `„${name}“ hast du als ausgeschlossen markiert (Schmerzen bzw. „Darf ich nicht machen“). Die Engine findet diese Übung nicht im Katalog und plant deshalb nicht automatisch.`),
+      h('p', { class: 'small muted' }, 'Welche Übung ist gemeint? Sie wird dann nie automatisch eingeplant.'),
+      input, list,
+      h('button', { class: 'btn block', 'data-action': 'azm-exclusion-none', onclick: () => {
+        close(); setResolution(name, { notInCatalog: true, catalogVersion: EXDB.EXDB_VERSION });
+        setMsg('training', 'ok', `„${name}“: als nicht im Katalog vorhanden bestätigt. Ändert sich der Katalog, fragt AZM erneut.`, 'EXCLUSION_RESOLVED'); U.rerender();
+      } }, 'Kommt im Katalog nicht vor'),
+      h('p', { class: 'small muted' }, 'Nur wählen, wenn keine der Übungen gemeint ist. Ähnliche Übungen werden dann nicht automatisch ausgeschlossen.'),
+      h('button', { class: 'btn ghost block', onclick: close }, 'Abbrechen'));
+    return wrap;
+  });
 }
 
 /** Engine-Anfrage aus den Formulardaten. @param {any} form @param {any} safety */
@@ -301,16 +377,25 @@ function requestForm(form) {
     h('div', { class: 'small muted' }, 'Ort'),
     h('div', { class: 'chips' }, LOCATIONS.map(([k, l]) => chip(l, form.location === k, () => setRequest({ location: k }), { 'data-location': k }))),
     h('div', { class: 'small muted' }, 'Ziel'),
-    h('div', { class: 'chips' }, GOALS.map(([k, l]) => chip(l, form.goal === k, () => setRequest({ goal: k }), { 'data-goal': k }))));
+    // Mit gemeinsamem Coach gibt es genau eine Eingabestelle für das Ziel (Training + Ernährung): hier nur Anzeige + „ändern“.
+    AZM_COACH_UI ? h('div', { class: 'list-row small', 'data-azm-goal': form.goal }, h('span', { class: 'grow' }, (GOALS.find(([k]) => k === form.goal) || ['', form.goal])[1], h('span', { class: 'muted' }, ' · gemeinsames Ziel im Coach')),
+      h('a', { class: 'btn small', href: '#/coach', 'data-action': 'azm-goal-change' }, 'ändern'))
+      : h('div', { class: 'chips' }, GOALS.map(([k, l]) => chip(l, form.goal === k, () => setRequest({ goal: k }), { 'data-goal': k }))));
 }
 
-/** Entwurf (Text): sichtbarer Hinweis, dass verbindliche Ausschlüsse an die Engine gehen. */
+/** Entwurf (Text): sichtbarer Hinweis, dass verbindliche Ausschlüsse an die Engine gehen; nicht zuordenbare Namen auflösbar (C-174). */
 function exclusionNote() {
   const x = userExclusions();
-  const n = x.exerciseIds.length + x.unresolved.length;
+  const n = excludedAppExercises().length;
   if (!n) return null;
-  return h('p', { class: 'small muted', 'data-code': 'AZM_EXCLUSIONS', 'data-excluded': x.exerciseIds.join(','), 'data-unresolved': String(x.unresolved.length) },
-    `Ausgeschlossen (👎 „Schmerzen“ / „Darf ich nicht machen“): ${n} Übung${n === 1 ? '' : 'en'} – werden nie automatisch eingeplant.`);
+  return h('div', { class: 'stack', 'data-code': 'AZM_EXCLUSIONS', 'data-excluded': x.exerciseIds.join(','), 'data-unresolved': String(x.unresolved.length) },
+    h('p', { class: 'small muted' }, `Ausgeschlossen (👎 „Schmerzen“ / „Darf ich nicht machen“): ${n} Übung${n === 1 ? '' : 'en'} – werden nie automatisch eingeplant.`),
+    x.unresolved.length ? h('p', { class: 'small warn' }, `${x.unresolved.length === 1 ? 'Eine Übung lässt' : `${x.unresolved.length} Übungen lassen`} sich nicht zuordnen. Bis du sie zuordnest, plant die Engine nicht automatisch.`) : null,
+    ...x.unresolved.map((name) => h('div', { class: 'list-row small', 'data-unresolved-name': name },
+      h('span', { class: 'grow' }, name), h('button', { class: 'btn small', 'data-action': 'azm-exclusion-resolve', onclick: () => openResolveExclusion(name) }, 'Zuordnen'))),
+    ...[...x.byUser, ...x.notInCatalog].map((name) => h('div', { class: 'list-row small', 'data-resolved-name': name },
+      h('span', { class: 'grow muted' }, `${name}: ${x.notInCatalog.includes(name) ? 'nicht im Katalog (bestätigt)' : 'von dir zugeordnet'}`),
+      h('button', { class: 'btn small ghost', 'data-action': 'azm-exclusion-reset', onclick: () => { setResolution(name, null); U.rerender(); } }, 'ändern'))));
 }
 
 function trainingSection() {
@@ -329,7 +414,7 @@ function trainingSection() {
     requestForm(form),
     exclusionNote(),
     blocked ? h('p', { class: 'warnbox', 'data-code': 'AZM_PLANNER_BLOCKED', 'data-reason': n ? 'LOCAL_SAFETY_NOTICE' : (pv ? pv.code : '') }, reason, need ? ` Benötigt etwa ${need} Min pro Einheit.` : '',
-      !n && pv && pv.code === 'EXCLUSIONS_UNRESOLVED' ? ` Nicht zuordenbar: ${userExclusions().unresolved.join(', ')}.` : '') : null,
+      !n && pv && pv.code === 'EXCLUSIONS_UNRESOLVED' ? ' Bitte die Übungen oben zuordnen.' : '') : null,
     h('button', { class: 'btn primary block', 'data-action': 'azm-generate', disabled: blocked || U.busy, onclick: () => openGenerate(pv) }, st.plan ? 'Plan neu erstellen' : 'Plan erstellen'),
     PLAN_SERVER_V1 ? h('button', { class: 'btn block', 'data-action': 'azm-reload', onclick: () => reloadFromServer(true) }, 'Neu laden') : null,
     msgEl('training'));
@@ -348,11 +433,11 @@ function planHead(st) {
     h('div', { class: 'group-label' }, 'Aktueller Engine-Plan'),
     h('p', { 'data-code': 'AZM_PLAN_VERSION', 'data-version': String(st.planVersion) }, `Planversion ${st.planVersion} · ${p.sessions.length} Einheiten pro Woche`),
     p.phase === 'deload' ? h('p', { class: 'note small', 'data-code': 'AZM_PHASE' }, 'Entlastungswoche aktiv (7 Tage), danach Überprüfung.') : p.phase === 'reentry' ? h('p', { class: 'note small', 'data-code': 'AZM_PHASE' }, 'Wiedereinstieg aktiv: Lasten werden neu ermittelt.') : null,
-    last ? h('p', { class: 'small muted' }, `Letzte Änderung: ${last.kind === 'reentry' && !p.phase && p.phaseEnded ? 'Zurück zum regulären Plan' : (KIND_LABEL[last.kind] || last.kind)}${last.local ? ` · ${LOCAL_LABEL}` : ''}`) : null,
+    last ? h('p', { class: 'small muted' }, `Letzte Änderung: ${(last.kind === 'reentry' || last.kind === 'phase_end') && !p.phase && p.phaseEnded ? KIND_LABEL.phase_end : (KIND_LABEL[last.kind] || last.kind)}${last.local ? ` · ${LOCAL_LABEL}` : ''}`) : null,
     h('p', { class: 'small muted' }, 'Sätze, Wiederholungen, Reserve (RIR), Pausen und Zeiten stammen aus der Engine. Nichts wird ohne deine Bestätigung geändert.'));
 }
 /** @type {Record<string, string>} */
-const KIND_LABEL = { generate: 'Plan erstellt', swap: 'Übung getauscht', deload: 'Entlastung', reentry: 'Wiedereinstieg', cardio: 'Ausdauer', progression: 'Laststeigerung', frequency: 'Trainingstage' };
+const KIND_LABEL = { generate: 'Plan erstellt', swap: 'Übung getauscht', deload: 'Entlastung', reentry: 'Wiedereinstieg', cardio: 'Ausdauer', progression: 'Laststeigerung', frequency: 'Trainingstage', phase_end: 'Zurück zum regulären Plan' };
 
 /** @param {any} l */
 function loadLabel(l) {
@@ -493,10 +578,12 @@ function openLog(plan, si, e) {
       h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'Wdh.'), h('input', { class: 'text-input', type: 'text', inputmode: 'numeric', 'data-f': 'reps', value: String(e.repRange[1]) })),
       h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, proto.unit === 'kg' || proto.unit === 'lb' ? `Last (${proto.unit})` : 'Last'), h('input', { class: 'text-input', type: 'text', inputmode: 'decimal', 'data-f': 'load', value: e.load && typeof e.load.value === 'number' ? kg(e.load.value) : '' })),
       h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'RIR'), SEL('rir', [['', 'unbekannt'], ['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5+']], String(e.targetRir ?? '')))),
-    h('div', { class: 'row', style: 'gap:8px' },
+    h('div', { class: 'azm-grid' },
       h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'RIR-Sicherheit'), SEL('conf', [['', 'keine Angabe'], ['low', 'niedrig'], ['medium', 'mittel'], ['high', 'hoch']], 'medium')),
       h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'Schmerz'), SEL('pain', [['none_confirmed', 'nein'], ['present', 'ja'], ['unknown', 'unklar']], 'unknown')),
-      h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'Technik'), SEL('tech', [['confirmed', 'ok'], ['unsure', 'unsicher']], 'confirmed')))));
+      h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'Technik'), SEL('tech', [['confirmed', 'ok'], ['unsure', 'unsicher']], 'confirmed')),
+      // C-174: Muskelversagen ausdrücklich erfragen; „unklar“ = unbekannt (null), nie als „nein“ erfunden.
+      h('label', { class: 'field grow' }, h('span', { class: 'small muted' }, 'Muskelversagen'), SEL('failure', [['false', 'nein'], ['true', 'ja'], ['', 'unklar']], 'false')))));
   openSheet(`Einheit erfassen: ${e.name}`, (/** @type {() => void} */ close) => h('div', { class: 'stack', 'data-dialog': 'azm-log' },
     h('p', { class: 'small muted' }, `Geplant: ${e.sets} × ${range(e.repRange)} Wdh. · RIR ${range(e.rirRange)} · Pause ${e.restSec} s. Trag ein, was du tatsächlich gemacht hast.`),
     h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Datum'), date),
@@ -512,7 +599,7 @@ function openLog(plan, si, e) {
         const rir = v('rir');
         return { kind: 'work', reps: Number(v('reps')), load: v('load') === '' ? (proto.unit === 'kg' || proto.unit === 'lb' ? NaN : 0) : Number(v('load').replace(',', '.')),
           rir: rir === '' ? null : Number(rir), ...(rir === '5' ? { rirAtLeast: true } : {}), ...(v('conf') ? { rirConfidence: v('conf') } : {}),
-          technique: v('tech'), pain: v('pain'), restSec: i === 0 ? null : (/** @type {HTMLInputElement} */ (restOk).checked ? e.restSec : null), failure: false };
+          technique: v('tech'), pain: v('pain'), restSec: i === 0 ? null : (/** @type {HTMLInputElement} */ (restOk).checked ? e.restSec : null), failure: v('failure') === '' ? null : v('failure') === 'true' };
       });
       const st = eng();
       const kind = plan.phase === 'deload' ? 'deload' : plan.phase === 'reentry' ? 'reentry' : 'regular';
@@ -524,7 +611,7 @@ function openLog(plan, si, e) {
       const future = day > localDate() || (endMs !== null && endMs > Date.now());
       if (issues.length || future) {
         err.hidden = false;
-        err.textContent = future ? 'Datum oder Uhrzeit liegt in der Zukunft.' : `Bitte prüfen: ${issues.map((f) => (/reps/.test(f) ? 'Wiederholungen' : /load/.test(f) ? 'Last' : /performedOn/.test(f) ? 'Datum' : f)).filter((t, i, a) => a.indexOf(t) === i).join(', ')}`;
+        err.textContent = future ? 'Datum oder Uhrzeit liegt in der Zukunft.' : `Bitte prüfen: ${issues.map((f) => (/reps/.test(f) ? 'Wiederholungen' : /load/.test(f) ? 'Last' : /performedOn/.test(f) ? 'Datum' : /failure/.test(f) ? 'Muskelversagen' : f)).filter((t, i, a) => a.indexOf(t) === i).join(', ')}`;
         return;
       }
       close();
@@ -665,7 +752,7 @@ function cardioLogSection(st) {
 }
 
 /** @param {any} plan @param {any} block */
-function openCardioLog(plan, block) {
+export function openCardioLog(plan, block, where = 'cardiolog') {
   const main = mainSeg(block);
   if (!main) return;
   const pool = /** @type {any} */ (TE.cardioModalities(db(), reqOfPlan(plan))).pool || [];
@@ -725,7 +812,7 @@ function openCardioLog(plan, block) {
       close();
       const cur = eng();
       setEngineState({ ...cur, cardioLogs: [...cur.cardioLogs, log].slice(-300) });
-      setMsg('cardiolog', log.symptomStatus === 'reported' || log.symptomStatus === 'unsure' ? 'block' : 'ok',
+      setMsg(where, log.symptomStatus === 'reported' || log.symptomStatus === 'unsure' ? 'block' : 'ok',
         log.symptomStatus === 'reported' || log.symptomStatus === 'unsure' ? 'Erfasst. Beschwerden gemeldet – bitte den Sicherheitsablauf nutzen. Keine Steigerung.' : `Erfasst: Ausdauer ${skipped ? 'ausgelassen' : `${m} Min Hauptteil`}`, 'CARDIO_LOG_SAVED');
       U.rerender();
     } }, 'Speichern'),
@@ -799,7 +886,38 @@ function overlay(plan, reduced, phase) {
   }) };
 }
 /** Regulärer Ausgangsplan (ohne Metadaten der reduzierten Phase). @param {any} plan */
-const regularOf = (plan) => { const { basePlan: _b, phaseStartedOn: _s, phaseEnded: _e, ...rest } = plan; return rest; };
+const regularOf = (plan) => { const { basePlan: _b, phaseRestore: _r, phaseStartedOn: _s, phaseEnded: _e, phaseDurationDays: _d, ...rest } = plan; return rest; };
+/**
+ * C-174: Statt des vollständigen Regulärplans (vorher basePlan = doppelte Plangröße) nur die Werte speichern, die die reduzierte
+ * Phase überlagert: Sätze, Reserve (RIR) je Übung und die Zeit je Einheit. Lasten werden NICHT zurückgesetzt (Engine: keine
+ * automatische Rückkehr zur alten Last, DEL-13/REC-29); sie bleiben „prüfen“ bzw. „neu kalibrieren“.
+ * @param {any} plan regulärer Plan
+ */
+export const phaseRestoreOf = (plan) => ({ v: 1, sessions: plan.sessions.map((/** @type {any} */ s) => ({ timeline: s.timeline,
+  exercises: s.exercises.map((/** @type {any} */ e) => ({ exerciseId: e.exerciseId, sets: e.sets, rirRange: e.rirRange, targetRir: e.targetRir })) })) });
+/**
+ * Regulären Plan am Ende einer reduzierten Phase wiederherstellen (ohne Neuplanung). Ältere Stände mit basePlan bleiben lesbar
+ * (Sätze/RIR/Zeit aus basePlan, Lasten wie oben). null = nicht wiederherstellbar → „Plan neu erstellen“.
+ * @param {any} plan Plan in der Phase
+ */
+export function restoreRegular(plan) {
+  if (!isObj(plan) || !Array.isArray(plan.sessions)) return null;
+  const legacy = isObj(plan.basePlan) && plan.basePlan.ok === true && Array.isArray(plan.basePlan.sessions) ? phaseRestoreOf(plan.basePlan) : null;
+  const r = legacy || (isObj(plan.phaseRestore) && Array.isArray(plan.phaseRestore.sessions) ? plan.phaseRestore : null);
+  if (!r || r.sessions.length !== plan.sessions.length) return null;
+  const sessions = plan.sessions.map((/** @type {any} */ s, /** @type {number} */ i) => {
+    const rs = r.sessions[i];
+    if (!isObj(rs) || !Array.isArray(rs.exercises)) return s;
+    return { ...s, ...(isObj(rs.timeline) ? { timeline: rs.timeline } : {}), exercises: s.exercises.map((/** @type {any} */ e) => {
+      const x = rs.exercises.find((/** @type {any} */ y) => isObj(y) && y.exerciseId === e.exerciseId);
+      // Nach einem Tausch in der Phase gibt es keinen Ausgangswert: Übung bleibt wie im Plan.
+      return x ? { ...e, sets: x.sets, rirRange: x.rirRange, targetRir: x.targetRir ?? (Array.isArray(x.rirRange) ? x.rirRange[0] : e.targetRir) } : e;
+    }) };
+  });
+  const next = { ...regularOf(plan), sessions };
+  delete next.phase;
+  return next;
+}
 /** Deload-Prüfung aus gespeicherten Daten. @param {any} plan */
 function deloadCheck(plan) {
   const consumed = Array.isArray(plan.consumedSessionIds) ? plan.consumedSessionIds : [];
@@ -868,40 +986,45 @@ export async function acceptAdaptation(kind, r, cand, decisionId, where) {
   if (!cur.plan || !cur.plan.ok) { setMsg(where, 'block', reasonText('PROPOSAL_STALE'), 'PROPOSAL_STALE'); U.rerender(); return null; }
   const a = /** @type {any} */ (TE.applyAdaptation(r.proposal, { planVersion: String(cur.planVersion), safetyRevision: String(cur.safetyRevision ?? 'lokal'), safety: previewSafety(), safetyReports: [], phase: kind === 'deload' ? 'deload_proposed' : 'reentry_proposed' }, 'accept'));
   if (!a.applied) { setMsg(where, 'block', reasonText(a.code), a.code); U.rerender(); return null; }
-  const base = regularOf(cur.plan);
   const consumed = [...(Array.isArray(cur.plan.consumedSessionIds) ? cur.plan.consumedSessionIds : []), ...(cand && Array.isArray(cand.consumesSessionIds) ? cand.consumesSessionIds : [])];
-  // Ausgangsplan bleibt im Plan erhalten, damit „Entlastung beenden“ ohne Neuplanung zum regulären Plan zurückkehrt.
-  return applyChange(kind, { ...overlay(cur.plan, r.sessions, kind), basePlan: base, phaseStartedOn: localDate(), consumedSessionIds: [...new Set(consumed)].slice(-200) }, decisionId, where);
+  // Nur die überlagerten Ausgangswerte bleiben erhalten (phaseRestore), damit „Entlastung beenden“ ohne Neuplanung zurückkehrt.
+  return applyChange(kind, { ...overlay(regularOf(cur.plan), r.sessions, kind), phaseRestore: phaseRestoreOf(cur.plan), phaseStartedOn: localDate(),
+    ...(kind === 'deload' && r.proposal && Number.isInteger(r.proposal.durationDays) ? { phaseDurationDays: r.proposal.durationDays } : {}), consumedSessionIds: [...new Set(consumed)].slice(-200) }, decisionId, where);
 }
 /**
- * Entlastung beenden / Wiedereinstieg abschließen (C-163): Rückkehr zum regulären Ausgangsplan nur nach Bestätigung, über
- * commitPlan mit kind 'reentry' (Integrationsschicht kennt keinen eigenen Rückkehr-Typ). Phasenwechsel wird mit
- * transitionPhase geprüft (Phase → review_pending → regular; Safety-Sperre verhindert die Rückkehr).
+ * Entlastung beenden / Wiedereinstieg abschließen (C-163/C-174): Rückkehr zum regulären Plan nur nach Bestätigung, als eigene
+ * Art „phase_end“ (Integrationsschicht; an den Server geht sie als „reentry“, bis es dort eine eigene Art gibt). Phasenwechsel
+ * wird mit transitionPhase geprüft (Phase → review_pending → regular; Safety-Sperre verhindert die Rückkehr).
+ * Auch vom gemeinsamen Coach (N2) genutzt.
  * @param {'deload'|'reentry'} phase
  */
-function openEndPhase(phase) {
+export function openEndPhase(phase, where = 'adapt') {
   const decisionId = newId();
   const st = eng();
+  if (!st.plan || st.plan.phase !== phase) { setMsg(where, 'block', reasonText('PROPOSAL_STALE'), 'PROPOSAL_STALE'); U.rerender(); return; }
   const sets = (/** @type {any[]} */ ss) => ss.reduce((n, s) => n + s.exercises.reduce((/** @type {number} */ m, /** @type {any} */ e) => m + e.sets, 0), 0);
-  const base = isObj(st.plan.basePlan) && st.plan.basePlan.ok === true ? st.plan.basePlan : null;
+  const back = restoreRegular(st.plan);
+  const since = st.plan.phaseStartedOn && TE.isCalendarDate(st.plan.phaseStartedOn) ? TE.daysBetween(st.plan.phaseStartedOn, localDate()) : null;
   openSheet(phase === 'deload' ? 'Entlastung beenden?' : 'Wiedereinstieg abschließen?', (/** @type {() => void} */ close) => h('div', { class: 'stack', 'data-dialog': `azm-${phase}-end` },
-    base ? h('div', {}, diffRow('Arbeitssätze pro Woche', sets(st.plan.sessions), sets(base.sessions)), diffRow('Trainingstage', 'gleich', 'gleich'))
+    back ? h('div', {}, diffRow('Arbeitssätze pro Woche', sets(st.plan.sessions), sets(back.sessions)), diffRow('Trainingstage', 'gleich', 'gleich'),
+      diffRow('Last', phase === 'deload' ? 'prüfen' : 'neu kalibrieren', 'wird in der ersten Einheit geprüft'))
       : h('p', { class: 'warnbox small' }, 'Der reguläre Ausgangsplan ist nicht gespeichert – bitte „Plan neu erstellen“ nutzen.'),
+    phase === 'deload' && since !== null && since < 7 ? h('p', { class: 'note small', 'data-code': 'AZM_PHASE_EARLY' }, `Die Entlastung läuft erst seit ${since} Tag${since === 1 ? '' : 'en'} (vorgesehen: 7 Tage). Du kannst sie trotzdem beenden.`) : null,
     h('p', { class: 'small' }, phase === 'deload' ? 'Zurück zum regulären Plan. Lasten werden in der ersten Einheit geprüft, nicht automatisch erhöht.' : 'Zurück zum regulären Plan. Lasten bleiben wie neu ermittelt, nicht automatisch auf das alte Niveau.'),
     h('p', { class: 'small muted' }, `Planversion ${st.planVersion} → ${st.planVersion + 1}`),
-    base ? h('button', { class: 'btn primary block', 'data-action': `azm-${phase}-end-accept`, onclick: () => {
-      close();
-      const cur = eng();
-      if (!cur.plan || cur.plan.phase !== phase || !isObj(cur.plan.basePlan)) { setMsg('adapt', 'block', reasonText('PROPOSAL_STALE'), 'PROPOSAL_STALE'); U.rerender(); return; }
-      const hold = !!notice();
-      const t1 = /** @type {any} */ (TE.transitionPhase(phase, 'review_pending', { userConfirmed: true, safetyHold: hold }));
-      const t2 = t1.ok ? /** @type {any} */ (TE.transitionPhase('review_pending', 'regular', { userConfirmed: true, safetyHold: hold, reasonCode: phase === 'deload' ? 'DELOAD_FINISHED' : 'REENTRY_FINISHED' })) : t1;
-      if (!t2.ok) { setMsg('adapt', 'block', t2.code === 'SAFETY_HOLD_ACTIVE' ? reasonText('LOCAL_SAFETY_NOTICE') : reasonText(t2.code), t2.code); U.rerender(); return; }
-      const next = { ...regularOf(cur.plan.basePlan), consumedSessionIds: cur.plan.consumedSessionIds || [], phaseEnded: phase, ...(isObj(cur.plan.cardio) ? { cardio: cur.plan.cardio } : {}) };
-      delete next.phase;
-      applyChange('reentry', next, decisionId, 'adapt');
-    } }, phase === 'deload' ? 'Entlastung beenden' : 'Wiedereinstieg abschließen') : null,
-    h('button', { class: 'btn block', 'data-action': `azm-${phase}-end-reject`, onclick: () => { close(); setMsg('adapt', 'block', reasonText('REJECTED_BY_USER'), 'REJECTED_BY_USER'); U.rerender(); } }, 'Abbrechen')));
+    back ? h('button', { class: 'btn primary block', 'data-action': `azm-${phase}-end-accept`, onclick: () => { close(); endPhase(phase, decisionId, where); } }, phase === 'deload' ? 'Entlastung beenden' : 'Wiedereinstieg abschließen') : null,
+    h('button', { class: 'btn block', 'data-action': `azm-${phase}-end-reject`, onclick: () => { close(); setMsg(where, 'block', reasonText('REJECTED_BY_USER'), 'REJECTED_BY_USER'); U.rerender(); } }, 'Abbrechen')));
+}
+/** Bestätigtes Phasenende übernehmen. @param {'deload'|'reentry'} phase @param {string} decisionId @param {string} where */
+export async function endPhase(phase, decisionId, where) {
+  const cur = eng();
+  const next = cur.plan && cur.plan.phase === phase ? restoreRegular(cur.plan) : null;
+  if (!next) { setMsg(where, 'block', reasonText('PROPOSAL_STALE'), 'PROPOSAL_STALE'); U.rerender(); return null; }
+  const hold = !!notice();
+  const t1 = /** @type {any} */ (TE.transitionPhase(phase, 'review_pending', { userConfirmed: true, safetyHold: hold }));
+  const t2 = t1.ok ? /** @type {any} */ (TE.transitionPhase('review_pending', 'regular', { userConfirmed: true, safetyHold: hold, reasonCode: phase === 'deload' ? 'DELOAD_FINISHED' : 'REENTRY_FINISHED' })) : t1;
+  if (!t2.ok) { setMsg(where, 'block', t2.code === 'SAFETY_HOLD_ACTIVE' ? reasonText('LOCAL_SAFETY_NOTICE') : reasonText(t2.code), t2.code); U.rerender(); return null; }
+  return applyChange('phase_end', { ...next, consumedSessionIds: cur.plan.consumedSessionIds || [], phaseEnded: phase }, decisionId, where);
 }
 
 // ───────────────────────── Check-ins vor und nach dem Training (C-163) ─────────────────────────
@@ -909,7 +1032,7 @@ function openEndPhase(phase) {
 // mit bekanntem Ende (App-Training oder erfasste Uhrzeit), nur 0–24 h nach dem Ende (adaptation.js checkinTiming).
 const DAY_MS = 24 * 3600 * 1000;
 /** Einheiten mit bekanntem Ende in den letzten 24 h ohne Post-Check-in. */
-function openPostSessions() {
+export function openPostSessions() {
   const now = Date.now();
   const done = new Set(eng().checkins.filter((/** @type {any} */ c) => c && c.phase === 'post').map((/** @type {any} */ c) => c.sessionId));
   /** @type {Map<string, any>} */
@@ -938,7 +1061,7 @@ function postCheckinCard() {
     m);
 }
 /** @param {{ sessionId: string, endedAt: string, label: string }} sess */
-function openPostCheckin(sess) {
+export function openPostCheckin(sess, where = 'post') {
   /** @type {Record<string, any>} */
   const val = {};
   let rpe = '';
@@ -955,12 +1078,12 @@ function openPostCheckin(sess) {
         /** @type {Record<string, any>} */
         const rec = { checkinId: `c-${newId()}`, sessionId: sess.sessionId, phase: 'post', recordedAt: new Date().toISOString(), ...val, ...(rpe !== '' ? { sessionRpe: { scaleId: 'session_rpe_0_10', value: Number(rpe) } } : {}) };
         const tm = /** @type {any} */ (TE.checkinTiming({ endedAt: sess.endedAt }, rec));
-        if (TE.validateCheckin(rec).length || !tm.usable) { close(); setMsg('post', 'block', tm.usable ? 'Angaben ungültig – nichts gespeichert.' : 'Zu spät oder vor dem Ende – nichts gespeichert.', 'CHECKIN_INVALID'); U.rerender(); return; }
+        if (TE.validateCheckin(rec).length || !tm.usable) { close(); setMsg(where, 'block', tm.usable ? 'Angaben ungültig – nichts gespeichert.' : 'Zu spät oder vor dem Ende – nichts gespeichert.', 'CHECKIN_INVALID'); U.rerender(); return; }
         close();
         const st = eng();
         setEngineState({ ...st, checkins: [...st.checkins, rec].slice(-120) });
         const warn = rec.symptomStatus === 'reported' || rec.symptomStatus === 'unsure';
-        setMsg('post', warn ? 'block' : 'ok', warn ? 'Gespeichert. Beschwerden gemeldet – bitte den Sicherheitsablauf nutzen.' : 'Gespeichert. Automatisch geändert wird nichts.', 'POST_CHECKIN_SAVED');
+        setMsg(where, warn ? 'block' : 'ok', warn ? 'Gespeichert. Beschwerden gemeldet – bitte den Sicherheitsablauf nutzen.' : 'Gespeichert. Automatisch geändert wird nichts.', 'POST_CHECKIN_SAVED');
         U.rerender();
       } }, 'Speichern'),
       h('button', { class: 'btn block', onclick: close }, 'Abbrechen')]);
@@ -1017,7 +1140,8 @@ function savePreCheckin(values, where) {
 /**
  * Aus app.js nach S.finishSession (nur mit Schalter). Übernimmt Arbeitssätze (Gewicht, Wiederholungen) von Übungen, die im
  * aktuellen Engine-Plan stehen, als Expositionen (sessionId app-<id>, echte Start-/Endzeit). Die App erfasst weder RIR noch
- * Technik/Schmerz je Satz: RIR null, rirConfidence fehlt (= unbekannt), Technik „unsicher“, Schmerz „unbekannt“ – nichts erfunden.
+ * Technik/Schmerz/Muskelversagen je Satz: RIR null, rirConfidence fehlt (= unbekannt), Technik „unsicher“, Schmerz „unbekannt“,
+ * Muskelversagen null (= unbekannt, C-174) – nichts erfunden.
  * Solche Expositionen zählen daher nicht als Leistungsvergleich oder Lastreferenz. Idempotent je Übung/Einheit.
  * @param {any} s beendete Session
  */
@@ -1039,7 +1163,7 @@ export function onSessionFinished(s) {
       const work = S.workingSets(entry);
       if (!proto || !work.length) { skipped++; continue; }
       const x = { exposureId: `app-${s.id}-${entry.id || entry.exId}`, sessionId: `app-${s.id}`, performedOn: localDate(new Date(s.start)), kind, status: 'completed', revision: 1, protocol: proto,
-        sets: work.map((/** @type {any} */ w) => ({ kind: 'work', reps: w.r, load: typeof w.w === 'number' ? w.w : (proto.unit === 'none' ? 0 : NaN), rir: null, technique: 'unsure', pain: 'unknown', restSec: null, failure: false })),
+        sets: work.map((/** @type {any} */ w) => ({ kind: 'work', reps: w.r, load: typeof w.w === 'number' ? w.w : (proto.unit === 'none' ? 0 : NaN), rir: null, technique: 'unsure', pain: 'unknown', restSec: null, failure: null })),
         planVersion: st.planVersion, startedAt: new Date(s.start).toISOString(), endedAt: new Date(s.end).toISOString(), source: 'app_session' };
       if (have.has(x.exposureId) || TE.validateExposure(x).length) { skipped++; continue; }
       add.push(x);
@@ -1199,3 +1323,16 @@ export function progressionDecisions() {
 export function takeMessage(where) { const m = U.msg[where] || null; delete U.msg[where]; return m; }
 /** Neue Entscheidungs-ID (wie in den Dialogen). */
 export const newDecisionId = () => newId();
+/** Neuzeichnen für den Coach setzen, falls app.js dieses Modul (ohne AZM_ENGINE_UI) nicht selbst initialisiert hat. @param {() => void} fn */
+export function ensureRerender(fn) { if (!U.rerenderSet && typeof fn === 'function') U.rerender = fn; }
+/** Tage seit Beginn der reduzierten Phase (oder null). @param {any} plan */
+export const phaseDays = (plan) => (isObj(plan) && plan.phaseStartedOn && TE.isCalendarDate(plan.phaseStartedOn) ? TE.daysBetween(plan.phaseStartedOn, localDate()) : null);
+/** Geplante Cardio-Blöcke des gespeicherten Plans (für „Ausdauer erfassen“ im Coach). */
+export function cardioBlocks() {
+  const p = eng().plan;
+  const c = isObj(p) && p.ok && isObj(p.cardio) && p.cardio.preference !== 'none' && Array.isArray(p.cardio.blocks) ? p.cardio : null;
+  if (!c) return [];
+  return c.blocks.map((/** @type {any} */ b) => { const slot = (c.slots || []).find((/** @type {any} */ x) => x.slotId === b.slotId); const m = mainSeg(b); return { block: b, weekday: slot ? slot.weekday : null, minutes: m ? mins(m.durationSec) : null }; });
+}
+/** Erfasste Ausdauer-Einheiten (gültig). */
+export const documentedCardioLogs = () => cardioLogs();

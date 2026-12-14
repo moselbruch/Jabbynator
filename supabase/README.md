@@ -22,3 +22,11 @@ Lokale Tests (ohne Netz, ohne echte KI-Aufrufe, Node.js ab 22.18): im Hauptordne
 ## Migrationen (AZM 2.0, ENTWURF – nicht produktiv ausgeführt)
 
 Reihenfolge, Wartungsfenster, Flags, Kontrollen und Rollback: `audit/AZM_N2_ROLLOUT_RUNBOOK.md`. Kurz: Altskripte oben (setup, buddies, photos, nutrition, reminders, update-security-backup), dann `migrations/` in Dateinamen-Reihenfolge, `catalog/azm-exercise-catalog.generated.sql` direkt nach `20261215_n1_server.sql`. Altskripte danach **nie** erneut einspielen (sonst alle Migrationen erneut). Selbstprüfung nach jedem Schritt: `select public.azm_rollout_check();` (ab `20261216_n2_privacy.sql`). Lokal geprüft mit `AZM_PG=<socket>:<port> npm run test:db`.
+
+## Release AZM 2.0 (Entwurf, nicht ausgerollt)
+
+- **Migration** `migrations/20261217_release.sql` nach `20261216_n2_privacy.sql`: Export/Löschung auch für gesperrte Konten (C-192), Kontolöschung vorbereitet (`azm_account_delete_prepare`, nur service_role, letzter Admin geschützt), Bereinigung schließt hängengebliebene `sent`-Zeilen ab (C-162). Selbstprüfung danach wie oben.
+- **Rollback**: je Migration seit P0.2 ein Skript in `rollback/` (`<migration>.down.sql`), streng in umgekehrter Reihenfolge (die Skripte brechen sonst mit `ROLLBACK_ORDER` ab). Datenverlust steht jeweils im Kopf (neue Tabellen); die Tabellenrechte-Härtung aus `20261216` bleibt bewusst bestehen. Lokal geprüft mit `tests/db/release-rollback.test.mjs`.
+- **KI-Konfiguration** zentral in `functions/_shared/ai-config.ts`: Modell **nur** aus der Variable `AZM_AI_MODEL` (Allowlist: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`). Ohne sie antworten `analyze-food` und `generate-plan` mit 503 `AI_MODEL_NOT_CONFIGURED` (kein KI-Aufruf, kein Kontingent). Optional `AZM_AI_PRICE_INPUT_USD_PER_MTOK` / `AZM_AI_PRICE_OUTPUT_USD_PER_MTOK` (Kostenschätzung im Function-Log).
+- **Deployment nur noch per Supabase CLI** (`supabase functions deploy <name>`): die Functions importieren `../_shared/ai-config.ts` bzw. mehrere Dateien; das Einfügen einer einzelnen `index.ts` im Dashboard-Editor reicht nicht mehr.
+- **Edge Function `delete-account`** (Art. 17): vorbereitet, standardmäßig aus (`AZM_ACCOUNT_DELETE_ENABLED` muss `"true"` sein). Nicht deployen, solange die Freigabe fehlt.

@@ -21,7 +21,7 @@ const RULE = Object.fromEntries(CONFLICT_RULES.map((r) => [r.id, r]));
 export const ruleText = (/** @type {string} */ id) => (RULE[id] ? RULE[id].text : null);
 
 /** Grundpriorität je Vorschlagsart (kleiner = wichtiger). H_DEV. */
-export const PRIORITY = Object.freeze({ safety_review: 0, goal_align: 10, training_readiness: 15, training_deload: 20, training_replan: 25, nutrition_trend: 30, training_progression: 40, nutrition_apply_targets: 50 });
+export const PRIORITY = Object.freeze({ safety_review: 0, goal_align: 10, training_readiness: 15, training_deload: 20, training_phase_end: 22, training_replan: 25, nutrition_trend: 30, training_progression: 40, nutrition_apply_targets: 50 });
 
 const isObj = (/** @type {any} */ v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Zahl in deutscher Schreibweise (Tausenderpunkt, Dezimalkomma), deterministisch ohne Locale. @param {number} n */
@@ -41,7 +41,7 @@ const proposal = (id, kind, source, title, bindingText, bindingCode, action, req
 /**
  * Vorschläge bilden.
  * input = { goal (resolveGoal-Ergebnis), stored: { trainingGoal, nutritionGoal }, safety: { trainingBlocked, nutritionBlocked, nutritionCode? },
- *   week (buildJointWeek), progress (evaluateProgress), training: { plan, planVersion, safetyRevision },
+ *   week (buildJointWeek), progress (evaluateProgress), training: { plan, planVersion, safetyRevision, phaseDays? },
  *   progressions?: [{ exerciseId, name, decision }] (recommendProgression), currentTargets?: state.nutrition.targets }
  * @param {any} input
  */
@@ -96,6 +96,17 @@ export function recommend(input) {
       deloadProposal = proposal('training_deload', 'training_deload', 'training', `Entlastungswoche: Arbeitssätze ${dl.weeklySets.before} → ${dl.weeklySets.after}`, dl.explanation.join(' '), dl.code,
         { engine: 'training', kind: 'commitPlan', planKind: 'deload', durationDays: 7 }, true, { engineResult: dl, candidate: deload });
       all.push(deloadProposal);
+    }
+  }
+
+  // ── Ende der Entlastung (C-150/C-163): nach der gewählten Dauer Überprüfung anbieten (Engine: reviewAfter, nie automatisch) ──
+  const phaseDays = Number.isInteger(training.phaseDays) ? training.phaseDays : null;
+  if (plan && plan.phase === 'deload' && phaseDays !== null) {
+    const dur = Number.isInteger(plan.phaseDurationDays) ? plan.phaseDurationDays : 7;
+    if (phaseDays >= dur) {
+      all.push(proposal('training_phase_end', 'training_phase_end', 'training', 'Entlastungswoche beenden',
+        `Die Entlastung läuft seit ${phaseDays} Tagen (vorgesehen: ${dur}). Zurück zum regulären Plan: Sätze und Reserve wie vorher, Lasten werden in der ersten Einheit geprüft, nicht automatisch erhöht. Gilt erst nach deiner Bestätigung.`,
+        'DELOAD_REVIEW_DUE', { engine: 'training', kind: 'commitPlan', planKind: 'phase_end', phase: 'deload' }, true));
     }
   }
 

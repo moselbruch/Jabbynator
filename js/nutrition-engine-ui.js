@@ -21,6 +21,7 @@ import * as NE from './nutrition-engine/index.js';
 import { SIM_FOODS } from './nutrition-engine/sim-foods.js';
 import { assessReadiness } from './training-engine/adaptation.js';
 import { NUTRITION_TEST_FOODS, NUTRITION_AI_CLIENT } from './n1-dev-config.js';
+import { AZM_COACH_UI } from './n2-dev-config.js';
 
 export const N1_BANNER = 'Ernährungsengine · intern · nicht freigegeben · Schätzung';
 export const TEST_FOODS_LABEL = 'Testbetrieb · Lebensmitteldaten nicht freigegeben';
@@ -47,41 +48,11 @@ const PAL_OPTIONS = [[1.4, 'überwiegend sitzend'], [1.6, 'leicht aktiv'], [1.8,
 /** @type {[number, string][]} */
 const BASE_PAL_OPTIONS = [[1.4, 'sitzend'], [1.5, 'sitzend, etwas Gehen'], [1.6, 'leicht aktiv'], [1.7, 'aktiv'], [1.8, 'aktiv'], [2.0, 'körperliche Arbeit']];
 
-// Entwurf: Texte für Codes der Mahlzeitenplanung/Ausschlüsse (die Engine liefert dafür keine Texte).
-/** @type {Record<string, string>} */
-const MEAL_TEXT = {
-  NO_RELEASED_FOODS: 'Es gibt noch keine fachlich freigegebenen Lebensmitteldaten. Deshalb erstellt AZM noch keine automatischen Mahlzeitenpläne.',
-  NO_FOODS_AFTER_EXCLUSIONS: 'Nach deinen Ausschlüssen bleiben keine passenden Lebensmittel übrig.',
-  NO_CANDIDATES_FOR_SLOT: 'Für mindestens eine Mahlzeit gibt es keine passenden Bausteine.',
-  TARGETS_NOT_REACHABLE: 'Mit den verfügbaren Lebensmitteln lässt sich dieses Tagesziel nicht innerhalb der Toleranz treffen. AZM erstellt dann keinen Teilplan.',
-  WEEK_PLAN_FAILED: 'Mindestens ein Tag ließ sich nicht planen. AZM erstellt keinen unvollständigen Wochenplan.',
-  SAFETY_BLOCKED: 'Die Sicherheitsprüfung sperrt automatische Mahlzeitenpläne.',
-  EXCLUSIONS_BLOCKED: 'Deine Angaben zu Ernährungsform, Allergien oder Wünschen sind nicht eindeutig. Deshalb plant AZM nicht automatisch.',
-  TARGETS_INVALID: 'Die Tagesziele sind für die Planung ungültig.',
-  MEALS_PER_DAY_UNSUPPORTED: 'Diese Mahlzeitenzahl wird nicht unterstützt.',
-  DISTRIBUTION_INVALID: 'Die Verteilung auf die Mahlzeiten ist ungültig.',
-  TOLERANCE_INVALID: 'Die Toleranz der Tagesziele ist ungültig.',
-  NO_ALTERNATIVES: 'Für diese Mahlzeit gibt es keine geprüfte Alternative, die das Tagesziel einhält.',
-  PLAN_INVALID: 'Der Plan hat sich geändert. Bitte neu berechnen.',
-  SLOT_INVALID: 'Diese Mahlzeit gibt es im Plan nicht.',
-  CANDIDATE_UNKNOWN: 'Diese Alternative gibt es nicht mehr. Bitte neu laden.',
-};
-/** @type {Record<string, string>} */
-const EXCL_TEXT = {
-  ALLERGY_ANSWER_MISSING: 'Die Frage nach Lebensmittelallergien ist nicht beantwortet. Ohne Antwort plant AZM keine Mahlzeiten automatisch.',
-  ALLERGY_UNSPECIFIED: 'Du hast eine Lebensmittelallergie angegeben, aber nicht genau welche. AZM plant dann keine Mahlzeiten automatisch.',
-  ALLERGY_ANSWER_INCONSISTENT: 'Deine Angaben zu Allergien widersprechen sich. AZM plant dann keine Mahlzeiten automatisch.',
-  ALLERGEN_NOT_STRUCTURED: 'Eine Allergieangabe lässt sich nicht eindeutig zuordnen. AZM plant dann keine Mahlzeiten automatisch.',
-  INTOLERANCE_NOT_STRUCTURED: 'Eine Unverträglichkeit lässt sich nicht eindeutig zuordnen. AZM plant dann keine Mahlzeiten automatisch.',
-  FREE_TEXT_ALLERGY: 'Dein Freitext erwähnt eine Allergie. Allergien wertet AZM nicht aus Freitext aus – die automatische Planung bleibt gesperrt. Prüfe Zutaten bitte immer selbst.',
-  FREE_TEXT_UNMAPPED: 'Ein Teil deines Freitexts lässt sich nicht eindeutig zuordnen. Damit nichts übersehen wird, plant AZM nicht automatisch.',
-  FREE_TEXT_MEDICAL: 'Dein Freitext enthält einen gesundheitlichen Begriff. Den legt AZM nicht selbst aus – die automatische Planung bleibt gesperrt.',
-  DIET_MISSING: 'Deine Ernährungsform ist nicht angegeben.',
-  DIET_UNKNOWN: 'Deine Ernährungsform ist unbekannt.',
-  AUTOMATIC_PLANNING_BLOCKED: 'Die automatische Planung ist gesperrt.',
-  SAFETY_ACCESS_BLOCKED: 'Die Sicherheitsprüfung sperrt automatische Mahlzeitenpläne.',
-  EXCLUSIONS_INPUT_INVALID: 'Deine Angaben sind nicht lesbar.',
-};
+// C-179: Texte für Codes der Mahlzeitenplanung/Ausschlüsse stammen zentral aus der Engine (NE.MEAL_TEXTS, NE.EXCLUSION_TEXTS).
+/** @param {string} code */
+const mealText = (code) => NE.mealTextOf(code) || NE.textOf(code) || `Nicht möglich (Code ${code}).`;
+/** @param {string} code */
+const exclText = (code) => NE.exclusionTextOf(code) || `Angabe ungeklärt (Code ${code}).`;
 /** @type {[string, string][]} */
 const WIZARD_DIETS = [['all', 'Ich esse alles'], ['nopork', 'Kein Schweinefleisch'], ['pesc', 'Pescetarisch'], ['veg', 'Vegetarisch'], ['vegan', 'Vegan']];
 /** H_DEV (Entwurf): Ein Ernährungstag gilt für den Trend als vollständig, wenn mindestens 3 verschiedene Mahlzeiten erfasst sind. */
@@ -108,25 +79,46 @@ const chip = (label, on, fn, attrs = {}) => h('button', { class: `chip ${on ? 's
 const engineText = (code, text, cls = '') => h('p', { class: `small ${cls}`.trim(), 'data-n1-text': code }, text || NE.textOf(code) || code);
 
 // ───────────────────────── Einstellungen ─────────────────────────
-/** Gespeicherte Engine-Einstellungen (state.nutrition.engineSettings) mit Standardwerten. Genau ein Abrechnungsmodus. */
+/** Mahlzeitenzahlen, die auch der Ernährungsplan-Assistent kennt (js/mealplan.js MEALCOUNT). */
+export const MEAL_COUNTS = Object.freeze([3, 4, 5]);
+/**
+ * Gespeicherte Engine-Einstellungen mit Standardwerten. Genau ein Abrechnungsmodus.
+ * Eine Quelle je Angabe (keine doppelte Eingabe, keine widersprüchliche Anzeige):
+ *  * Ziel: Bedarfsrechner (state.nutrition.profile.goal); nur ohne Bedarfsrechner-Profil die eigene Engine-Einstellung.
+ *  * Mahlzeiten pro Tag: Ernährungsplan-Assistent (state.mealPlanAnswers.meals); sonst die Engine-Einstellung.
+ *  * Größe, Gewicht, Alter, Geschlecht: Bedarfsrechner (targetsInput).
+ *  * PAL/Abrechnungsmodus und Anpassung: nur hier (state.nutrition.engineSettings).
+ */
 export function settings() {
   const n = nut();
   const s = isObj(n.engineSettings) ? n.engineSettings : {};
   const prof = isObj(n.profile) ? n.profile : {};
   const mpa = isObj(st().mealPlanAnswers) ? st().mealPlanAnswers : {};
   const goals = GOALS.map((g) => g[0]);
+  const meals = (/** @type {any} */ v) => Number.isInteger(v) && v >= 3 && v <= 6;
   return {
     mode: s.mode === 'BASE_PAL_PLUS_TRAINING' ? 'BASE_PAL_PLUS_TRAINING' : 'PAL_INCLUDES_TRAINING',
     pal: num(s.pal) ? s.pal : 1.6,
     basePal: num(s.basePal) ? s.basePal : 1.5,
-    goal: goals.includes(s.goal) ? s.goal : goals.includes(prof.goal) ? prof.goal : 'keep',
-    mealsPerDay: Number.isInteger(s.mealsPerDay) && s.mealsPerDay >= 3 && s.mealsPerDay <= 6 ? s.mealsPerDay : Number.isInteger(mpa.meals) && mpa.meals >= 3 && mpa.meals <= 6 ? mpa.meals : 4,
+    goal: goals.includes(prof.goal) ? prof.goal : goals.includes(s.goal) ? s.goal : 'keep',
+    goalSource: goals.includes(prof.goal) ? 'profile' : goals.includes(s.goal) ? 'engine' : 'default',
+    mealsPerDay: meals(mpa.meals) ? mpa.meals : meals(s.mealsPerDay) ? s.mealsPerDay : 4,
     adjustment: isObj(s.adjustment) && num(s.adjustment.deltaKcal) && s.adjustment.confirmed === true ? s.adjustment : null,
   };
 }
-/** Einstellungen ändern (auch vom gemeinsamen Coach, N2). @param {any} patch */
+/**
+ * Einstellungen ändern (auch vom gemeinsamen Coach, N2). Ziel und Mahlzeitenzahl werden in ihrer gemeinsamen Quelle
+ * gespeichert (Bedarfsrechner-Profil bzw. Assistenten-Antworten), damit Essen-Tab, Bedarfsrechner, Assistent und Coach
+ * dieselbe Angabe zeigen. Ein geändertes Ziel macht berechnete Tagesziele des Bedarfsrechners sichtbar „veraltet“ (nichts still).
+ * @param {any} patch
+ */
 export function setSettings(patch) {
-  nut().engineSettings = { ...settings(), ...patch };
+  const { goalSource: _g, ...cur } = settings();
+  const next = { ...cur, ...patch };
+  const n = nut();
+  if (patch.goal !== undefined && isObj(n.profile) && n.profile.goal !== patch.goal) n.profile = { ...n.profile, goal: patch.goal, goalAt: Date.now() };
+  if (patch.mealsPerDay !== undefined && isObj(st().mealPlanAnswers)) st().mealPlanAnswers = { ...st().mealPlanAnswers, meals: patch.mealsPerDay };
+  n.engineSettings = next;
   U.week = null; U.explainAi = null;
   S.save();
   U.rerender();
@@ -238,9 +230,10 @@ function targetsCard(r, s, access) {
   c.append(h('div', { class: 'group-label' }, s.mode === 'BASE_PAL_PLUS_TRAINING' ? 'Grundaktivität ohne Sport (PAL)' : 'Aktivität inklusive Training (PAL)'),
     h('div', { class: 'chips' }, opts.map(([v, l]) => chip(`${fmt(v, 1)} · ${l}`, cur === v, () => setSettings(s.mode === 'BASE_PAL_PLUS_TRAINING' ? { basePal: v } : { pal: v }), { 'data-pal': String(v) }))),
     h('div', { class: 'group-label' }, 'Ziel'),
-    h('div', { class: 'chips' }, GOALS.map(([k, l]) => chip(l, s.goal === k, () => setSettings({ goal: k, adjustment: null }), { 'data-goal': k }))),
+    goalControl(s),
     h('div', { class: 'group-label' }, 'Mahlzeiten pro Tag'),
-    h('div', { class: 'chips' }, [3, 4, 5, 6].map((m) => chip(String(m), s.mealsPerDay === m, () => setSettings({ mealsPerDay: m }), { 'data-meals': String(m) }))));
+    h('div', { class: 'chips' }, MEAL_COUNTS.map((m) => chip(String(m), s.mealsPerDay === m, () => setSettings({ mealsPerDay: m }), { 'data-meals': String(m) }))),
+    basisNote());
 
   if (!r.ok) {
     c.append(engineText(r.code, r.text, 'warnbox'));
@@ -273,6 +266,40 @@ function targetsCard(r, s, access) {
     applied ? `Deine Tagesziele stammen aus der Engine (${t.origin.date}, geschätzt).` : t ? 'Deine Tagesziele stammen aus dem Bedarfsrechner oder sind eigene Werte. Sie bleiben, bis du übernimmst.' : 'Du hast noch keine Tagesziele.'),
     h('button', { class: 'btn primary block', 'data-action': 'n1-apply', onclick: () => confirmApply(r, s) }, 'Als Tagesziele übernehmen …'));
   return c;
+}
+
+/**
+ * Ziel: mit gemeinsamem Coach nur Anzeige + „ändern“ (eine Eingabestelle für Training und Ernährung), sonst Auswahl.
+ * Gespeichert wird immer im Bedarfsrechner-Profil (settings/setSettings). @param {any} s
+ */
+function goalControl(s) {
+  const label = (GOALS.find((g) => g[0] === s.goal) || ['', s.goal])[1];
+  if (AZM_COACH_UI) return h('div', { class: 'list-row small', 'data-n1-goal': s.goal, 'data-goal-source': s.goalSource },
+    h('span', { class: 'grow' }, label, h('span', { class: 'muted' }, s.goalSource === 'profile' ? ' · aus dem Bedarfsrechner' : '')),
+    h('a', { class: 'btn small', href: '#/coach', 'data-action': 'n1-goal-change' }, 'ändern'));
+  return h('div', { class: 'stack' },
+    h('div', { class: 'chips' }, GOALS.map(([k, l]) => chip(l, s.goal === k, () => setSettings({ goal: k, adjustment: null }), { 'data-goal': k }))),
+    s.goalSource === 'profile' ? h('p', { class: 'small muted', 'data-goal-source': 'profile' }, 'Gleiches Ziel wie im Bedarfsrechner – eine Änderung gilt für beide.') : null);
+}
+/** Größe/Gewicht stammen aus dem Bedarfsrechner; weicht die letzte Wiegung ab, nur Hinweis + „ändern“ (nichts still). */
+export function weightBasis() {
+  const p = isObj(nut().profile) ? nut().profile : {};
+  const bw = Array.isArray(st().bodyweight) ? st().bodyweight.filter((/** @type {any} */ b) => isObj(b) && num(b.kg) && typeof b.date === 'string') : [];
+  const last = bw.length ? bw.slice().sort((/** @type {any} */ a, /** @type {any} */ b) => a.date.localeCompare(b.date))[bw.length - 1] : null;
+  const profKg = num(p.weight) ? p.weight : null;
+  const since = num(p.at) ? S.dayKey(p.at) : null;
+  const newer = !!last && profKg !== null && Math.round(last.kg * 10) !== Math.round(profKg * 10) && (!since || last.date > since);
+  return { profileKg: profKg, profileDate: since, lastKg: last ? last.kg : null, lastDate: last ? last.date : null, differs: newer };
+}
+/** Bestehenden Bedarfsrechner öffnen (eine Eingabestelle für Größe, Gewicht, Alter, Ziel). */
+export const openQuestionnaire = () => F.runQuestionnaire();
+function basisNote() {
+  const w = weightBasis();
+  if (w.profileKg === null) return null;
+  return h('div', { class: 'stack', 'data-n1-basis': w.differs ? 'differs' : 'ok' },
+    h('p', { class: 'small muted' }, `Berechnet mit ${fmt(w.profileKg, 1)} kg und deinen weiteren Angaben aus dem Bedarfsrechner.`),
+    w.differs ? h('div', { class: 'list-row small' }, h('span', { class: 'grow warn' }, `Letzte Wiegung: ${fmt(/** @type {number} */ (w.lastKg), 1)} kg – im Bedarfsrechner aktualisieren?`),
+      h('button', { class: 'btn small', 'data-action': 'n1-basis-update', onclick: () => F.runQuestionnaire() }, 'ändern')) : null);
 }
 
 /** Wochendurchschnitt als einzelnes Tagesziel (state.nutrition.targets hat genau ein Ziel). @param {any} r */
@@ -312,8 +339,8 @@ export function applyTargets(r, s) {
   const a = averageTargets(fresh);
   const chk = NR.checkTargets(a, 'manual');
   if (!chk.ok) { setMsg('block', 'MACROS_INCONSISTENT', NE.N_TEXTS.MACROS_INCONSISTENT); U.rerender(); return { ok: false, code: 'MACROS_INCONSISTENT' }; }
-  // source 'manual': Die App kennt nur berechnete (Bedarfsrechner) oder eigene Werte; die Engine-Herkunft steht in origin.
-  nut().targets = { ...a, source: 'manual', at: Date.now(), origin: originOf(fresh, s) };
+  // C-178: eigener Status 'engine' (js/nutrition.js targetsStatus); die Herkunft steht in origin.
+  nut().targets = { ...a, source: 'engine', at: Date.now(), origin: originOf(fresh, s) };
   S.save();
   setMsg('ok', 'N1_TARGETS_APPLIED', 'Tagesziele aus der Engine übernommen (geschätzt).');
   U.rerender();
@@ -393,12 +420,12 @@ function mealCard(r, s) {
   const ex = exclusions(mealAccess);
   if (ex.blockAutomatic) {
     c.setAttribute('data-n1-state', 'EXCLUSIONS_BLOCKED'); c.setAttribute('data-n1-reasons', ex.unresolved.map((/** @type {any} */ u) => u.code).join(' '));
-    c.append(h('p', { class: 'small warnbox', 'data-n1-text': 'EXCLUSIONS_BLOCKED' }, MEAL_TEXT.EXCLUSIONS_BLOCKED));
+    c.append(h('p', { class: 'small warnbox', 'data-n1-text': 'EXCLUSIONS_BLOCKED' }, mealText('EXCLUSIONS_BLOCKED')));
     const seen = new Set();
     for (const u of ex.unresolved) {
       const code = String(u.code).split(':')[0];
       if (seen.has(code)) continue; seen.add(code);
-      c.append(h('p', { class: 'small', 'data-n1-reason': code }, EXCL_TEXT[code] || code));
+      c.append(h('p', { class: 'small', 'data-n1-reason': code }, exclText(code)));
     }
     const a = isObj(st().mealPlanAnswers) ? st().mealPlanAnswers : {};
     if (seen.has('DIET_MISSING')) c.append(h('div', { class: 'group-label' }, 'Deine Ernährungsform'), h('div', { class: 'chips' }, WIZARD_DIETS.map(([k, l]) => chip(l, a.diet === k, () => setAnswer({ diet: k }), { 'data-diet': k }))));
@@ -416,7 +443,7 @@ function mealCard(r, s) {
   const usable = /** @type {any} */ (NE.usableFoods(fd.db, { testMode: fd.testMode }));
   if (!usable.ok) {
     c.setAttribute('data-n1-state', 'NO_RELEASED_FOODS');
-    c.append(h('p', { class: 'small warnbox', 'data-n1-text': 'NO_RELEASED_FOODS' }, MEAL_TEXT.NO_RELEASED_FOODS));
+    c.append(h('p', { class: 'small warnbox', 'data-n1-text': 'NO_RELEASED_FOODS' }, mealText('NO_RELEASED_FOODS')));
     return c;
   }
   const opts = { testMode: fd.testMode, safetyAccess: mealAccess };
@@ -435,8 +462,19 @@ function mealCard(r, s) {
   const res = U.week.res;
   c.setAttribute('data-n1-state', res.ok ? 'PLANNED' : res.code);
   if (!res.ok) {
-    c.append(h('p', { class: 'small warnbox', 'data-n1-text': res.code }, MEAL_TEXT[res.code] || res.code),
-      ...(res.failures || []).map((/** @type {any} */ f) => h('p', { class: 'small', 'data-n1-fail-day': String(f.dayIndex), 'data-n1-fail-code': f.code }, `${DAYS[f.dayIndex]}: ${MEAL_TEXT[f.code] || f.code}`)),
+    // C-179: kein Fehlerbild – verständlich erklären, welche Tage betroffen sind und was du tun kannst.
+    const fails = /** @type {any[]} */ (res.failures || []);
+    const byCode = [...new Set(fails.map((f) => f.code))];
+    const okDays = fails.length ? 7 - fails.length : 0;
+    c.append(h('p', { class: 'note small', 'data-n1-text': res.code }, mealText(res.code)),
+      fails.length ? h('p', { class: 'small', 'data-n1-fail-days': fails.map((f) => f.dayIndex).join(',') },
+        `Nicht planbar: ${fails.map((f) => DAYS[f.dayIndex]).join(', ')}.${okDays > 0 ? ` Die anderen ${okDays} Tage wären möglich gewesen.` : ''}`) : null,
+      ...byCode.map((code) => h('div', { class: 'stack', 'data-n1-fail-code': code },
+        h('p', { class: 'small' }, mealText(code)),
+        /** @type {any} */ (NE.MEAL_HINTS)[code] ? h('p', { class: 'small muted' }, /** @type {any} */ (NE.MEAL_HINTS)[code]) : null)),
+      ...fails.map((f) => h('span', { hidden: true, 'data-n1-fail-day': String(f.dayIndex), 'data-n1-fail-code': f.code })),
+      h('div', { class: 'group-label' }, 'Andere Mahlzeitenzahl versuchen'),
+      h('div', { class: 'chips' }, MEAL_COUNTS.map((m) => chip(String(m), s.mealsPerDay === m, () => setSettings({ mealsPerDay: m }), { 'data-meals-retry': String(m) }))),
       h('button', { class: 'btn block', 'data-action': 'n1-plan-reset', onclick: () => { U.week = null; U.rerender(); } }, 'Zurück'));
     return c;
   }
@@ -476,7 +514,7 @@ function showAlternatives(/** @type {any} */ r, /** @type {any} */ ex, /** @type
   const body = (/** @type {() => void} */ close) => {
     const box = h('div', { class: 'stack', 'data-code': 'N1_ALTERNATIVES', 'data-n1-state': alts.ok ? 'OK' : alts.code });
     box.append(h('p', { class: 'small muted' }, `${DAYS[di]} · ${SLOT_LABEL[meal.slot] || meal.slot}: Jede Alternative wurde von der Engine gegen dein Tagesziel und deine Ausschlüsse geprüft. Mengen geschätzt.`));
-    if (!alts.ok) { box.append(h('p', { class: 'small warnbox', 'data-n1-text': alts.code }, MEAL_TEXT[alts.code] || alts.code)); return box; }
+    if (!alts.ok) { box.append(h('p', { class: 'small warnbox', 'data-n1-text': alts.code }, mealText(alts.code))); return box; }
     if (NUTRITION_AI_CLIENT) {
       if (ai) box.append(ai.used ? h('p', { class: 'small muted', 'data-n1-ai': 'used', 'data-n1-ai-pick': ai.result.selectedCandidateId }, h('strong', {}, AI_EXTRA_LABEL + ': '), ai.text || 'Auswahl ohne Begründung.')
         : h('p', { class: 'small muted', 'data-n1-ai': ai.code }, 'Keine KI-Auswahl – die Liste der Engine gilt.'));
@@ -497,7 +535,7 @@ function showAlternatives(/** @type {any} */ r, /** @type {any} */ ex, /** @type
         h('button', { class: 'btn block', 'data-action': 'n1-alt-apply', onclick: () => {
           const res = /** @type {any} */ (NE.applyMealAlternative(U.week.days[di], alts, cnd.candidateId, targets));
           close();
-          if (!res.ok) { setMsg('block', res.code, MEAL_TEXT[res.code] || res.code); U.rerender(); return; }
+          if (!res.ok) { setMsg('block', res.code, mealText(res.code)); U.rerender(); return; }
           U.week.days = U.week.days.map((/** @type {any} */ d, /** @type {number} */ i) => (i === di ? res.plan : d));
           toast('Mahlzeit getauscht');
           U.rerender();
@@ -617,7 +655,7 @@ export function acceptTrendProposal(tr, s) {
   if (!res.ok) { setMsg('block', res.code, res.text || res.code); U.rerender(); return { ok: false, code: res.code }; }
   nut().engineSettings = { ...settings(), adjustment: adj };
   const t = nut().targets;
-  if (isObj(t) && isObj(t.origin) && t.origin.kind === 'nutrition_engine') nut().targets = { ...averageTargets(res), source: 'manual', at: Date.now(), origin: originOf(res, { ...s, adjustment: adj }) };
+  if (isObj(t) && isObj(t.origin) && t.origin.kind === 'nutrition_engine') nut().targets = { ...averageTargets(res), source: 'engine', at: Date.now(), origin: originOf(res, { ...s, adjustment: adj }) };
   S.save(); U.week = null;
   setMsg('ok', 'ADJUSTMENT_APPLIED', NE.N_TEXTS.ADJUSTMENT_APPLIED);
   U.rerender();

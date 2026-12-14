@@ -191,7 +191,7 @@ await appScenario(id(7, 'Übernahme: erst nach Bestätigung; Abbrechen ändert n
     const t = (await stored()).nutrition.targets;
     const exp = expectedTargets();
     assert.equal(t.kcal, Math.round(exp.weekly.kcal / 7)); assert.equal(t.protein, exp.days[0].protein); assert.equal(t.fat, exp.days[0].fat);
-    assert.equal(t.source, 'manual');
+    assert.equal(t.source, 'engine', 'C-178: eigener Status statt „manual“');
     assert.equal(t.origin.kind, 'nutrition_engine'); assert.equal(t.origin.estimated, true); assert.equal(t.origin.engineVersion, NE.NUTRITION_ENGINE_VERSION);
     assert.equal(t.origin.date, localDay()); assert.equal(t.origin.accounting, 'PAL_INCLUDES_TRAINING');
     assert.equal(await page.locator('#view .macro[data-k="kcal"]').getAttribute('data-goal'), String(t.kcal));
@@ -318,7 +318,7 @@ await appScenario(id(13, 'Trend: ohne dokumentierte Wiegungen → Grund (TREND_I
   const log = Array.from({ length: 12 }, (_, i) => localDay(-13 + i)).flatMap((d) => [meal(d, 'breakfast', kcal / 3), meal(d, 'lunch', kcal / 3), meal(d, 'dinner', kcal / 3)]);
   const tgt = { kcal, protein: keep.days[0].protein, carbs: 0, fat: keep.days[0].fat, source: 'manual', at: NOW, origin: { kind: 'nutrition_engine', engineVersion: NE.NUTRITION_ENGINE_VERSION, estimated: true, date: localDay(-20) } };
   await appScenario(id(14, 'Trend: genügend dokumentierte Daten → Vorschlag; erst nach Bestätigung Anpassung (Engine-Ziele + übernommene Tagesziele)'),
-    nstate({ bodyweight: weights }, { targets: tgt, log, engineSettings: { mode: 'PAL_INCLUDES_TRAINING', pal: 1.6, goal: 'keep', mealsPerDay: 4 } }), '#/food', async ({ page, go, stored }) => {
+    nstate({ bodyweight: weights }, { profile: { ...PROF, goal: 'keep', safety: NONE, rules: 1, at: NOW }, targets: tgt, log, engineSettings: { mode: 'PAL_INCLUDES_TRAINING', pal: 1.6, goal: 'keep', mealsPerDay: 4 } }), '#/food', async ({ page, go, stored }) => {
       await ready(page); await food(page, go);
       assert.equal(await attr(page, '[data-code="N1_TREND"]', 'data-n1-state'), 'TREND_PROPOSAL');
       assert.equal(await attr(page, '[data-n1-weights]', 'data-n1-weights'), '8');
@@ -334,6 +334,7 @@ await appScenario(id(13, 'Trend: ohne dokumentierte Wiegungen → Grund (TREND_I
       const adj = expectedTargets({ profile: { ...PROF, goal: 'keep' }, adjustment: { deltaKcal: 100, confirmed: true } });
       assert.equal(s.nutrition.targets.kcal, Math.round(adj.weekly.kcal / 7));
       assert.equal(s.nutrition.targets.origin.adjustmentKcal, 100);
+      assert.equal(s.nutrition.targets.source, 'engine', 'C-178: alter Stand (manual + origin) migriert');
       assert.equal(await page.locator('[data-n1-text="ADJUSTMENT_APPLIED"]').count(), 1);
       await noNetwork(page);
     }, { ...ON(), ...SHOT_CTX });

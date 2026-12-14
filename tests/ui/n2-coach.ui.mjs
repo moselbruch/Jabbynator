@@ -196,7 +196,7 @@ await appScenario(id(4, 'Gemeinsamer Fortschritt: Gewicht (dokumentiert/berechne
 
 // ======================================================================= Ziel =======================================
 await appScenario(id(5, 'Widersprüchliche gespeicherte Ziele → Hinweis + Angleich-Vorschlag; Ernährungsvorschläge warten (GOAL_FIRST); nach einer Bestätigung beide Einstellungen gesetzt'),
-  nstate({ azmEngine: engine({ request: { days: [0, 2, 4], minutes: 60, location: 'gym', home: [], goal: 'hypertrophy', experience: 'intermediate' } }) }, { engineSettings: { mode: 'PAL_INCLUDES_TRAINING', pal: 1.6, goal: 'lose', mealsPerDay: 4 } }), '', async ({ page, go, sheet, stored }) => {
+  nstate({ azmEngine: engine({ request: { days: [0, 2, 4], minutes: 60, location: 'gym', home: [], goal: 'hypertrophy', experience: 'intermediate' } }) }, { profile: { ...PROF, goal: 'lose', safety: NONE, rules: 1, at: NOW } }), '', async ({ page, go, sheet, stored }) => {
     await ready(page); await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_GOALS_INCONSISTENT"]').count(), 1);
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-preview'), '1');
@@ -207,11 +207,14 @@ await appScenario(id(5, 'Widersprüchliche gespeicherte Ziele → Hinweis + Angl
     // Anderes Ziel wählen = nur Vorschau, nichts gespeichert.
     await page.click('[data-coach-goal="fat_loss"]'); await page.waitForTimeout(150);
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-goal'), 'fat_loss');
-    assert.equal((await stored()).nutrition.engineSettings.goal, 'lose');
+    assert.equal((await stored()).nutrition.profile.goal, 'lose');
     await page.click('[data-coach-goal="muscle_gain"]'); await page.waitForTimeout(150);
+    // Feinauswahl innerhalb des Coach-Ziels (Trainingsschwerpunkt/Ernährung) – nur Vorschau bis zur Bestätigung.
+    assert.deepEqual(await page.locator('[data-n2-goal-detail="training"] [data-goal-option]').evaluateAll((e) => e.map((x) => x.dataset.goalOption)), ['hypertrophy', 'max_strength']);
     await confirmApply(page, sheet, 'goal_align');
     const s = await stored();
-    assert.equal(s.nutrition.engineSettings.goal, 'gain'); assert.equal(s.azmEngine.request.goal, 'hypertrophy');
+    // Eine Quelle: Ernährungsziel steht im Bedarfsrechner-Profil (gleiche Angabe wie Essen-Tab und Bedarfsrechner).
+    assert.equal(s.nutrition.profile.goal, 'gain'); assert.equal(s.nutrition.engineSettings.goal, 'gain'); assert.equal(s.azmEngine.request.goal, 'hypertrophy');
     assert.equal(await attr(page, '[data-n2-msg]', 'data-n2-msg'), 'N2_GOALS_SET');
     await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_GOALS_INCONSISTENT"]').count(), 0);
@@ -261,6 +264,7 @@ await appScenario(id(7, 'Tagesziele übernehmen: Vorschlag nur nach Bestätigung
     const s = await stored();
     const exp = expected();
     assert.equal(s.nutrition.targets.origin.kind, 'nutrition_engine'); assert.equal(s.nutrition.targets.kcal, Math.round(exp.weekly.kcal / 7));
+    assert.equal(s.nutrition.targets.source, 'engine', 'C-178');
     assert.equal(s.nutrition.targets.origin.accounting, 'PAL_INCLUDES_TRAINING');
     await coach(page, go);
     assert.ok(!(await proposals(page)).includes('nutrition_apply_targets'), 'danach kein erneuter Vorschlag');
@@ -363,5 +367,94 @@ await appScenario(id(12, 'Deterministisch: gleiche Daten → gleiche Vorschläge
     assert.deepEqual(after.azmEngine, before.azmEngine); assert.deepEqual(after.nutrition, before.nutrition);
     await noNetwork(page);
   }, ON());
+
+// ======================================================================= AZM 2.0: Bedienwege + eine Quelle ===========
+/** Zustand im Seitenkontext ändern (gleiche Store-Instanz wie die App) und speichern. */
+const patchState = (page, src, arg) => page.evaluate(async ([c, a]) => { const S = await import('/js/store.js'); (new Function('s', 'a', c))(S.state, a); S.save(); }, [src, arg ?? null]);
+{
+  const slots = [0, 2, 4].map((d) => ({ slotId: `azm-d${d}`, weekday: d, localStart: '18:00', budgetMinutes: 90, budgetKind: 'flexible', allowedBlocks: ['strength', 'cardio'], confirmed: true }));
+  const w = TE.buildConcurrentWeekPlan({ ...REQ, planRevision: 'plan-1', cardio: { preference: 'included', priority: 'strength', intent: 'moderate', mainMinutes: 20, baselineSource: 'user_chosen', slots } }, SIM);
+  assert.equal(w.ok, true, w.code);
+  const cardioPlan = JSON.parse(JSON.stringify({ ...WEEK_PLAN, cardio: { preference: 'included', mainMinutes: 20, intent: 'moderate', budget: 90, progressionOptIn: false, modality: w.modality, blocks: w.cardioBlocks, slots: w.slots, days: w.days, appliedProposalIds: [] } }));
+  const ended = { id: 's9', start: NOW - 2 * 3600e3, end: NOW - 3600e3, dayId: 'd1', name: 'Brust', entries: [] };
+  await appScenario(id(14, 'C-150 Erfassen im Coach: Check-in nach der Einheit (Ermüdung/Beschwerden/Anstrengung) und Ausdauer-Protokoll über die Dialoge der Trainingsengine'),
+    nstate({ azmEngine: engine({ plan: cardioPlan }), sessions: [ended] }), '', async ({ page, go, sheet, stored }) => {
+      await ready(page); await coach(page, go);
+      assert.equal(await page.locator('[data-code="N2_LOG"]').count(), 1);
+      await page.locator('[data-n2-post="app-s9"] [data-action="n2-post-open"]').click();
+      await page.waitForSelector('[data-dialog="azm-post"]');
+      for (const [f, v] of [['recoveryConcern', 'unusual_fatigue'], ['affectsTraining', 'true'], ['scope', 'general'], ['symptomStatus', 'explicit_none']]) await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
+      await sheet.locator('[data-field="sessionRpe"] [data-value="7"]').click();
+      await sheet.locator('[data-action="azm-post-save"]').click();
+      await page.waitForSelector('[data-n2-msg="POST_CHECKIN_SAVED"]');
+      const c = (await stored()).azmEngine.checkins.find((k) => k.phase === 'post');
+      assert.deepEqual([c.sessionId, c.recoveryConcern, c.symptomStatus, c.sessionRpe.value], ['app-s9', 'unusual_fatigue', 'explicit_none', 7]);
+      assert.equal(await page.locator('[data-n2-post="app-s9"]').count(), 0, 'erledigt');
+      // Ausdauer-Protokoll (C-164) aus dem Coach.
+      assert.equal(await page.locator('[data-n2-cardio]').count(), 3);
+      await page.locator('[data-action="n2-cardio-log"]').first().click();
+      await page.waitForSelector('[data-dialog="azm-cardio-log"]');
+      await sheet.locator('[data-f="date"]').fill(localDay(-1));
+      await sheet.locator('[data-f="start"]').fill('07:00');
+      await sheet.locator('[data-f="talk"]').selectOption('talk_not_sing');
+      await sheet.locator('[data-action="azm-cardio-log-save"]').click();
+      await page.waitForSelector('[data-n2-msg="CARDIO_LOG_SAVED"]');
+      assert.equal((await stored()).azmEngine.cardioLogs.length, 1);
+      assert.equal(await attr(page, '[data-n2-cardio-logs]', 'data-n2-cardio-logs'), '1');
+      assert.equal((await stored()).azmEngine.planVersion, 1, 'Erfassen ändert den Plan nicht');
+      await noNetwork(page);
+    }, ON(TEST_CATALOG));
+}
+
+{
+  const st = () => nstate({ azmEngine: engine({ exposures: DROP, checkins: FATIGUE }) });
+  await appScenario(id(15, 'C-150/C-174 Entlastung im Coach übernehmen → nach 7 Tagen Vorschlag „Entlastungswoche beenden“ → Bestätigung → phase_end, regulärer Plan ohne gespeicherten Doppelplan'),
+    st(), '', async ({ page, go, sheet, stored }) => {
+      await ready(page); await coach(page, go);
+      await confirmApply(page, sheet, 'training_deload');
+      let s = (await stored()).azmEngine;
+      assert.equal(s.plan.phase, 'deload'); assert.ok(!s.plan.basePlan); assert.equal(s.plan.phaseRestore.sessions.length, 3); assert.equal(s.plan.phaseDurationDays, 7);
+      const deloadSets = s.plan.sessions.reduce((n, x) => n + x.exercises.reduce((m, e) => m + e.sets, 0), 0);
+      await coach(page, go);
+      assert.ok(!(await proposals(page)).includes('training_phase_end'), 'vor Ablauf kein Vorschlag');
+      assert.equal(await page.locator('[data-n2-phase="deload"]').count(), 1, 'Beenden trotzdem erreichbar');
+      await patchState(page, "const d = new Date(Date.now() - 7 * 864e5); s.azmEngine.plan.phaseStartedOn = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;");
+      await coach(page, go);
+      assert.ok((await proposals(page)).includes('training_phase_end'));
+      await confirmApply(page, sheet, 'training_phase_end');
+      s = (await stored()).azmEngine;
+      assert.equal(s.planVersion, 3); assert.equal(s.history.at(-1).kind, 'phase_end'); assert.ok(!s.plan.phase); assert.equal(s.plan.phaseEnded, 'deload');
+      assert.ok(!s.plan.phaseRestore && !s.plan.basePlan);
+      assert.deepEqual(s.plan.sessions.map((x) => x.exercises.map((e) => e.sets)), WEEK_PLAN.sessions.map((x) => x.exercises.map((e) => e.sets)), 'Sätze wie im regulären Plan');
+      assert.ok(s.plan.sessions.reduce((n, x) => n + x.exercises.reduce((m, e) => m + e.sets, 0), 0) > deloadSets);
+      assert.equal(await attr(page, '[data-n2-msg]', 'data-n2-msg'), 'N2_PHASE_END_APPLIED');
+      await noNetwork(page);
+    }, ON(TEST_CATALOG));
+}
+
+await appScenario(id(16, 'Eine Quelle: Ziel aus dem Bedarfsrechner in Essen-Tab, Training und Coach gleich; Änderung nur im Coach („ändern“); Gewichtsgrundlage sichtbar'),
+  nstate({ bodyweight: [{ date: localDay(0), kg: 93.4 }] }, { profile: { ...PROF, goal: 'keep', safety: NONE, rules: 1, at: NOW - 10 * 864e5 } }), '', async ({ page, go, sheet, stored }) => {
+    await ready(page);
+    await go('#/food'); await page.waitForSelector('#view [data-n1="food"] [data-code="N1_TARGETS"]');
+    assert.equal(await attr(page, '[data-n1-goal]', 'data-n1-goal'), 'keep');
+    assert.equal(await attr(page, '[data-n1-goal]', 'data-goal-source'), 'profile');
+    assert.equal(await page.locator('[data-code="N1_TARGETS"] [data-goal]').count(), 0, 'keine zweite Zieleingabe');
+    assert.equal(await attr(page, '[data-n1-basis]', 'data-n1-basis'), 'differs');
+    assert.deepEqual(await page.locator('[data-meals]').evaluateAll((e) => e.map((x) => x.dataset.meals)), ['3', '4', '5']);
+    await go('#/training'); await page.waitForSelector('[data-code="AZM_REQUEST"]');
+    assert.equal(await page.locator('[data-code="AZM_REQUEST"] [data-goal]').count(), 0);
+    assert.equal(await page.locator('[data-action="azm-goal-change"]').getAttribute('href'), '#/coach');
+    await coach(page, go);
+    assert.equal(await attr(page, '[data-n2-ngoal]', 'data-n2-ngoal'), 'keep');
+    assert.equal(await attr(page, '[data-n2-weight-basis]', 'data-n2-weight-basis'), 'differs');
+    await page.click('[data-coach-goal="fat_loss"]'); await page.waitForTimeout(150);
+    await page.click('[data-n2-goal-detail="nutrition"] [data-goal-option="lose"]'); await page.waitForTimeout(150);
+    await confirmApply(page, sheet, 'goal_align');
+    const s = await stored();
+    assert.equal(s.nutrition.profile.goal, 'lose'); assert.equal(s.azmEngine.request.goal, 'general_fitness');
+    await go('#/food'); await page.waitForSelector('[data-n1-goal]');
+    assert.equal(await attr(page, '[data-n1-goal]', 'data-n1-goal'), 'lose');
+    await noNetwork(page);
+  }, ON({ p7: { AZM_ENGINE_UI: true, AZM_TEST_CATALOG: true }, n1: { NUTRITION_ENGINE_UI: true } }));
 
 process.exit(await finish() ? 1 : 0);
