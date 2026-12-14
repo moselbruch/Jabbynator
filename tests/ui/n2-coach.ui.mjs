@@ -350,7 +350,8 @@ await appScenario(id(11, 'Kombinierbar mit P7/N1: Engine-Bereiche bleiben, Coach
     await go('#/food'); await page.waitForSelector('#view [data-n1="food"]');
     await go('#/progress'); await page.waitForSelector('#view h1');
     assert.equal(await page.locator('[data-code="AZM_PROGRESSION"], [data-code="N2_PROGRESS_CARD"]').count(), 0);
-    await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
+    await go('#/training'); await page.waitForSelector('[data-code="AZM_TRAINING"]');
+    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Steigerungen stehen an der Übung, nicht als Liste');
     await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_RULES"] [data-rule]').count(), 6);
     await noNetwork(page);
@@ -443,11 +444,14 @@ await appScenario(id(16, 'Eine Quelle: Ziel aus dem Bedarfsrechner in Essen-Tab,
     assert.equal(await page.locator('[data-code="N1_TARGETS"] [data-goal]').count(), 0, 'keine zweite Zieleingabe');
     assert.equal(await attr(page, '[data-n1-basis]', 'data-n1-basis'), 'differs');
     assert.deepEqual(await page.locator('[data-meals]').evaluateAll((e) => e.map((x) => x.dataset.meals)), ['3', '4', '5']);
-    await go('#/training'); await page.waitForSelector('[data-code="AZM_REQUEST"]');
+    await go('#/settings'); await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"]');
+    if (await page.locator('[data-action="azm-profile-more"]').count()) await page.click('[data-action="azm-profile-more"]');
+    await page.waitForSelector('[data-code="AZM_REQUEST"]');
     assert.equal(await page.locator('[data-code="AZM_REQUEST"] [data-goal]').count(), 0);
     assert.equal(await page.locator('[data-action="azm-goal-change"]').getAttribute('href'), '#/settings');
-    // Ziel ändern im Profil (Beta 14.12.), gleiche Zielkarte wie im Coach
-    await go('#/settings'); await page.waitForSelector('[data-code="N2_PROFILE_GOAL"]');
+    // Ziel ändern im Profil (Beta 14.12.), gleiche Zielkarte wie im Coach; eingeklappt bis „Mehr anzeigen“ (Beta 15.12.)
+    await page.waitForSelector('[data-code="N2_PROFILE_GOAL"][data-collapsed="1"]');
+    await page.click('[data-action="n2-goal-more"]'); await page.waitForSelector('[data-code="N2_PROFILE_GOAL"] [data-coach-goal]');
     await coach(page, go);
     assert.equal(await attr(page, '[data-n2-ngoal]', 'data-n2-ngoal'), 'keep');
     assert.equal(await attr(page, '[data-n2-weight-basis]', 'data-n2-weight-basis'), 'differs');

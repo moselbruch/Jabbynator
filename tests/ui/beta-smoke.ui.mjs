@@ -74,20 +74,38 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     const doc = await page.evaluate(() => JSON.parse(sessionStorage.getItem('__srv.doc') || 'null'));
     assert.ok(doc && doc.data.betaSeed && doc.data.sessions.length === s.sessions.length, 'über den bestehenden Sync (sync_put) hochgeladen');
 
-    // Training: Planer mit Testbanner; Plan erstellen → Serverversion (plan_commit, simulierter Katalog)
+    // Training: Fragen-Assistent (Beta 15.12.) inkl. Ausdauer → Plan + Ausdauer übernommen (Serverversion, simulierter Katalog)
     await go('#/training');
-    await page.waitForSelector('[data-code="AZM_PLANNER"]', { timeout: 8000 });
+    await page.waitForSelector('[data-code="AZM_WIZARD"]', { timeout: 8000 });
     assert.match(await page.locator('[data-code="AZM_TEST_BANNER"]').innerText(), /Testbetrieb/);
-    await page.click('[data-action="azm-generate"]');
-    await page.waitForSelector('[data-dialog="azm-generate"]');
+    assert.equal(await page.locator('#view [data-code="AZM_PLANNER"]').count(), 0, 'keine Formular-Auflistung im Training');
+    await page.click('[data-action="azm-wizard-start"]');
+    await page.waitForSelector('[data-dialog="azm-plan-wizard"]');
+    await sheet.locator('[data-action="azm-wizard-next"]').click();
+    for (const [f, v] of [['minutes', '60'], ['location', 'gym'], ['preference', 'included'], ['mainMinutes', '20'], ['intent', 'moderate'], ['budget', '90'], ['progressionOptIn', 'false']]) {
+      await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
+    }
+    await page.waitForSelector('[data-dialog="azm-generate"] [data-code="AZM_WIZARD_CARDIO"]');
     await sheet.locator('[data-action="azm-generate-accept"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '1', null, { timeout: 8000 });
+    await page.waitForSelector('[data-code="AZM_CARDIO_TRAIN"]', { timeout: 8000 });
+    assert.equal((await stored()).azmEngine.plan.cardio.mainMinutes, 20);
     assert.ok(await page.locator('[data-azm-session]').count() >= 3, 'Engine-Plan mit Einheiten');
-    // Planer nur einmal: danach im Training nur Link, im Profil der Planer zum Neu-Erstellen
-    assert.equal(await page.locator('#view [data-code="AZM_PLANNER"]').count(), 0, 'Planer verschwindet nach dem ersten Plan');
+    // Danach im Training nur Link; im Profil eingeklappt, Planer + Ausdauer über „Mehr anzeigen“
+    assert.equal(await page.locator('#view [data-code="AZM_PLANNER"], #view [data-code="AZM_CARDIO"], #view [data-code="AZM_PROGRESSION"]').count(), 0);
     assert.equal(await page.locator('[data-action="azm-plan-profile"]').getAttribute('href'), '#/settings');
-    await go('#/settings'); await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"] [data-action="azm-generate"]', { timeout: 8000 });
+    await page.evaluate(async () => { const m = await import('/js/azm-engine-ui.js'); m.takeMessage && m.takeMessage('training'); m.takeMessage && m.takeMessage('cardio'); });
+    await go('#/settings'); await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"]', { timeout: 8000 });
+    if (await page.locator('[data-action="azm-profile-more"]').count()) await page.click('[data-action="azm-profile-more"]');
+    await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"] [data-action="azm-generate"]', { timeout: 8000 });
+    await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"] [data-code="AZM_CARDIO"]');
+    assert.equal(await page.locator('[data-code="N2_PROFILE_GOAL"][data-collapsed="1"]').count(), 1, 'Ziel eingeklappt');
+    assert.equal(await page.locator('[data-action="remind-more"]').count(), 1, 'Erinnerungen eingeklappt');
     await go('#/training'); await page.waitForSelector('[data-azm-session]');
+    // „Letztes Training“ (Beta 15.12.): eingeklappt, „Mehr anzeigen“ zeigt Übungen und Sätze
+    await page.waitForSelector('[data-code="LAST_SESSION"]', { timeout: 8000 });
+    assert.equal(await page.locator('[data-code="LAST_SESSION_DETAIL"]').count(), 0);
+    await page.click('[data-action="last-more"]'); await page.waitForSelector('[data-code="LAST_SESSION_DETAIL"] [data-detail-entry]');
+    await page.click('[data-action="last-more"]');
     const pages = { training: await noSideScroll(page) };
 
     // Start
@@ -107,6 +125,14 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
       await page.locator('.hero .hero-btn').first().click();
       await page.waitForSelector('[data-dialog="azm-pre-steps"]');
       await sheet.locator('[data-action="azm-pre-steps-skip"]').click();
+      // Fällige Steigerungen werden einzeln abgefragt (Beta 15.12.)
+      let asked = 0;
+      for (let k = 0; k < 12; k++) {
+        await page.waitForFunction(() => document.querySelector('[data-dialog="azm-prog-ask"]') || document.querySelectorAll('.entry').length > 0, null, { timeout: 8000 });
+        if (!(await page.locator('[data-dialog="azm-prog-ask"]').count())) break;
+        asked++; await sheet.locator('[data-action="azm-prog-ask-no"]').click(); await page.waitForTimeout(100);
+      }
+      console.log('# Steigerungsfragen beim Start:', asked);
       await page.waitForFunction(() => document.querySelectorAll('.entry').length > 0, null, { timeout: 8000 });
       const st2 = await stored();
       assert.ok(st2.active && st2.active.entries.length >= 3, 'Einheit mit Übungen gestartet');
@@ -124,10 +150,9 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     assert.equal(await page.locator('[data-code="N1_BANNER"]').count() >= 1, true);
     assert.notEqual(await page.locator('[data-code="N1_TARGETS"]').getAttribute('data-n1-state'), null);
     pages.food = await noSideScroll(page);
-    // Training: Steigerungen aus den Testdaten (Vorschlag vorhanden); Fortschritt: Coach-Karte, gekürzte Listen
-    await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]', { timeout: 8000 });
-    const decisions = await page.locator('[data-azm-prog]').evaluateAll((els) => els.map((e) => e.getAttribute('data-decision')));
-    assert.ok(decisions.length >= 5 && decisions.includes('PROPOSE_LOAD_INCREASE'), decisions.join());
+    // Training: keine Steigerungsliste mehr (Beta 15.12.); Fortschritt: Coach-Karte, gekürzte Listen
+    await go('#/training'); await page.waitForSelector('[data-azm-session]', { timeout: 8000 });
+    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Steigerungen nicht als Liste im Training');
     await go('#/progress'); await page.waitForSelector('[data-code="MONTH_REPORT"]', { timeout: 8000 });
     assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Progression nicht mehr unter Fortschritt');
     assert.ok(await page.locator('[data-action="more-exercises"]').count() <= 1);

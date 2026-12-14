@@ -37,17 +37,25 @@ const version = (page) => page.locator('[data-code="AZM_PLAN_VERSION"]').getAttr
 const pad = (n) => String(n).padStart(2, '0');
 const dayAgo = (n) => { const d = new Date(Date.now() - n * 864e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 
-async function planner(page) { await page.waitForSelector('[data-code="AZM_PLANNER"]'); }
-/** Plan erzeugen und bestätigen; wartet auf die erwartete Version. */
+/** Planer (Formular) steht seit Beta 15.12. im Profil; im Training gibt es nur noch den Fragen-Assistenten. */
+async function planner(page) {
+  await page.waitForSelector('#view .page');
+  if (!(await page.locator('[data-code="AZM_PLANNER"]').count())) {
+    await page.evaluate(() => { if (location.hash !== '#/settings') location.hash = '#/settings'; });
+    await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"]');
+    if (await page.locator('[data-action="azm-profile-more"]').count()) await page.click('[data-action="azm-profile-more"]');
+  }
+  await page.waitForSelector('[data-code="AZM_PLANNER"]');
+}
+/** Plan erzeugen und bestätigen; wartet auf die erwartete Version, danach zurück zur vorherigen Seite. */
 async function generate(page, sheet, expect = '1') {
-  // Nach dem ersten Plan steht der Planer nur noch im Profil (Beta 14.12.).
-  await page.waitForSelector('[data-code="AZM_PLANNER"], [data-action="azm-plan-profile"]');
-  if (!(await page.locator('[data-code="AZM_PLANNER"]').count())) { await page.evaluate(() => { location.hash = '#/settings'; }); }
+  const back = await page.evaluate(() => location.hash);
   await planner(page);
   await page.click('[data-action="azm-generate"]');
   await page.waitForSelector('[data-dialog="azm-generate"]');
   await sheet.locator('[data-action="azm-generate-accept"]').click();
   if (expect) await page.waitForFunction((v) => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === v, expect);
+  if (back !== '#/settings') { await page.evaluate((h) => { location.hash = h; }, back); await page.waitForTimeout(150); }
 }
 async function blockReason(page) {
   await page.waitForSelector('[data-code="AZM_BLOCK"]');
@@ -96,6 +104,7 @@ await appScenario(id(2, 'AZM_ENGINE_UI an, echter Katalog: Planer sichtbar gespe
   assert.ok(await page.locator('[data-action="azm-generate"]').isDisabled());
   assert.ok(t.includes('nur lokal, keine Serverautorität'));
   assert.ok(!(await text(view)).includes(BANNER));
+  await go('#/training'); await page.waitForSelector('[data-code="AZM_WIZARD"]');
   assert.ok((await text(view)).includes('Training starten') || (await text(view)).includes('Heute'), 'bestehende Trainingsansicht bleibt');
   await go('#/progress');
   assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Progression nicht mehr unter Fortschritt');
@@ -112,6 +121,7 @@ await appScenario(id(3, 'Testbetrieb: Plan erstellen → Bestätigung → Versio
   await sheet.locator('[data-action="azm-generate-reject"]').click();
   assert.equal(await page.locator('[data-code="AZM_PLAN_VERSION"]').count(), 0, 'Abbrechen: kein Plan');
   await generate(page, sheet, '1');
+  await page.evaluate(() => { location.hash = '#/training'; }); await page.waitForSelector('[data-azm-session]');
   const res = await page.locator('[data-code="AZM_RESULT"]').innerText();
   assert.ok(res.includes('Planversion 1') && res.includes('nur lokal, keine Serverautorität'), res);
   assert.equal(await page.locator('[data-azm-session]').count(), 3);
@@ -186,20 +196,19 @@ await appScenario(id(7, 'Fortschritt: nach zwei erfassten Einheiten Progression 
   const st = (await stored()).azmEngine;
   assert.equal(st.exposures.length, 2);
   assert.ok(st.exposures.every((x) => x.protocol.exerciseId === exId && x.sessionId.startsWith('azm-s0-')));
+  // Beta 15.12.: keine Liste mehr – beim Trainingsstart fragt die Engine die fällige Steigerung einzeln ab.
   await go('#/training');
-  await page.waitForSelector(`[data-azm-prog="${exId}"]`);
-  const sec = page.locator(`[data-azm-prog="${exId}"]`);
-  assert.ok((await sec.locator('[data-code="AZM_BINDING_TEXT"]').innerText()).length > 10, 'Engine-Begründung sichtbar');
-  assert.equal(await sec.getAttribute('data-decision'), 'PROPOSE_LOAD_INCREASE', await sec.innerText());
-  assert.ok((await sec.innerText()).includes('60 → 62,5 kg'));
-  await sec.locator('[data-action="azm-explain"]').click();
-  await page.waitForSelector('[data-code="AZM_AI_TEXT"]');
-  assert.ok((await page.locator('[data-code="AZM_AI_TEXT"]').innerText()).includes('Verbindlich ist der Engine-Text'));
-  assert.ok((await sec.locator('[data-code="AZM_BINDING_TEXT"]').count()) === 1, 'Engine-Text bleibt');
-  await sec.locator('[data-action="azm-prog-open"]').click();
-  await page.waitForSelector('[data-dialog="azm-prog"]');
-  await sheet.locator('[data-action="azm-prog-accept"]').click();
-  await page.waitForFunction(() => /Planversion 2/.test(document.querySelector('[data-code="AZM_PROGRESSION"] [data-code="AZM_RESULT"]')?.textContent || ''));
+  assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0);
+  await page.evaluate(async () => { const S = await import('/js/store.js'); const m = await import('/js/azm-engine-ui.js'); window.__started = 0; m.askProgressions(S.state.azmEngine.plan.sessions[0], () => { window.__started++; }); });
+  await page.waitForSelector(`[data-dialog="azm-prog-ask"][data-azm-prog="${exId}"]`);
+  assert.ok((await sheet.innerText()).includes('60 → 62,5 kg'), await sheet.innerText());
+  await sheet.locator('[data-action="azm-prog-ask-accept"]').click();
+  await page.waitForFunction(() => window.__started === 1);
+  await page.waitForFunction(() => /Planversion 2/.test(document.querySelector('[data-code="AZM_TRAINING"] [data-code="AZM_RESULT"]')?.textContent || ''));
+  // Nach der Übernahme fragt der nächste Start nicht erneut.
+  await page.evaluate(async () => { const S = await import('/js/store.js'); const m = await import('/js/azm-engine-ui.js'); m.askProgressions(S.state.azmEngine.plan.sessions[0], () => { window.__started++; }); });
+  await page.waitForFunction(() => window.__started === 2);
+  assert.equal(await page.locator('[data-dialog="azm-prog-ask"]').count(), 0);
   const st2 = (await stored()).azmEngine;
   assert.equal(st2.history[1].kind, 'progression');
   assert.ok(st2.plan.sessions[0].exercises.some((e) => e.exerciseId === exId && e.load.mode === 'absolute' && e.load.value === 62.5));
@@ -274,8 +283,9 @@ await appScenario(id(14, 'Ganzer Ablauf ohne Konsolenfehler (Training, Fortschri
   await openSwap(page);
   await sheet.locator('[data-action="azm-swap-accept"]').click();
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '2');
-  await page.waitForSelector('[data-code="AZM_CARDIO"]'); await page.waitForSelector('[data-code="AZM_ADAPT"]');
-  await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
+  await page.waitForSelector('[data-code="AZM_ADAPT"]');
+  await go('#/settings'); await planner(page); await page.waitForSelector('[data-code="AZM_CARDIO"]');
+  await go('#/training'); await page.waitForSelector('[data-code="AZM_TRAINING"]');
   await go('#/'); await page.waitForSelector('.hero');
   await reload();
   assert.deepEqual(errs, []);
@@ -425,16 +435,16 @@ await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expo
   assert.deepEqual(x.sets.map((t) => [t.load, t.reps, t.rir, 'rirConfidence' in t, t.technique, t.pain, t.failure]), [[80, 10, 2, true, 'unsure', 'unknown', null], [80, 9, null, false, 'unsure', 'unknown', null]]);
   assert.equal(x.sets[0].rirConfidence, 'medium');
   assert.ok(x.startedAt < x.endedAt);
+  // Beta 15.12.: „Wie war die Einheit?“ ploppt direkt auf, eine Frage nach der anderen, danach die Zusammenfassung
+  await page.waitForSelector('[data-dialog="azm-post-steps"]');
+  for (const [f, v] of [['recoveryConcern', 'unusual_fatigue'], ['affectsTraining', 'true'], ['scope', 'general'], ['alternativeExplanation', 'none_reported'], ['symptomStatus', 'explicit_none'], ['sessionRpe', '8']]) {
+    await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
+  }
+  await page.waitForFunction(() => !document.querySelector('[data-dialog="azm-post-steps"]'));
+  await page.waitForTimeout(200);
   await page.evaluate(async () => (await import('/js/ui.js')).closeSheet()); // Zusammenfassung schließen
   await go('#/training');
-  await page.waitForSelector('[data-code="AZM_POST_CHECKIN"]');
-  assert.equal(await page.locator('[data-post-session="app-a7"]').count(), 1);
-  await page.locator('[data-post-session="app-a7"] [data-action="azm-post-open"]').click();
-  await page.waitForSelector('[data-dialog="azm-post"]');
-  for (const [f, v] of [['recoveryConcern', 'unusual_fatigue'], ['affectsTraining', 'true'], ['scope', 'general'], ['alternativeExplanation', 'none_reported'], ['symptomStatus', 'explicit_none']]) await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
-  await sheet.locator('[data-field="sessionRpe"] [data-value="8"]').click();
-  await sheet.locator('[data-action="azm-post-save"]').click();
-  await page.waitForFunction(() => /Gespeichert/.test(document.querySelector('[data-code="AZM_POST_CHECKIN"]')?.textContent || ''));
+  await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-post-session="app-a7"]').count(), 0, 'erledigt');
   const c = (await stored()).azmEngine.checkins.find((k) => k.phase === 'post');
   assert.deepEqual([c.sessionId, c.recoveryConcern, c.affectsTraining, c.scope, c.alternativeExplanation, c.symptomStatus, c.sessionRpe.value], ['app-a7', 'unusual_fatigue', true, 'general', 'none_reported', 'explicit_none', 8]);
@@ -442,6 +452,22 @@ await appScenario(id(17, 'C-164 + C-163 App-Training beenden → Sätze als Expo
   assert.equal(await page.locator('[data-code="AZM_DELOAD_OFFER"]').count(), 0);
   await reload();
   assert.equal((await stored()).azmEngine.exposures.length, 1, 'idempotent');
+}, TEST);
+
+await appScenario(id(17, 'Check-in nach dem Training überspringen: nichts gespeichert, Zusammenfassung folgt, später noch über die Karte möglich'), baseState(), '#/training', async ({ page, view, sheet, stored, go }) => {
+  await generate(page, sheet, '1');
+  await patchState(page, "s.exercises.hx = a.ex; s.active = { id: 'a8', dayId: null, dayName: 'Engine', start: Date.now() - 3600e3, supps: {}, mode: 'neutral', entries: [{ id: 'e1', exId: 'hx', targets: [10], optional: false, skipped: false, sets: [{ w: 80, r: 10, warm: false, done: true, rir: 2 }] }] };", { ex: HACK });
+  await page.reload(); await page.waitForSelector('#view .page');
+  await view.getByRole('button', { name: 'Beenden', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Speichern und beenden' }).click();
+  await page.waitForSelector('[data-dialog="azm-post-steps"]');
+  assert.match(await sheet.locator('[data-step]').innerText(), /Frage 1 von 4/, 'Folgefragen nur bei ungewöhnlicher Müdigkeit');
+  await sheet.locator('[data-action="azm-post-steps-skip"]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-dialog="azm-post-steps"]') && document.querySelector('#sheet .sheet-card'));
+  assert.equal((await stored()).azmEngine.checkins.filter((k) => k.phase === 'post').length, 0);
+  await page.evaluate(async () => (await import('/js/ui.js')).closeSheet());
+  await go('#/training');
+  await page.waitForSelector('[data-post-session="app-a8"] [data-action="azm-post-open"]');
 }, TEST);
 
 await appScenario(id(18, 'C-163 Deload erreichbar: Leistungsrückgang + Post-Check-ins an zwei Tagen → Vorschlag → Bestätigung → kind deload; „Entlastung beenden“ → kind phase_end (C-174), regulärer Plan'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
@@ -523,9 +549,9 @@ async function logCardio(page, sheet, date, o = {}) {
   await sheet.locator('[data-f="fatigue"]').selectOption('false');
   await sheet.locator('[data-action="azm-cardio-log-save"]').click();
 }
-await appScenario(id(20, 'C-164 Cardio: Startzeit aus eigenen Trainings, Log validiert, zwei passende Einheiten → Steigerung 20 → 22 Min → Bestätigung → neue Planversion'), baseState(), '#/training', async ({ page, sheet, stored }) => {
+await appScenario(id(20, 'C-164 Cardio: Startzeit aus eigenen Trainings, Log validiert, zwei passende Einheiten → Steigerung 20 → 22 Min → Bestätigung → neue Planversion'), baseState(), '#/training', async ({ page, sheet, stored, go }) => {
   await generate(page, sheet, '1');
-  await page.waitForSelector('[data-code="AZM_CARDIO"]');
+  await planner(page); await page.waitForSelector('[data-code="AZM_CARDIO"]');
   assert.equal(await page.locator('[data-code="AZM_SLOT_TIME"]').getAttribute('data-source'), 'history');
   assert.ok(!(await page.locator('[data-code="AZM_SLOT_TIME"]').innerText()).includes('Annahme'));
   await page.click('[data-cardio-optin]');
@@ -534,6 +560,7 @@ await appScenario(id(20, 'C-164 Cardio: Startzeit aus eigenen Trainings, Log val
   await sheet.locator('[data-action="azm-cardio-accept"]').click();
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '2');
   assert.equal(await page.locator('[data-code="AZM_CARDIO_CURRENT"]').getAttribute('data-main'), '20');
+  await go('#/training'); await page.waitForSelector('[data-code="AZM_CARDIO_TRAIN"]');
   assert.equal(await page.locator('[data-code="AZM_CARDIO_PROG"]').getAttribute('data-decision'), 'REVIEW_BASELINE');
   // Ohne Uhrzeit: ungültig, nichts gespeichert.
   await logCardio(page, sheet, dayAgo(3), { start: null });
@@ -563,6 +590,7 @@ await appScenario(id(20, 'C-164 Cardio: Startzeit aus eigenen Trainings, Log val
 
 await appScenario(id(21, 'C-164 Cardio ohne eigene Trainingszeiten: Startzeit als „Annahme“ gekennzeichnet'), baseState({ sessions: [] }), '#/training', async ({ page, sheet }) => {
   await generate(page, sheet, '1');
+  await planner(page);
   const t = page.locator('[data-code="AZM_SLOT_TIME"]');
   assert.equal(await t.getAttribute('data-source'), 'assumption');
   assert.ok((await t.innerText()).startsWith('Annahme: Start 18:00 Uhr'));
@@ -613,13 +641,6 @@ if (SHOTS) {
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${SHOTS}/p7-swap-dialog.png` });
     await sheet.locator('[data-action="azm-swap-reject"]').click();
-    await logExposure(page, sheet, 0, dayAgo(4), 60);
-    await logExposure(page, sheet, 0, dayAgo(1), 60);
-    await go('#/training');
-    await page.waitForSelector('[data-azm-prog]');
-    await page.locator('[data-code="AZM_PROGRESSION"]').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `${SHOTS}/p7-progress-progression.png` });
   }, { ...TEST, ...shotCtx });
 }
 
