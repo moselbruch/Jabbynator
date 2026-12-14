@@ -94,6 +94,22 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     if (heroTitle !== 'Ruhetag 😴') assert.ok(coachToday.includes(heroTitle), `Start „${heroTitle}“ vs. Coach „${coachToday}“`);
     else assert.match(coachToday, /Ruhetag|Ausdauer/);
     assert.doesNotMatch(coachToday, /App-Plan/);
+    // Beta-Wünsche: Startknopf → Fragen (überspringen) → Aufzeichnung mit den Übungen der Engine-Einheit; Steigerung an der Übung
+    const heroK = await page.locator('.hero .k').first().innerText();
+    if (!/erledigt/.test(heroK)) {
+      await page.locator('.hero .hero-btn').first().click();
+      await page.waitForSelector('[data-dialog="azm-pre-steps"]');
+      await sheet.locator('[data-action="azm-pre-steps-skip"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.entry').length > 0, null, { timeout: 8000 });
+      const st2 = await stored();
+      assert.ok(st2.active && st2.active.entries.length >= 3, 'Einheit mit Übungen gestartet');
+      const train = await noSideScroll(page);
+      assert.deepEqual(train, { doc: 0, scroller: 0 });
+      // Alle Einträge aufklappen ist nicht nötig: Hinweis erscheint an der offenen Übung, falls sie einen Vorschlag hat.
+      console.log('# Steigerungshinweise im Training:', await page.locator('[data-code="AZM_TRAIN_PROG"], [data-code="AZM_TRAIN_PROG_ACCEPTED"]').count());
+      await page.evaluate(async () => { const S = await import('/js/store.js'); S.state.active = null; S.save(); });
+      await go('#/');
+    }
     // Essen: Ernährungsengine mit Zielen
     await go('#/food'); await page.waitForSelector('[data-code="N1_TARGETS"]', { timeout: 8000 });
     assert.equal(await page.locator('[data-code="N1_BANNER"]').count() >= 1, true);

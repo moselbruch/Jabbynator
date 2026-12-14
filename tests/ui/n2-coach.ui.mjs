@@ -346,7 +346,7 @@ await appScenario(id(11, 'Kombinierbar mit P7/N1: Engine-Bereiche bleiben, Coach
   nstate({ azmEngine: engine() }), '', async ({ page, go }) => {
     await ready(page);
     await go('#/home'); await go('#/'); await page.waitForSelector('[data-code="N2_HOME"]');
-    await page.waitForSelector('[data-code="AZM_CHECKIN"]');
+    await page.waitForSelector('.hero');
     await go('#/food'); await page.waitForSelector('#view [data-n1="food"]');
     await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]');
     await page.waitForSelector('[data-code="AZM_PROGRESSION"]');

@@ -156,12 +156,15 @@ await appScenario(id(5, 'Doppelte Bestätigung: kein Version 3 (Sperre während 
   assert.equal(st.planVersion, 2); assert.equal(st.history.length, 2); assert.equal(new Set(st.appliedDecisionIds).size, 2);
 }, TEST);
 
-await appScenario(id(6, 'Start: Check-in ohne Angaben → alle Felder „unbekannt“, Engine-Text, kein Score; gespeichert'), baseState(), '#/', async ({ page, stored }) => {
-  await page.waitForSelector('[data-code="AZM_CHECKIN"]');
-  const card = page.locator('[data-code="AZM_CHECKIN"]');
-  assert.ok((await card.innerText()).includes('Wie fühlst du dich heute?'));
-  for (const f of ['sleepQuality', 'fatigue', 'stress', 'readiness', 'userIntent']) assert.equal(await card.locator(`[data-field="${f}"] .chip.sel`).innerText(), 'keine Angabe');
-  await card.locator('[data-action="azm-checkin-save"]').click();
+await appScenario(id(6, 'Start: kein Fragebogen; Check-in beim Trainingsstart ohne Angaben → alle Felder „unbekannt“, Engine-Text, kein Score; gespeichert'), baseState(), '#/', async ({ page, sheet, stored, reload, go }) => {
+  await page.waitForSelector('.hero');
+  assert.equal(await page.locator('[data-code="AZM_CHECKIN"] [data-field]').count(), 0, 'kein Fragebogen auf Start');
+  await page.locator('.hero .hero-btn').first().click();
+  await page.waitForSelector('[data-dialog="azm-pre-steps"]');
+  for (let i = 0; i < 6; i++) await sheet.locator('[data-field] [data-value=""]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-dialog="azm-pre-steps"]'));
+  await patchState(page, 's.active = null;');
+  await reload(); await go('#/');
   await page.waitForSelector('[data-code="AZM_READINESS"]');
   const r = page.locator('[data-code="AZM_READINESS"]');
   for (const f of ['sleepQuality', 'fatigue', 'stress', 'readiness', 'userIntent']) assert.ok((await r.locator(`[data-summary="${f}"]`).innerText()).includes('unbekannt'), f);
@@ -249,7 +252,7 @@ await appScenario(id(12, 'Servermodus: Safety-Stand unklar (RPC ohne Daten) → 
 
 await appScenario(id(13, 'Lokal ohne Testbetrieb: Gate SERVER_AUTHORITY_UNAVAILABLE sperrt jede Übernahme (Check-in bleibt möglich)'), baseState({ azmEngine: undefined }), '#/', async ({ page }) => {
   // Ohne Testkatalog ist der Planer bereits durch den Katalog gesperrt; das Gate selbst wird direkt geprüft.
-  await page.waitForSelector('[data-code="AZM_CHECKIN"]');
+  await page.waitForSelector('.hero');
   const g = await page.evaluate(async () => {
     const I = await import('/js/azm-integration.js');
     const S = await import('/js/store.js');
@@ -271,7 +274,7 @@ await appScenario(id(14, 'Ganzer Ablauf ohne Konsolenfehler (Training, Fortschri
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '2');
   await page.waitForSelector('[data-code="AZM_CARDIO"]'); await page.waitForSelector('[data-code="AZM_ADAPT"]');
   await go('#/progress'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
-  await go('#/'); await page.waitForSelector('[data-code="AZM_CHECKIN"]');
+  await go('#/'); await page.waitForSelector('.hero');
   await reload();
   assert.deepEqual(errs, []);
 }, TEST);
