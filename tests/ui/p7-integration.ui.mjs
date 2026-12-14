@@ -95,8 +95,7 @@ await appScenario(id(2, 'AZM_ENGINE_UI an, echter Katalog: Planer sichtbar gespe
   assert.ok(!(await text(view)).includes(BANNER));
   assert.ok((await text(view)).includes('Training starten') || (await text(view)).includes('Heute'), 'bestehende Trainingsansicht bleibt');
   await go('#/progress');
-  await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
-  assert.ok((await text(page.locator('[data-code="AZM_PROGRESSION"]'))).includes('Noch kein Engine-Plan'));
+  assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Progression nicht mehr unter Fortschritt');
   const stored = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)).azmEngine ?? null, KEY);
   assert.ok(!stored || !stored.plan, 'kein Plan gespeichert');
 }, UI);
@@ -184,7 +183,7 @@ await appScenario(id(7, 'Fortschritt: nach zwei erfassten Einheiten Progression 
   const st = (await stored()).azmEngine;
   assert.equal(st.exposures.length, 2);
   assert.ok(st.exposures.every((x) => x.protocol.exerciseId === exId && x.sessionId.startsWith('azm-s0-')));
-  await go('#/progress');
+  await go('#/training');
   await page.waitForSelector(`[data-azm-prog="${exId}"]`);
   const sec = page.locator(`[data-azm-prog="${exId}"]`);
   assert.ok((await sec.locator('[data-code="AZM_BINDING_TEXT"]').innerText()).length > 10, 'Engine-Begründung sichtbar');
@@ -273,7 +272,7 @@ await appScenario(id(14, 'Ganzer Ablauf ohne Konsolenfehler (Training, Fortschri
   await sheet.locator('[data-action="azm-swap-accept"]').click();
   await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '2');
   await page.waitForSelector('[data-code="AZM_CARDIO"]'); await page.waitForSelector('[data-code="AZM_ADAPT"]');
-  await go('#/progress'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
+  await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
   await go('#/'); await page.waitForSelector('.hero');
   await reload();
   assert.deepEqual(errs, []);
@@ -613,7 +612,7 @@ if (SHOTS) {
     await sheet.locator('[data-action="azm-swap-reject"]').click();
     await logExposure(page, sheet, 0, dayAgo(4), 60);
     await logExposure(page, sheet, 0, dayAgo(1), 60);
-    await go('#/progress');
+    await go('#/training');
     await page.waitForSelector('[data-azm-prog]');
     await page.locator('[data-code="AZM_PROGRESSION"]').scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);

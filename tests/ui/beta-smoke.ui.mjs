@@ -61,7 +61,7 @@ const noSideScroll = (page) => page.evaluate(() => {
 });
 
 await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training/Essen/Fortschritt/Coach bei 375×812: keine Fehler, kein seitliches Scrollen, Engine/Coach mit Inhalt',
-  baseState(), '#/settings', async ({ page, sheet, go, stored, consoleErrors }) => {
+  baseState(), '#/settings', async ({ page, sheet, go, stored, consoleErrors, reload }) => {
     // Externe Anfragen (z. B. Übungsbilder-Datenbank auf GitHub) blockiert der Harness (kein Netz); ihre Ladefehler sind kein App-Fehler.
     const failed = []; page.on('requestfailed', (r) => failed.push(r.url()));
     assert.equal(await confirmSafetyProfile(page), true);
@@ -108,6 +108,7 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
       // Alle Einträge aufklappen ist nicht nötig: Hinweis erscheint an der offenen Übung, falls sie einen Vorschlag hat.
       console.log('# Steigerungshinweise im Training:', await page.locator('[data-code="AZM_TRAIN_PROG"], [data-code="AZM_TRAIN_PROG_ACCEPTED"]').count());
       await page.evaluate(async () => { const S = await import('/js/store.js'); S.state.active = null; S.save(); });
+      await reload(); await waitView(page);
       await go('#/');
     }
     // Essen: Ernährungsengine mit Zielen
@@ -115,11 +116,13 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     assert.equal(await page.locator('[data-code="N1_BANNER"]').count() >= 1, true);
     assert.notEqual(await page.locator('[data-code="N1_TARGETS"]').getAttribute('data-n1-state'), null);
     pages.food = await noSideScroll(page);
-    // Fortschritt: Progression aus den Testdaten (Steigerungsvorschlag vorhanden), Coach-Karte
-    await go('#/progress'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]', { timeout: 8000 });
+    // Training: Steigerungen aus den Testdaten (Vorschlag vorhanden); Fortschritt: Coach-Karte, gekürzte Listen
+    await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]', { timeout: 8000 });
     const decisions = await page.locator('[data-azm-prog]').evaluateAll((els) => els.map((e) => e.getAttribute('data-decision')));
     assert.ok(decisions.length >= 5 && decisions.includes('PROPOSE_LOAD_INCREASE'), decisions.join());
-    await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]', { timeout: 8000 });
+    await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]', { timeout: 8000 });
+    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0, 'Progression nicht mehr unter Fortschritt');
+    assert.ok(await page.locator('[data-action="more-exercises"]').count() <= 1);
     pages.progress = await noSideScroll(page);
     // Coach: Heute, Woche, Fortschritt
     await go('#/coach'); await page.waitForSelector('#view [data-n2="coach"]', { timeout: 8000 });

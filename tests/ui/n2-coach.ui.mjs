@@ -349,7 +349,8 @@ await appScenario(id(11, 'Kombinierbar mit P7/N1: Engine-Bereiche bleiben, Coach
     await page.waitForSelector('.hero');
     await go('#/food'); await page.waitForSelector('#view [data-n1="food"]');
     await go('#/progress'); await page.waitForSelector('[data-code="N2_PROGRESS_CARD"]');
-    await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
+    assert.equal(await page.locator('[data-code="AZM_PROGRESSION"]').count(), 0);
+    await go('#/training'); await page.waitForSelector('[data-code="AZM_PROGRESSION"]');
     await coach(page, go);
     assert.equal(await page.locator('[data-code="N2_RULES"] [data-rule]').count(), 6);
     await noNetwork(page);
