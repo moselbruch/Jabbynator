@@ -40,6 +40,9 @@ const dayAgo = (n) => { const d = new Date(Date.now() - n * 864e5); return `${d.
 async function planner(page) { await page.waitForSelector('[data-code="AZM_PLANNER"]'); }
 /** Plan erzeugen und bestätigen; wartet auf die erwartete Version. */
 async function generate(page, sheet, expect = '1') {
+  // Nach dem ersten Plan steht der Planer nur noch im Profil (Beta 14.12.).
+  await page.waitForSelector('[data-code="AZM_PLANNER"], [data-action="azm-plan-profile"]');
+  if (!(await page.locator('[data-code="AZM_PLANNER"]').count())) { await page.evaluate(() => { location.hash = '#/settings'; }); }
   await planner(page);
   await page.click('[data-action="azm-generate"]');
   await page.waitForSelector('[data-dialog="azm-generate"]');
@@ -288,7 +291,7 @@ const HACK = { id: 'hx', name: 'Hackenschmidt-Kniebeugen', type: 'weight', step:
 
 await appScenario(id(15, 'C-163 Ausschlüsse: 👎 „Schmerzen“ geht als exclusionRefs an die Engine (Übung + Familie fehlen im Plan); unbekannter Name sperrt sichtbar'),
   baseState({ exercises: { ...baseState().exercises, hx: { ...HACK, feedback: { v: 'down', reason: 'pain', at: 1 } }, dl: { id: 'dl', name: 'Beinpresse', type: 'weight', step: 2.5, feedback: { v: 'down', reason: 'dislike', at: 1 } } } }),
-  '#/training', async ({ page, sheet, stored, reload }) => {
+  '#/training', async ({ page, sheet, stored, reload, go }) => {
     await planner(page);
     const ex = page.locator('[data-code="AZM_EXCLUSIONS"]');
     assert.equal(await ex.getAttribute('data-excluded'), 'sim.hack_squat_machine', 'nur verbindlicher Ausschluss, nicht gewöhnliches 👎');
@@ -301,7 +304,7 @@ await appScenario(id(15, 'C-163 Ausschlüsse: 👎 „Schmerzen“ geht als excl
     assert.ok((await stored()).azmEngine.plan.sessions.length === 3);
     // Unbekannter (eigener) Name: Engine-Vertrag → Planer gesperrt mit Grund und Namen.
     await patchState(page, "s.exercises.own = { id: 'own', name: 'Meine Spezialübung', type: 'weight', step: 2.5, feedback: { v: 'down', reason: 'forbidden', at: 2 } };");
-    await reload(); await planner(page);
+    await reload(); await go('#/settings'); await planner(page);
     const b = page.locator('[data-code="AZM_PLANNER_BLOCKED"]');
     assert.equal(await b.getAttribute('data-reason'), 'EXCLUSIONS_UNRESOLVED');
     assert.equal(await page.locator('[data-unresolved-name="Meine Spezialübung"]').count(), 1, 'Name sichtbar und auflösbar');

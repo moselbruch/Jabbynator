@@ -83,6 +83,11 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     await sheet.locator('[data-action="azm-generate-accept"]').click();
     await page.waitForFunction(() => document.querySelector('[data-code="AZM_PLAN_VERSION"]')?.dataset.version === '1', null, { timeout: 8000 });
     assert.ok(await page.locator('[data-azm-session]').count() >= 3, 'Engine-Plan mit Einheiten');
+    // Planer nur einmal: danach im Training nur Link, im Profil der Planer zum Neu-Erstellen
+    assert.equal(await page.locator('#view [data-code="AZM_PLANNER"]').count(), 0, 'Planer verschwindet nach dem ersten Plan');
+    assert.equal(await page.locator('[data-action="azm-plan-profile"]').getAttribute('href'), '#/settings');
+    await go('#/settings'); await page.waitForSelector('[data-code="AZM_PROFILE_PLAN"] [data-action="azm-generate"]', { timeout: 8000 });
+    await go('#/training'); await page.waitForSelector('[data-azm-session]');
     const pages = { training: await noSideScroll(page) };
 
     // Start

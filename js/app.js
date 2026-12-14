@@ -177,7 +177,7 @@ if (P6_PREVIEW) /** @type {any} */ (routes)['azm-preview'] = renderP6Preview;
 /** @type {any} */
 let azmUi = null;
 let azmUiLoading = false;
-/** @param {'training'|'progress'|'home'} where */
+/** @param {'training'|'progress'|'home'|'profile'|'load'} where */
 function azmSection(where) {
   if (!AZM_ENGINE_UI) return null;
   if (azmUi) return azmUi.section(where);
@@ -1707,6 +1707,7 @@ function renderSettings() {
   const st = state.settings;
   const page = h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Profil')));
   page.append(coachSection('profile') || '');
+  page.append(azmSection('profile') || '');
   page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Geschlecht'),
     h('p', { class: 'small muted' }, 'Bestimmt die Hintergrundbilder in der ganzen App.'),
     genderPicker(state.profile.gender || genderOf(), setGender)));
