@@ -44,7 +44,7 @@ for (const [w, hgt] of [[375, 812], [320, 640]]) {
     await go('#/training'); await startWithExercise(page);
     assert.ok(await sideScroll(page) <= 1, 'laufende Einheit ohne seitliches Scrollen');
     const sizes = await page.$$eval('.set .sval, .set .sbtn, .set .check', (els) => els.map((e) => [e.className, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]));
-    const sval = sizes.filter(([c]) => c === 'sval');
+    const sval = sizes.filter(([c]) => c.split(' ')[0] === 'sval');
     assert.ok(sval.length >= 2 && sval.every(([, wd]) => wd >= 44), `Wertfeld zu schmal: ${JSON.stringify(sval)}`);
     assert.ok(sizes.every(([, , ht]) => ht >= 44), 'Knöpfe der Satzzeile mindestens 44 px hoch');
     await page.locator('.set .sval').first().click(); await page.waitForTimeout(200);

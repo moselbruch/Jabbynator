@@ -59,7 +59,9 @@ await appScenario('B14 Stepper: Altgewicht + manuell geänderte Wdh. → Gewicht
     await store(page, (S) => { const [a, b] = S.state.active.entries[0].sets; Object.assign(a, { w: 40, r: 10, userSet: true }); Object.assign(b, { w: 30, r: 12 }); });
     await page.evaluate(() => { location.hash = '#/'; }); await page.waitForTimeout(100); await page.evaluate(() => { location.hash = '#/training'; }); await page.waitForTimeout(200);
     await openCard(view);
-    assert.deepEqual(await view.locator('.set').nth(0).locator('.sval span').allInnerTexts(), ['–', '–'], 'Vorgaben nicht angezeigt');
+    // Geführtes Training (Entscheidung Hussein 15.12.): eigene Werte vom letzten Mal als Vorbelegung (ghost), nie die gesicherten Altwerte.
+    assert.deepEqual(await view.locator('.set').nth(0).locator('.sval span').allInnerTexts(), ['60', '10'], 'Vorwerte vom letzten Mal');
+    assert.equal(await view.locator('.set').nth(0).locator('.sval.ghost').count(), 2, 'nur als Vorbelegung markiert');
     await view.locator('.set').nth(0).locator('.stepper').nth(1).locator('.sbtn').nth(1).click(); // Wdh. +1 (Stepper)
     await view.locator('.set').nth(1).locator('.stepper').nth(0).locator('.sval').click(); // Gewicht per Zahlendialog
     await sheet.locator('input').fill('45'); await sheet.getByRole('button', { name: 'Übernehmen' }).click();
@@ -68,9 +70,10 @@ await appScenario('B14 Stepper: Altgewicht + manuell geänderte Wdh. → Gewicht
     for (let i = 0; i < 2; i++) await reload();
     st = await stored();
     const [a, b] = st.active.entries[0].sets;
-    assert.deepEqual([a.w, a.r, b.w, b.r], [null, 1, 45, null], 'nur die eingegebenen Felder, keine Vorgabe übernommen');
+    assert.deepEqual([a.w, a.r, b.w, b.r], [null, 11, 45, null], 'nur die eingegebenen Felder (Wdh. +1 ab eigenem Vorwert 10), keine Altvorgabe übernommen');
     assert.deepEqual(a.legacyPrefill, { w: 40, r: 10, up: false }); assert.deepEqual(b.legacyPrefill, { w: 30, r: 12, up: false });
-    assert.equal(await view.locator('.set').nth(0).locator('.sval span').first().innerText(), '–', 'Altgewicht nicht angezeigt');
+    assert.equal(await view.locator('.set').nth(0).locator('.sval').first().getAttribute('class'), 'sval ghost', 'Altgewicht nicht übernommen, nur eigener Vorwert angezeigt');
+    assert.equal(await view.locator('.set').nth(0).locator('.sval span').first().innerText(), '60');
   });
 
 await appScenario('B14 Cardio: Geräteauswahl bestätigt nichts; manuelle Minuten + alter Puls; manueller Puls bleibt',
@@ -93,7 +96,7 @@ await appScenario('B14 Cardio: Geräteauswahl bestätigt nichts; manuelle Minute
   });
 
 await appScenario('B14 ✓-Gewichtsabfrage markiert nur das Gewicht (nicht die noch leeren Wdh.)',
-  baseState({ active: active({ entries: [entry('e', [{ w: null, r: null, warm: false, done: false }])] }) }), '#/training', async ({ view, sheet, app }) => {
+  baseState({ sessions: [], active: active({ entries: [entry('e', [{ w: null, r: null, warm: false, done: false }])] }) }), '#/training', async ({ view, sheet, app }) => {
     await openCard(view);
     await view.locator('.set .check').first().click();
     await sheet.locator('input').fill('40'); await sheet.getByRole('button', { name: 'Übernehmen' }).click();
@@ -103,7 +106,7 @@ await appScenario('B14 ✓-Gewichtsabfrage markiert nur das Gewicht (nicht die n
 
 // ---------------- B16 ----------------
 await appScenario('B16 veralteter Zahlendialog nach Sessionende ändert weder Verlauf noch neue Session',
-  baseState({ active: active({ entries: [entry('e', [{ w: null, r: null, warm: false, done: false }, doneSet()])] }) }),
+  baseState({ sessions: [], active: active({ entries: [entry('e', [{ w: null, r: null, warm: false, done: false }, doneSet()])] }) }),
   '#/training', async ({ page, view, sheet, stored, app }) => {
     await openCard(view);
     await view.locator('.set .check').first().click();

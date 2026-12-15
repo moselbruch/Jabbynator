@@ -754,6 +754,10 @@ export function planWeekdays() { return week().map((id, i) => (id ? i : -1)).fil
 export function week() {
   const ed = engineDays();
   if (ed) { const w = [null, null, null, null, null, null, null]; for (const d of ed) w[d.weekday] = d.id; return w; }
+  return customWeek();
+}
+/** Eigener Wochenplan (Plan-Editor), unabhängig vom Intelligenten Plan. */
+export function customWeek() {
   if (Array.isArray(state.week) && state.week.length === 7) {
     // Einmalig: unveränderte alte Vorlage (Start Samstag) auf Start Montag umstellen.
     if (!state.weekMondayStart) {
@@ -897,6 +901,41 @@ export function startSession(dayId) {
     ...(auto ? {} : { mode: 'neutral', blockedKind: g.display.kind, planRefDayId: day ? day.id : null }) };
   save();
   return state.active;
+}
+
+/**
+ * Geführtes Training (15.12., Entscheidung Hussein: eigene letzte Werte dürfen vorausgefüllt werden). Die Einheit startet mit den
+ * Planübungen in Reihenfolge und der geplanten Satzzahl. Gespeichert werden nur leere Sätze; die eigenen Vorwerte zeigt die
+ * Oberfläche an und übernimmt sie erst beim Abhaken (= Bestätigung). Keine Laststeigerung ohne Engine-Bestätigung.
+ * @param {{exId: string, sets?: number, reps?: string, rir?: string|null, restSec?: number|null, load?: number|null, optional?: boolean, ss?: boolean}} p
+ */
+export function guidedEntry(p) {
+  const e = ex(p.exId);
+  const entry = neutralEntry(p.exId, !!p.optional);
+  if (p.ss) entry.ss = true;
+  if (e && e.type !== 'cardio') {
+    const n = Math.max(1, Math.min(10, Number.isInteger(p.sets) ? p.sets : 3));
+    entry.sets = Array.from({ length: n }, () => ({ w: null, r: null, up: false, warm: false, done: false }));
+  }
+  entry.plan = { sets: entry.sets.length, reps: p.reps || null, rir: p.rir || null, restSec: Number.isFinite(p.restSec) ? p.restSec : null, load: Number.isFinite(p.load) ? p.load : null };
+  return entry;
+}
+
+/** Geführte Einheit starten (Plan-Einheit). Bei Stop-/Dringend-/Notfallmeldung nichts (null). */
+export function startGuided(day, entries) {
+  if (state.active) return state.active;
+  const id = uid();
+  const g = gate(state, 'store.startSession', { sessionId: `session-${id}` });
+  if (g.severity >= 3) return null;
+  state.active = { id, dayId: day ? day.id : null, dayName: day ? day.name : 'Training', start: Date.now(), entries: entries || [], supps: {}, mode: 'neutral', guided: true };
+  save();
+  return state.active;
+}
+
+/** Eigene Vorwerte für Satz i (letzte normale Einheit), nur zur Anzeige/Bestätigung. @returns {{w: number|null, r: number|null}|null} */
+export function lastValues(exId, i = 0) {
+  const p = neutralPrefill(exId, i);
+  return p.last && (p.last.w != null || p.last.r != null) ? { w: p.last.w, r: p.last.r } : null;
 }
 
 /** Neutrale Ist-Protokollierung (immer möglich): freie Aufzeichnung ohne Plan, ohne Vorgaben.

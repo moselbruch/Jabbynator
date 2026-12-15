@@ -77,7 +77,7 @@ await appScenario('[PROD-SMOKE-01] Produktivprofil: Plan-Assistent mit echtem Ka
     await page.click('[data-action="azm-wizard-start"]');
     await page.waitForSelector('[data-dialog="azm-plan-wizard"]');
     await sheet.locator('[data-action="azm-wizard-next"]').click();
-    for (const [f, v] of [['minutes', '60'], ['location', 'gym'], ['preference', 'included'], ['mainMinutes', '20'], ['intent', 'moderate'], ['budget', '90'], ['progressionOptIn', 'false']]) {
+    for (const [f, v] of [['minutes', '60'], ['location', 'gym'], ['experience', 'beginner'], ['preference', 'included'], ['mainMinutes', '20'], ['intent', 'moderate'], ['progressionOptIn', 'false']]) {
       await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
     }
     await page.waitForSelector('[data-dialog="azm-generate"] [data-code="AZM_WIZARD_CARDIO"]');

@@ -82,7 +82,7 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
     await page.click('[data-action="azm-wizard-start"]');
     await page.waitForSelector('[data-dialog="azm-plan-wizard"]');
     await sheet.locator('[data-action="azm-wizard-next"]').click();
-    for (const [f, v] of [['minutes', '60'], ['location', 'gym'], ['preference', 'included'], ['mainMinutes', '20'], ['intent', 'moderate'], ['budget', '90'], ['progressionOptIn', 'false']]) {
+    for (const [f, v] of [['minutes', '60'], ['location', 'gym'], ['experience', 'beginner'], ['preference', 'included'], ['mainMinutes', '20'], ['intent', 'moderate'], ['progressionOptIn', 'false']]) {
       await sheet.locator(`[data-field="${f}"] [data-value="${v}"]`).click();
     }
     await page.waitForSelector('[data-dialog="azm-generate"] [data-code="AZM_WIZARD_CARDIO"]');
@@ -136,6 +136,12 @@ await appScenario('[BETA-SMOKE-01] Profil aktiv, Testdaten laden, Start/Training
       await page.waitForFunction(() => document.querySelectorAll('.entry').length > 0, null, { timeout: 8000 });
       const st2 = await stored();
       assert.ok(st2.active && st2.active.entries.length >= 3, 'Einheit mit Übungen gestartet');
+      // Geführtes Training (15.12.): Planübungen mit geplanter Satzzahl, Planzeile sichtbar, kein „Freie Aufzeichnung“-Banner
+      assert.equal(st2.active.guided, true);
+      assert.ok(st2.active.entries.every((e) => e.plan && (e.cardio || e.sets.length === e.plan.sets)), 'Satzzahl aus dem Plan');
+      assert.equal(await page.locator('[data-code="NEUTRAL_RECORDING"]').count(), 0);
+      assert.ok(await page.locator('[data-code="PLAN_LINE"]').count() >= 1);
+      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: false });
       const train = await noSideScroll(page);
       assert.deepEqual(train, { doc: 0, scroller: 0 });
       // Alle Einträge aufklappen ist nicht nötig: Hinweis erscheint an der offenen Übung, falls sie einen Vorschlag hat.

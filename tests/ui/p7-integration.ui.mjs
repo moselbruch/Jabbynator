@@ -401,7 +401,8 @@ await appScenario(id(17, 'RIR Pflicht: Arbeitssatz abhaken fragt RIR ab (ohne Au
   await patchState(page, "s.active = { id: 'a9', dayId: null, dayName: 'Test', start: Date.now() - 600e3, supps: {}, mode: 'neutral', entries: [{ id: 'e1', exId: Object.keys(s.exercises).find((k) => s.exercises[k].type === 'weight'), targets: [10], optional: false, skipped: false, sets: [{ w: 40, r: 12, warm: true, done: false }, { w: 80, r: 10, warm: false, done: false }] }] };");
   await reload();
   // Neutrale Aufzeichnung: Gewicht und Wiederholungen werden abgefragt, danach (nur Arbeitssatz) RIR.
-  const answer = async (v) => { await sheet.locator('input.big-input').waitFor(); await sheet.locator('input.big-input').fill(v); await sheet.getByRole('button', { name: 'Übernehmen' }).click(); await page.waitForTimeout(150); };
+  // Geführtes Training (15.12.): eigene Vorwerte werden beim Abhaken übernommen; gefragt wird nur, wenn keine vorliegen.
+  const answer = async (v) => { await page.waitForTimeout(200); if (!(await sheet.locator('input.big-input').count())) return; await sheet.locator('input.big-input').fill(v); await sheet.getByRole('button', { name: 'Übernehmen' }).click(); await page.waitForTimeout(150); };
   const checks = page.locator('.set .check');
   await checks.nth(0).click(); await answer('40'); await answer('12'); // Aufwärmsatz: keine RIR-Frage
   await page.waitForTimeout(200);

@@ -65,8 +65,10 @@ await appScenario('B07 ältere Session (v1.65-Form): keine Ziel-Wdh., kein ↑, 
     assert.equal(await view.locator('.up-hint').count(), 0);
     assert.equal(await view.getByText('Leichte Woche').count(), 0);
     assert.equal(await view.locator('.set-label small').count(), 0, 'keine Ziel-Wdh.');
-    const vals = await view.locator('.set:not(.done) .sval span').allInnerTexts();
-    assert.ok(vals.every((x) => x === '–' || x === '' || x === '0'), JSON.stringify(vals));
+    // Offene Sätze: nur eigene Vorwerte als Vorbelegung (ghost), nie die gesicherten Altvorgaben (37,5 / ↑).
+    const open = await view.locator('.set:not(.done) .sval').evaluateAll((els) => els.map((e) => [e.className, e.querySelector('span').textContent]));
+    assert.ok(open.every(([c, v]) => v === '–' || c === 'sval ghost'), JSON.stringify(open));
+    assert.ok(!open.some(([, v]) => v === '37,5'), 'Altvorgabe nicht angezeigt');
     const s1 = await stored();
     assert.equal(s1.active.entries[0].sets[0].w, 60); assert.deepEqual(s1.active.entries[0].sets[1].legacyPrefill, { w: 37.5, r: 10, up: true });
     assert.equal(s1.active.entries[1].cardio.min, null); assert.deepEqual(s1.active.entries[1].legacyCardio, { min: 25, hr: 130 });
@@ -156,20 +158,25 @@ await appScenario('B09 Beenden einer Session mit Notfall: Meldung bleibt nach Be
   });
 
 // ---------------- §11 ----------------
-await appScenario('§11 geplanter Start ohne Meldung: leere Aufzeichnung, Plan nur getrennt einsehbar, Eintragen ohne Vorgaben',
-  baseState(), '#/training', async ({ page, view, app }) => {
+// Geändert 15.12. (Entscheidung Hussein, geführtes Training): Planübungen mit Satzzahl, gespeicherte Sätze leer; eigene Vorwerte
+// nur als Vorbelegung, übernommen erst mit ✓; danach Pausentimer.
+await appScenario('§11 geplanter Start ohne Meldung: geführte Einheit mit Planübungen, Sätze leer gespeichert, Vorwerte als Vorbelegung, Pause nach ✓',
+  baseState(), '#/training', async ({ page, view, app, sheet }) => {
     await view.getByRole('button', { name: 'Training starten' }).click();
     await page.waitForTimeout(200);
     let st = await app();
-    assert.equal(st.active.mode, 'neutral'); assert.deepEqual(st.active.entries, []); assert.equal(st.active.planRefDayId, 'd1');
-    const ref = view.locator('[data-code="PLAN_REFERENCE"]');
-    assert.match(await ref.locator('summary').innerText(), /keine Vorgabe/);
-    await ref.locator('summary').click();
-    // P0.1b.4 (Produktentscheidung 2/3): Planreferenz nur lesend – kein „+ eintragen“ mehr. Geänderte Erwartung, siehe Bericht.
-    assert.equal(await ref.getByRole('button').count(), 0, 'Planreferenz ohne Knöpfe');
-    assert.match(await ref.innerText(), /Bankdrücken/);
+    assert.equal(st.active.guided, true); assert.equal(st.active.dayId, 'd1');
+    assert.deepEqual(st.active.entries.map((e) => [e.exId, e.sets.length, e.sets.every((x) => x.w === null && x.r === null)]), [['bp', 2, true]]);
+    assert.equal(await view.locator('[data-code="GUIDED"]').count(), 1);
+    if (!(await view.locator('.set').count())) await view.locator('.entry-head').first().click();
+    assert.deepEqual(await view.locator('.set').nth(0).locator('.sval span').allInnerTexts(), ['60', '10']);
+    await view.locator('.set .check').first().click();
+    if (await sheet.locator('[data-rir]').count()) await sheet.locator('[data-rir="2"]').click();
+    await page.waitForTimeout(200);
     st = await app();
-    assert.deepEqual(st.active.entries, [], 'nichts aus dem Plan übernommen');
+    const x = st.active.entries[0].sets[0];
+    assert.deepEqual([x.done, x.w, x.r], [true, 60, 10]);
+    assert.equal(await page.locator('#timer').isHidden(), false, 'Pausentimer läuft');
     assert.equal(await view.getByRole('button', { name: '+ Übung hinzufügen' }).count(), 1, 'manuelles Eintragen bleibt möglich');
   });
 
