@@ -1,1 +1,10 @@
-{ "id": "2026-12-15-02-backup", "ref": "cfhonrfvwswotgcniots", "step": "backup" }
+{ "id": "2026-12-15-03-migrate", "ref": "cfhonrfvwswotgcniots", "step": "migrate",
+  "files": [
+    "supabase/migrations/20261213_p02_data_integrity.sql",
+    "supabase/migrations/20261214_p7_integration.sql",
+    "supabase/migrations/20261215_n1_server.sql",
+    "supabase/catalog/azm-exercise-catalog.generated.sql",
+    "supabase/migrations/20261216_n2_privacy.sql",
+    "supabase/migrations/20261217_release.sql",
+    "supabase/migrations/20261218_beta.sql"
+  ] }
