@@ -25,7 +25,7 @@ import {
   toast, signal, tick, boxingBell, unlockAudio, keepAwake, lineChart, ring, confetti, guarded,
 } from './ui.js';
 
-const VERSION = '2.0';
+const VERSION = '2.0.1';
 const view = document.getElementById('view');
 const TIMES = { morning: 'Morgens', meal: 'Nach einer Mahlzeit', evening: 'Abends', pre: 'Vor dem Training', intra: 'Während des Trainings', post: 'Nach dem Training' };
 const DAYSOPT = { daily: 'Täglich', training: 'Nur Trainingstage', rest: 'Nur Ruhetage', alt: 'Jeden 2. Tag' };
@@ -439,7 +439,7 @@ function renderHome() {
   page.append(I.homeReview() || '');
   page.append(B.homeCard() || '');
   page.append(suppToday());
-  page.append(bodyweightCard());
+  // Körpergewicht nicht mehr auf der Startseite (Wunsch Auftraggeber 15.12.); Eintragen unter Fortschritt › Körpergewicht.
   const hint = installHint(); if (hint) page.append(hint);
   const rest = h('div', { class: 'home-rest' });
   while (head.nextSibling) rest.append(head.nextSibling);
@@ -666,16 +666,6 @@ function suppRow(s, rerender = render) {
 function kcalHint(s) {
   const m = F.suppMacroValues(s);
   return m && m.kcal ? ` · ${Math.round(m.kcal)} kcal` : '';
-}
-
-function bodyweightCard() {
-  const last = state.bodyweight[state.bodyweight.length - 1];
-  const todayEntry = last && last.date === dayKey() ? last : null;
-  return h('div', { class: 'card row between' },
-    h('div', {}, h('div', { class: 'muted small' }, 'Körpergewicht'),
-      h('strong', {}, last ? `${fmtKg(last.kg)} kg` : '–'),
-      last && h('span', { class: 'muted small' }, ` · ${fmtDate(last.date + 'T12:00')}`)),
-    h('button', { class: 'btn', onclick: () => askBodyweight(last) }, todayEntry ? 'Ändern' : 'Eintragen'));
 }
 
 function askBodyweight(last) {
