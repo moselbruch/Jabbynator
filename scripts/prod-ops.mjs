@@ -27,7 +27,7 @@ export const ALLOWED_FILES = Object.freeze([
 /** Einzelabfragen (jede für sich; fehlende Erweiterung/Tabelle → Fehlertext statt Abbruch). */
 export const INSPECT_QUERIES = Object.freeze({
   tables: `select jsonb_object_agg(t, to_regclass('public.' || t) is not null) as result from unnest(array['user_data','user_data_backups','buddy_attempts','reminder_log','app_secrets','push_subscriptions','training_plans','ai_requests','ai_cost_log','azm_exercise_catalog','azm_server_flags']) t`,
-  functions: `select jsonb_object_agg(f, exists(select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = f)) as result from unnest(array['weekly_backup','sync_put','sync_get','ai_quota_reserve','plan_commit','delete_my_data','azm_rollout_check','ai_budget_check']) f`,
+  functions: `select jsonb_object_agg(f, exists(select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = f)) as result from unnest(array['is_active','weekly_backup','sync_put','sync_get','ai_quota_reserve','plan_commit','delete_my_data','azm_rollout_check','ai_budget_check']) f`,
   weeklyBackupHasEpoch: `select coalesce((select prosrc ilike '%epoch%' from pg_proc where proname = 'weekly_backup' limit 1), false) as result`,
   cronJobs: `select coalesce(jsonb_agg(jobname order by jobname), '[]'::jsonb) as result from cron.job`,
   buckets: `select coalesce(jsonb_agg(jsonb_build_object('id', id, 'public', public) order by id), '[]'::jsonb) as result from storage.buckets`,
@@ -96,6 +96,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       const d = new Date(); const p = (/** @type {number} */ n) => String(n).padStart(2, '0');
       const schema = `azm_backup_${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}_${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
       console.log(JSON.stringify(await q(req.ref, token, backupSql(schema)), null, 1));
+      console.log(`functions: ${JSON.stringify((await q(req.ref, token, INSPECT_QUERIES.functions))[0]?.result)}`);
     }
     if (req.step === 'migrate') {
       for (const f of req.files) {
