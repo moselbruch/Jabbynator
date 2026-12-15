@@ -103,18 +103,39 @@ await scenario('KI-Ernährungsplan: Bestätigung, berechnete statt eigener Ziele
   const calc = await page.evaluate((p) => window.NR.assessNutrition(p, { pregnant: false, breastfeeding: false, bariatric: false, eatingDisorder: false, medical: false, confirmed: true }).targets, PROF);
   assert.equal(b.version, 2); assert.equal(b.kind, 'meal');
   assert.equal(b.safety.confirmed, true);
-  assert.deepEqual(b.profile, PROF);
+  assert.deepEqual(b.profile, { ...PROF, bariatricPhase: null });
   assert.deepEqual(b.targets, calc, 'nur berechnete Werte (Übergang), nicht die eigenen 1.500 kcal');
   assert.equal('sleeve' in b, false);
   const saved = await page.evaluate(() => window.S.state.mealPlanAnswers);
   assert.equal('confirmed' in saved, false, 'Bestätigung wird nicht gespeichert');
 });
 
-await scenario('KI-Ernährungsplan: Schlauchmagen im Profil → kein KI-Plan, keine Anfrage', (p) => { window.fresh({ profile: p }); window.M.runWizard(); }, { ...PROF, safety: { ...NONE, bariatric: true } }, async ({ sheet, tap, requests }) => {
+await scenario('KI-Ernährungsplan: Schlauchmagen ohne OP-Phase → Rückfrage, keine Anfrage', (p) => { window.fresh({ profile: p }); window.M.runWizard(); }, { ...PROF, safety: { ...NONE, bariatric: true } }, async ({ sheet, tap, requests }) => {
   await tap('Ja, stimmt');
-  assert.match(await sheetText(sheet), /Kein automatischer Ernährungsplan/);
-  assert.match(await sheetText(sheet), /Schlauchmagen/);
+  assert.match(await sheetText(sheet), /wie lange deine OP her ist/);
   assert.equal((await requests()).length, 0);
+});
+
+await scenario('KI-Ernährungsplan: Schlauchmagen-Modus (3–6 Monate) → Plan mit Phasenzielen, Phase im Profil', (p) => { window.fresh({ profile: p }); window.M.runWizard(); }, { ...PROF, bariatricPhase: '3-6', safety: { ...NONE, bariatric: true } }, async ({ page, tap, tapStart, requests }) => {
+  await tap('Ja, stimmt');
+  await tapStart('Nein');
+  await tapStart('Ich esse alles'); await tapStart('4 Mahlzeiten'); await tapStart('Normal');
+  await tapStart('Plan erstellen');
+  await page.waitForFunction(() => window.__requests.length === 1);
+  const [b] = await requests();
+  assert.equal(b.profile.bariatricPhase, '3-6'); assert.equal(b.safety.bariatric, true);
+  assert.equal(b.targets.kcal, 1000);
+});
+
+await scenario('Bedarfsrechner: Schlauchmagen → Frage nach der OP-Phase, Ziele mit Hinweisen (Trinken, kleine Mahlzeiten)', openCalc, null, async ({ sheet, tap, tapStart, fill }) => {
+  await tapStart('Schlauchmagen'); await tap('Weiter');
+  assert.match(await sheetText(sheet), /Wie lange ist deine OP her/);
+  await tapStart('3 bis 6 Monate');
+  await tapStart('Männlich');
+  await fill(35); await fill(180); await fill(120);
+  await tapStart('Überwiegend sitzend'); await fill(2); await tapStart('Abnehmen');
+  const t = await sheetText(sheet);
+  assert.match(t, /Schlauchmagen-Modus/); assert.match(t, /1,5 Liter/); assert.match(t, /1000/);
 });
 
 const failed = await finish();

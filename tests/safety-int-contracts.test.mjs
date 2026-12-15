@@ -96,7 +96,7 @@ test(it(6, 'INT-06: doppelte eventId/latchId/Ausschluss-ID und doppelte Nachweis
   const d = decide({ input: { profile: two }, ctx: { reviewEvidence: [hEv()] } }); assert.equal(allowed(d), false); assert.ok(has(d, 'IDENTITY_CONFLICT', 'HISTORY_CORRECTION_UNVERIFIED'));
   // Doppelte ID mit positiver bestätigter Meldung: die Meldung geht nicht verloren.
   const pos = baselineProfile({ historyRefs: [hist({ topic: 'bariatricSurgeryEver', state: 'confirmed' }), hist({ topic: 'bariatricSurgeryEver', state: 'corrected' })] });
-  assert.ok(has(decide({ input: { profile: pos }, ctx: { reviewEvidence: [hEv()] } }), 'IDENTITY_CONFLICT', 'BARIATRIC_SCOPE'));
+  assert.ok(has(decide({ input: { profile: pos }, ctx: { reviewEvidence: [hEv()] } }), 'IDENTITY_CONFLICT')); // BARIATRIC_SCOPE entfällt seit 15.12.2026
   const l2 = baselineProfile({ stopLatches: [latch(), latch({ createdAt: '2026-11-20T08:00:00Z' })] });
   assert.ok(has(decide({ input: { profile: l2 }, ctx: { reviewEvidence: [lEv()] } }), 'IDENTITY_CONFLICT', 'STOP_LATCH_ACTIVE'));
   const soft = (id) => ({ id, target: { kind: 'exercise', exerciseId: 'synthetic-exercise-row' }, kind: 'soft_dislike', source: 'synthetic', revision: 1, state: 'active' });

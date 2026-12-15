@@ -191,12 +191,12 @@ test(pn(nr++, 'NUT-09: vier Nein-Antworten umgehen keine bestehende Allergie- od
     [(b) => { b.foodAllergy = true; }, 422, 'FOOD_ALLERGY'],
     [(b) => { b.extra = 'Nussallergie'; }, 422, 'ALLERGY_IN_TEXT'],
     [(b) => { b.safety = { ...b.safety, eatingDisorder: true }; }, 422, 'NOT_SUPPORTED'],
-    [(b) => { b.safety = { ...b.safety, bariatric: true }; }, 422, 'NOT_SUPPORTED'],
+    [(b) => { b.safety = { ...b.safety, bariatric: true }; }, 400, 'INVALID_INPUT'], // Schlauchmagen-Modus ohne Phase (15.12.)
+    [(b) => { b.safety = { ...b.safety, bariatric: true }; b.profile = { ...b.profile, bariatricPhase: '0-1' }; }, 422, 'BARIATRIC_EARLY'],
     [(b) => { b.safety = { ...b.safety, medical: true }; }, 422, 'NOT_SUPPORTED'],
     [(b) => { b.safety = { ...b.safety, breastfeeding: true }; }, 422, 'NOT_SUPPORTED'],
     [(b) => { b.profile = { ...b.profile, age: 16 }; }, 422, 'NOT_SUPPORTED'],
     [(b) => { b.safety = { ...b.safety, confirmed: false }; }, 422, 'MISSING_SAFETY_INFO'],
-    [(b) => { b.sleeve = true; }, 422, 'NOT_SUPPORTED'],
     [(b) => { b.profile = { ...b.profile, goal: 'lose' }; }, 422, 'GOAL_NOT_ALLOWED'],
     [(b) => { delete b.version; }, 426, 'CLIENT_OUTDATED'],
   ];

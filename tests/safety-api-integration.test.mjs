@@ -102,12 +102,13 @@ test(pn(6, 'Fall 6 – Schwangerschaft: v3 → 422 PREGNANCY_SCOPE; v2 schwanger
   // GEÄNDERT in P0.1b.2 (B03): 422 PREGNANCY_SCOPE statt 409.
   const r = await call(b); assertBlocked(r, 422, 'PREGNANCY_SCOPE'); assert.ok(r.json.safety.reasonCodes.includes('LEGACY_REVIEW_REQUIRED'));
 });
-test(pn(7, 'Fall 7 – bariatrische OP (Antwort und bestätigte Historie) → 422 BARIATRIC_SCOPE'), async () => {
-  assertBlocked(await call(withTopic('bariatricSurgeryEver', ans('yes'))), 422, 'BARIATRIC_SCOPE');
+test(pn(7, 'Fall 7 – bariatrische OP (Antwort und bestätigte Historie) sperrt das Training seit 15.12.2026 nicht mehr (kein BARIATRIC_SCOPE)'), async () => {
+  const r0 = await call(withTopic('bariatricSurgeryEver', ans('yes')));
+  assert.ok(!JSON.stringify(r0.json).includes('BARIATRIC_SCOPE'), JSON.stringify(r0.json));
   reset();
   const h = { eventId: 'fx-event-1', topic: 'bariatricSurgeryEver', reportedValue: 'yes', state: 'confirmed', source: 'fx', observedAt: null, importedAt: '2026-11-01T00:00:00Z', profileRevision: 3, supersedesEventId: null };
   const r = await call(v3({ profile: v3profile({ historyRefs: [h] }) }));
-  assert.equal(r.status, 422); assert.ok(r.json.safety.reasonCodes.includes('BARIATRIC_SCOPE')); assert.deepEqual(counters(), ZERO);
+  assert.ok(!JSON.stringify(r.json).includes('BARIATRIC_SCOPE'), JSON.stringify(r.json));
 });
 test(pn(8, 'Fall 8 – unklare Schmerzen: v3 → 422 STOP_AND_REVIEW; v2 mit Beschwerden → 409 mit UNEXPLAINED_PAIN_OR_LIMIT'), async () => {
   const r = await call(withTopic('unexplainedPainOrFunctionalLimit', ans('yes')));

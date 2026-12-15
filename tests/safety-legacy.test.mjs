@@ -75,10 +75,10 @@ test(tn(63, 'Positive bariatrische Historie bei neuem widersprüchlichem Nein �
   const d = approved({ profile: baselineProfile({ historyRefs: syntheticRefs }) });
   assert.equal(d.route, 'NEEDS_CLARIFICATION');
   assert.ok(has(d, 'SAFETY_CONFLICT'));
-  // bestätigte Historie + aktuelles Nein → bleibt OUT_OF_SCOPE (+ Konflikt)
+  // bestätigte Historie + aktuelles Nein → Widerspruch bleibt sichtbar (Klärung); seit 15.12.2026 kein Ausschluss mehr
   const d2 = approved({ profile: baselineProfile({ historyRefs: syntheticRefs.map((r) => ({ ...r, state: 'confirmed' })) }) });
-  assert.equal(d2.route, 'OUT_OF_SCOPE');
-  assert.ok(has(d2, 'BARIATRIC_SCOPE', 'SAFETY_CONFLICT'));
+  assert.equal(d2.route, 'NEEDS_CLARIFICATION');
+  assert.ok(has(d2, 'SAFETY_CONFLICT')); assert.ok(!has(d2, 'BARIATRIC_SCOPE'));
   // ungeklärte Historie ohne aktuelle Antwort → S1 (aktive Klärung)
   const p = baselineProfile({ historyRefs: syntheticRefs });
   const answers = { ...p.answers }; delete answers.bariatricSurgeryEver;

@@ -92,7 +92,10 @@ test(t(7, 'Kein Profil: Plan/Rezept → Klärung PROFILE_MISSING; Bedarfsrechner
 });
 
 test(t(8, 'Jedes bestehende Kriterium „ja“ (Haupt- oder gleichwertiges Feld) → Einschränkung mit bestehendem Phase-3-Code, für alle automatisierten Zwecke'), () => {
-  for (const c of NS.NUTRITION_CRITERIA) {
+  // Schlauchmagen sperrt seit 15.12.2026 nicht mehr (eigener Modus): kein Wert in restricted.
+  assert.deepEqual(NS.NUTRITION_CRITERIA.find((c) => c.id === 'bariatric').restricted, []);
+  assert.equal(ev(ON({ profile: { state: 'present', profile: profile({ 'answers.bariatricSurgeryEver': 'yes' }) } })).blocked, false);
+  for (const c of NS.NUTRITION_CRITERIA.filter((x) => x.restricted.length)) {
     for (const key of [c.key, c.alt].filter(Boolean)) {
       const v = c.id === 'age' ? 'minor' : 'yes';
       for (const p of AUTOMATED) {
@@ -150,8 +153,8 @@ test(t(14, 'Althinweise werden nie Antworten: früheres „ja“ + jetziges „n
         const r = ev(ON({ purpose: p, priors: [yes(pk)] }));
         assert.equal(r.category, 'clarification', `${pk}/${p}`); assert.deepEqual(r.reasons.map((x) => [x.field, x.code]), [[c.key, 'LEGACY_POSITIVE_CONFLICT']]);
       }
-      // Profil „ja“ → bereits Einschränkung, kein zusätzlicher Widerspruch.
-      assert.equal(ev(ON({ priors: [yes(pk)], profile: { state: 'present', profile: profile({ [c.key]: 'yes' }) } })).category, 'restricted');
+      // Profil „ja“ → bereits Einschränkung (bzw. Schlauchmagen-Modus ohne Sperre), kein zusätzlicher Widerspruch.
+      assert.equal(ev(ON({ priors: [yes(pk)], profile: { state: 'present', profile: profile({ [c.key]: 'yes' }) } })).category, c.restricted.length ? 'restricted' : 'none');
       // Profil fehlt beim Bedarfsrechner: Althinweis füllt nichts aus (keine Übernahme, keine Sperre aus Althinweis allein).
       assert.equal(ev(ON({ purpose: 'targets', priors: [yes(pk)], profile: { state: 'present', profile: profile({ [c.key]: undefined }) } })).blocked, false);
       // Plan: fehlend bleibt „fehlt“ (nicht „ja“, nicht „nein“).
@@ -164,7 +167,7 @@ test(t(14, 'Althinweise werden nie Antworten: früheres „ja“ + jetziges „n
 
 test(t(15, 'Gleichwertige Felder uneinig (Training „nein“, Ernährung „unklar“) → Klärung; Ernährung „ja“ → Einschränkung'), () => {
   assert.deepEqual(ev(ON({ profile: { state: 'present', profile: profile({ 'nutritionAnswers.pregnancy': 'unknown' }) } })).reasons.map((x) => [x.field, x.code]), [['nutritionAnswers.pregnancy', 'ANSWER_INCONSISTENT']]);
-  assert.equal(ev(ON({ profile: { state: 'present', profile: profile({ 'nutritionAnswers.bariatricSurgeryEver': 'yes' }) } })).category, 'restricted');
+  assert.equal(ev(ON({ profile: { state: 'present', profile: profile({ 'nutritionAnswers.breastfeeding': 'yes' }) } })).category, 'restricted');
   assert.equal(ev(ON({ profile: { state: 'present', profile: profile({ 'nutritionAnswers.eatingDisorderConcern': 'no' }) } })).blocked, false);
 });
 
@@ -188,11 +191,13 @@ test(t(17, 'Vollständige Kombinationen (5 Altersgruppen × 4^6 Antworten): Plan
       for (const k of keys) { over[k] = ANSWER_VALUES[x % 4]; x = Math.floor(x / 4); }
       const pr = { state: 'present', profile: profile(over) };
       const vals = keys.map((k) => over[k]);
+      // Schlauchmagen „ja“ sperrt nicht (15.12.2026), zählt aber wie „nein“ als ausdrückliche Antwort.
+      const block = keys.filter((k) => !/bariatric/.test(k)).map((k) => over[k]);
       const adult = age === 'adult_18_64' || age === 'adult_65_plus';
       const meal = ev(ON({ profile: pr })); const tg = ev(ON({ purpose: 'targets', profile: pr }));
-      assert.equal(meal.blocked, !(adult && vals.every((v) => v === 'no')));
-      assert.equal(tg.blocked, age === 'minor' || vals.includes('yes'));
-      if (age === 'minor' || vals.includes('yes')) assert.equal(meal.category, 'restricted');
+      assert.equal(meal.blocked, !(adult && block.every((v) => v === 'no') && keys.filter((k) => /bariatric/.test(k)).every((k) => over[k] === 'no' || over[k] === 'yes')));
+      assert.equal(tg.blocked, age === 'minor' || block.includes('yes'));
+      if (age === 'minor' || block.includes('yes')) assert.equal(meal.category, 'restricted');
       n++;
     }
   }

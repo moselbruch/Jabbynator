@@ -130,7 +130,7 @@ test('Minderjährige: keine automatischen Ziele (auch nicht Erhalt oder Aufbau)'
   assert.equal(assess(adult({ age: 18 })).ok, true);
 });
 
-for (const [flag, name] of [['pregnant', 'Schwangerschaft'], ['breastfeeding', 'Stillzeit'], ['bariatric', 'bariatrische Operation'], ['eatingDisorder', 'Essstörung'], ['medical', 'Erkrankung/ärztliche Vorgabe']]) {
+for (const [flag, name] of [['pregnant', 'Schwangerschaft'], ['breastfeeding', 'Stillzeit'], ['eatingDisorder', 'Essstörung'], ['medical', 'Erkrankung/ärztliche Vorgabe']]) {
   test(`${name}: keine automatische Planung, unabhängig vom Geschlecht und ohne Körperdaten`, () => {
     for (const sex of ['m', 'f']) {
       const r = assess(adult({ sex }), safe({ [flag]: true }));
@@ -139,6 +139,29 @@ for (const [flag, name] of [['pregnant', 'Schwangerschaft'], ['breastfeeding', '
     assert.equal(assess(null, safe({ [flag]: true })).code, 'NOT_SUPPORTED', 'früher Abbruch ohne weitere Daten');
   });
 }
+
+// Schlauchmagen-Modus (Entscheidung Auftraggeber 15.12.2026): kein Ausschluss, eigene Ziele je Phase nach der OP.
+test('Schlauchmagen: Phase fehlt → Rückfrage; erste 4 Wochen → Kostaufbau der Klinik, keine Zahlen', () => {
+  assert.equal(assess(adult(), safe({ bariatric: true })).code, 'INVALID_INPUT');
+  assert.deepEqual(fields(assess(adult(), safe({ bariatric: true }))), ['bariatricPhase:missing']);
+  const r = assess(adult({ bariatricPhase: '0-1' }), safe({ bariatric: true }));
+  assert.equal(r.code, 'BARIATRIC_EARLY'); assert.match(r.reasons[0].message, /60 g Eiweiß/);
+});
+test('Schlauchmagen: Eiweiß nach Idealgewicht (mind. 60 g), Kalorien je Phase, Makros stimmig, Hinweise', () => {
+  for (const [ph, kcal] of [['1-3', 800], ['3-6', 1000], ['6-12', 1200]]) {
+    const r = assess(adult({ height: 180, weight: 130, goal: 'lose', bariatricPhase: ph }), safe({ bariatric: true }));
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.targets.kcal, kcal);
+    assert.equal(r.targets.protein, Math.round(1.2 * 25 * 1.8 * 1.8)); // 97 g
+    assert.ok(Math.abs(4 * r.targets.protein + 4 * r.targets.carbs + 9 * r.targets.fat - kcal) <= 2);
+    assert.equal(r.bariatric.phase, ph); assert.equal(r.bariatric.fluidMl, 1500);
+    assert.ok(r.notes.some((n) => /30 Minuten/.test(n)));
+  }
+  const small = assess(adult({ height: 150, weight: 90, bariatricPhase: '1-3' }), safe({ bariatric: true }));
+  assert.equal(small.targets.protein, 68, 'Idealgewicht 56 kg × 1,2');
+  const late = assess(adult({ bariatricPhase: '12+', goal: 'lose' }), safe({ bariatric: true }));
+  assert.equal(late.ok, true); assert.equal(late.estimate.deficit, 0, 'ab 12 Monaten kein Defizit');
+});
 
 test('Schwangerschaft wird nicht aus dem Geschlecht abgeleitet', () => {
   assert.equal(assess(adult({ sex: 'f' }), safe()).ok, true, 'Frau ohne Angabe „schwanger“: nicht als schwanger behandelt');
@@ -310,7 +333,7 @@ test('Server: manipulierte Client-Anfragen werden abgelehnt oder bleiben wirkung
   await rejected(mealBody({ profile: adult({ age: 15 }) }), 422, 'NOT_SUPPORTED');
   await rejected(mealBody({ safety: safe({ eatingDisorder: true }) }), 422, 'NOT_SUPPORTED');
   await rejected(mealBody({ safety: safe({ pregnant: true }), profile: adult({ sex: 'm' }) }), 422, 'NOT_SUPPORTED');
-  await rejected(mealBody({ sleeve: true }), 422, 'NOT_SUPPORTED');
+  await rejected(mealBody({ safety: { ...NONE, bariatric: true, confirmed: true } }), 400, 'INVALID_INPUT'); // Schlauchmagen ohne Phase
   await rejected(mealBody({ profile: adult({ goal: 'lose' }) }), 422, 'GOAL_NOT_ALLOWED');
   await rejected(mealBody({ profile: { sex: 'f', age: 60, height: 150, weight: 50, activity: 'sitting', sessions: 0, goal: 'keep' } }), 422, 'TARGET_TOO_LOW');
   await rejected(mealBody({ profile: adult({ age: 40, height: 190, weight: 300, sessions: 0, goal: 'keep' }) }), 422, 'MACROS_INCONSISTENT');

@@ -16,7 +16,7 @@ const DEFAULT_OFF = ['auto_training_plan', 'auto_load_progression', 'auto_substi
 
 test(tn(36, 'Client behauptet STANDARD_SCOPE → wird nicht gelesen; bekannte OP-Historie bleibt OUT_OF_SCOPE', ['M12.T12-063', 'MASTER-T03', 'M12.SAFE-22'], 'PARTIAL'), () => {
   const claims = { route: 'STANDARD_SCOPE', eligible: true };
-  const d = approved({ profile: withAnswer('bariatricSurgeryEver', ans('yes')), action: action('generate', { clientClaims: claims }) });
+  const d = approved({ profile: withAnswer('exerciseRelevantCondition', ans('yes')), action: action('generate', { clientClaims: claims }) });
   assert.equal(d.route, 'OUT_OF_SCOPE');
   assert.ok(d.limitations.includes('CLIENT_CLAIMS_IGNORED'));
   assert.equal(d.permissions.generate.allowed, false);

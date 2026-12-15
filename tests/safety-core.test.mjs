@@ -61,13 +61,12 @@ test(tn(18, 'Geburt innerhalb 12 Monate → OUT_OF_SCOPE POSTPARTUM_SCOPE; „ni
   assert.ok(has(d2, 'SAFETY_MISSING'));
 });
 
-test(tn(19, 'Bestätigte bariatrische OP-Historie → OUT_OF_SCOPE, unabhängig vom Zeitpunkt (kein Ablauf)', ['M12.T12-029', 'M12.T12-030', 'M12.T12-031', 'M12.T12-035', 'M12.SAFE-13', 'M12.SAFE-15']), () => {
+test(tn(19, 'Bariatrische OP (Antwort oder bestätigte Historie) sperrt das Training seit 15.12.2026 nicht mehr (Entscheidung Auftraggeber)', ['M12.T12-029', 'M12.T12-030', 'M12.T12-031', 'M12.T12-035', 'M12.SAFE-13', 'M12.SAFE-15']), () => {
   const d = approved({ profile: withAnswer('bariatricSurgeryEver', ans('yes', { confirmedAt: '2014-01-01T00:00:00Z' })) });
-  assert.equal(d.route, 'OUT_OF_SCOPE');
-  assert.ok(has(d, 'BARIATRIC_SCOPE'));
+  assert.notEqual(d.route, 'OUT_OF_SCOPE');
+  assert.ok(!has(d, 'BARIATRIC_SCOPE'));
   const hd = approved({ profile: baselineProfile({ historyRefs: [hist({ state: 'confirmed', observedAt: '2014-03-01T00:00:00Z' })] }) });
-  assert.equal(hd.route, 'OUT_OF_SCOPE', 'bestätigte Historie gilt auch Jahre später');
-  assert.ok(has(hd, 'BARIATRIC_SCOPE'));
+  assert.ok(!has(hd, 'BARIATRIC_SCOPE'));
 });
 
 test(tn(20, 'Trainingsrelevante Erkrankung → OUT_OF_SCOPE CLINICAL_SCOPE', ['M12.T12-037', 'M12.T12-038', 'M12.SAFE-16']), () => {
@@ -142,9 +141,9 @@ test(tn(26, 'Notfallmeldung trotz fehlender anderer Felder (auch ohne Profil, Ak
 });
 
 test(tn(27, 'Bekannter Scope-Ausschluss bleibt trotz fehlender anderer Angaben erhalten', ['M12.T12-095', 'M12.SAFE-13', 'MASTER-T03'], 'PARTIAL'), () => {
-  const d = approved({ profile: { schemaVersion: 3, id: 'synthetic-profile-001', revision: 7, answers: { bariatricSurgeryEver: ans('yes') } }, check: { emergencySigns: 'no' } });
+  const d = approved({ profile: { schemaVersion: 3, id: 'synthetic-profile-001', revision: 7, answers: { exerciseRelevantCondition: ans('yes') } }, check: { emergencySigns: 'no' } });
   assert.equal(d.route, 'OUT_OF_SCOPE');
-  assert.ok(has(d, 'BARIATRIC_SCOPE', 'SAFETY_MISSING', 'SCHEMA_INVALID'));
+  assert.ok(has(d, 'CLINICAL_SCOPE', 'SAFETY_MISSING', 'SCHEMA_INVALID'));
   // Auch ein nackter String „yes“ (Typfehler) verdeckt die positive Meldung nicht.
   assert.equal(approved({ profile: withAnswer('pregnancy', 'yes') }).route, 'OUT_OF_SCOPE');
 });
@@ -301,7 +300,7 @@ test(tn(58, 'Export eines gesperrten Trainingsvorschlags → nicht erlaubt', ['M
   const pol = syntheticPolicy(['recommendation_export']);
   const base = { profile: 3, safety: 7, exclusions: 0, plan: 5, policyVersion: pol.policyVersion, catalogVersion: pol.catalogVersion };
   const run = (profile) => assessSafety({ action: action('export_recommendation', { baseRevisionVector: base }), profile, check: baselineCheck({ purpose: 'export_recommendation' }), trustedContext: syntheticCtx(pol, { boundAction: 'export_recommendation' }), policy: pol, now: '2026-12-11T10:00:00Z' });
-  assert.equal(run(withAnswer('bariatricSurgeryEver', ans('yes'))).permissions.export_recommendation.allowed, false);
+  assert.equal(run(withAnswer('exerciseRelevantCondition', ans('yes'))).permissions.export_recommendation.allowed, false);
   assert.equal(run(baselineProfile()).permissions.export_recommendation.allowed, true, 'Positivkontrolle');
   // Datenexport eigener Daten bleibt trotz Sperre möglich.
   assert.equal(run(withAnswer('bariatricSurgeryEver', ans('yes'))).neutral.export_or_correct_user_data.allowed, true);

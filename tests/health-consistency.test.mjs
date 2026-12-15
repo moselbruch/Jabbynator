@@ -164,9 +164,15 @@ test('gespeicherter Schlauchmagen-Plan wird erkannt und dauerhaft protokolliert 
   assert.ok(st.mealPlan && !st.mealPlan.sleeve);
 });
 
-test('Server: Schlauchmagen bleibt für den KI-Ernährungsplan gesperrt; Kochanleitung schickt keinen Schlauchmagen-Hinweis an die KI', async () => {
-  await rejected(mealBody({ sleeve: true }), 422, 'NOT_SUPPORTED');
-  await rejected(mealBody({ safety: { ...NONE, bariatric: true, confirmed: true } }), 422, 'NOT_SUPPORTED');
+test('Server: Schlauchmagen-Modus (15.12.): Phase nötig, erste 4 Wochen ohne Plan, danach kleine Portionen ohne Diagnose an die KI; Kochanleitung ohne Hinweis', async () => {
+  await rejected(mealBody({ safety: { ...NONE, bariatric: true, confirmed: true } }), 400, 'INVALID_INPUT');
+  await rejected(mealBody({ profile: { ...adult(), bariatricPhase: '0-1' }, safety: { ...NONE, bariatric: true, confirmed: true } }), 422, 'BARIATRIC_EARLY');
+  const { validateMealRequest, buildMealPrompt } = await import('../supabase/functions/generate-plan/index.ts');
+  const v = validateMealRequest(mealBody({ profile: { ...adult(), bariatricPhase: '3-6' }, safety: { ...NONE, bariatric: true, confirmed: true } }));
+  assert.equal(v.ok, true, JSON.stringify(v));
+  assert.equal(v.input.targets.kcal, 1000); assert.equal(v.input.smallPortions, true);
+  const prompt = buildMealPrompt(v.input);
+  assert.match(prompt, /sehr klein/); assert.ok(!/schlauch|bariatr|operation|OP\b/i.test(prompt), 'keine Diagnose an die KI');
   anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"minutes":10,"tools":[],"steps":["a"],"tips":""}' }] };
   const r = await call({ kind: 'recipe', title: 'Rührei', items: [{ name: 'Ei', grams: 60 }], sleeve: true });
   assert.equal(r.status, 200);
@@ -293,7 +299,7 @@ test('setSafetyFlag ändert nur nach ausdrücklicher Wahl eine einzelne Angabe u
 test('Ablehnung vor einem Anthropic-Aufruf: alle neuen Sperren ohne KI-Aufruf und ohne Zählung', async () => {
   const bodies = [
     mealBody({ foodAllergy: true }), mealBody({ foodAllergy: undefined }), mealBody({ extra: 'Allergie: Soja' }),
-    mealBody({ sleeve: true }), mealBody({ safety: { ...NONE, pregnant: true, confirmed: true } }),
+    mealBody({ profile: { ...adult(), bariatricPhase: '0-1' }, safety: { ...NONE, bariatric: true, confirmed: true } }), mealBody({ safety: { ...NONE, pregnant: true, confirmed: true } }),
     AI.buildRequest(training({ sex: 'm', goal: 'muscle', phase: 'postpartum', confirmed: { ...ALL, pregnancy: false } })),
   ];
   for (const b of bodies) {

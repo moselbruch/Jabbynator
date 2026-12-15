@@ -111,10 +111,12 @@ test('N1-07 Eiweiß: Punktwert im Quellbereich, nie unter DGE-Untergrenze, Refer
 });
 
 test('N1-08 Sicherheit: Sonderfälle, fehlende Angaben, Safety-Sperre und Minderjährige → keine Ziele', () => {
-  for (const k of ['pregnant', 'breastfeeding', 'bariatric', 'eatingDisorder', 'medical']) {
+  for (const k of ['pregnant', 'breastfeeding', 'eatingDisorder', 'medical']) {
     const r = N.planTargets(input({ safety: { flags: { ...FLAGS, [k]: true }, access: ACCESS } }));
     assert.equal(r.code, 'NOT_SUPPORTED'); assert.equal(N.dayTargets(input({ safety: { flags: { ...FLAGS, [k]: true }, access: ACCESS } })).length, 0);
   }
+  // Schlauchmagen (15.12.): keine Sperre, aber die Engine rechnet nicht selbst – Ziele kommen aus dem Bedarfsrechner.
+  assert.equal(N.planTargets(input({ safety: { flags: { ...FLAGS, bariatric: true }, access: ACCESS } })).code, 'BARIATRIC_MODE');
   assert.equal(N.planTargets(input({ safety: { flags: { ...FLAGS, confirmed: false }, access: ACCESS } })).code, 'MISSING_SAFETY_INFO');
   assert.equal(N.planTargets(input({ safety: { flags: FLAGS } })).code, 'MISSING_SAFETY_INFO');
   const pregProfile = { state: 'present', profile: { answers: { pregnancy: { value: 'yes' } } } };

@@ -431,7 +431,7 @@ test(hn(21, 'Positive bariatrische Historie: kein Statusfeld hebt sie auf; nur i
     const d = decideFor('generate', { profile: baselineProfile({ historyRefs: [hist({ state })] }) });
     assert.equal(allowed(d), false, state);
     if (state === 'corrected' || state === 'superseded') assert.ok(has(d, 'HISTORY_CORRECTION_UNVERIFIED'), state);
-    if (state === 'confirmed') assert.ok(has(d, 'BARIATRIC_SCOPE'));
+    if (state === 'confirmed') assert.ok(!has(d, 'BARIATRIC_SCOPE') && has(d, 'SAFETY_CONFLICT'), 'seit 15.12.2026 kein Ausschluss, nur Klärung des Widerspruchs');
   }
   const corrected = baselineProfile({ historyRefs: [hist({ state: 'corrected' })] });
   // Synthetischer Kontext allein genügt nicht.
@@ -451,7 +451,7 @@ test(hn(21, 'Positive bariatrische Historie: kein Statusfeld hebt sie auf; nur i
 test(hn(22, 'Client-„Nein“ mit supersedesEventId überschreibt keine positive Historie', ['HC-07', 'M12.SAFE-14', 'M12.SAFE-26']), () => {
   const p = baselineProfile({ historyRefs: [hist({ state: 'confirmed' }), hist({ eventId: 'synthetic-event-2', reportedValue: 'no', state: 'confirmed', supersedesEventId: 'synthetic-event-1' })] });
   const d = decideFor('generate', { profile: p });
-  assert.equal(allowed(d), false); assert.ok(has(d, 'BARIATRIC_SCOPE', 'SAFETY_CONFLICT'));
+  assert.equal(allowed(d), false); assert.ok(has(d, 'SAFETY_CONFLICT')); assert.ok(!has(d, 'BARIATRIC_SCOPE'));
 });
 
 test(hn(23, 'Zeitlich begrenzter Zustand (Schwangerschaft) endet nur nach bestätigter späterer Klärung – keine lebenslange Sperre', ['HC-07', 'D9', 'M12.SAFE-09']), () => {
