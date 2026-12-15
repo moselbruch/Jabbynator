@@ -51,7 +51,8 @@ select jsonb_build_object('schema', '${schema}', 'counts', (select coalesce(json
   from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = '${schema}' and c.relkind = 'r')) as result;`;
 }
 
-const CHECK_SQL = `select case when exists(select 1 from pg_proc where proname = 'azm_rollout_check') then public.azm_rollout_check()::jsonb else '"azm_rollout_check fehlt"'::jsonb end as result;`;
+const CHECK_SQL = `select case when to_regprocedure('public.azm_rollout_check()') is null then '"azm_rollout_check fehlt"'::jsonb
+  else ((xpath('/row/r/text()', query_to_xml('select public.azm_rollout_check()::text as r', false, true, '')))[1]::text)::jsonb end as result;`;
 
 /** @param {string} ref @param {string} token @param {string} query */
 async function q(ref, token, query) {
