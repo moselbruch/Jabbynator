@@ -323,3 +323,34 @@ test('AZM20-N-02 C-178: Engine-Tagesziele haben eigenen Status „engine“; alt
   S.state.nutrition.targets = { kcal: 1000, protein: 300, carbs: 280, fat: 70, source: 'engine', at: 1, origin };
   assert.equal(F.targetsStatus().status, 'invalid');
 });
+
+// ───────────── Paket Punkt 3: ein Energiemodell, Bedarfsrechner-Antworten → Aktivitätswert ─────────────
+test('N1-30 Ein Modell: Alltag + Training pro Woche → Aktivitätswert (deterministische, dokumentierte Tabelle)', () => {
+  assert.deepEqual({ ...N.ACTIVITY_PAL }, { sitting: 1.4, light: 1.6, active: 1.8, very: 2.0 });
+  const pal = (a, s) => N.palFromActivity(a, s).pal;
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 7].map((s) => N.sportPalAddon(s)), [0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3]);
+  // „überwiegend sitzend“ wird nicht mehr ignoriert (vorher fest 1,6).
+  assert.equal(pal('sitting', 0), 1.4); assert.equal(pal('sitting', 3), 1.6); assert.equal(pal('sitting', 5), 1.7);
+  assert.equal(pal('light', 3), 1.8); assert.equal(pal('very', 7), 2.3);
+  assert.ok(pal('very', 14) <= N.PARAMS.palRange.value[1]);
+  assert.equal(N.palFromActivity('very', 3).basePal, 2.0, 'Basis-Modus: ohne Zuschlag, höchstens basePalMax');
+  assert.equal(N.palFromActivity('sofa', 3).ok, false);
+  assert.equal(N.palFromActivity('light', -1).sessions, 0);
+  // Mehr Alltag/Training → nie weniger Energie (monoton).
+  const tee = (a, s) => N.estimateEnergy(PROFILE, { mode: 'PAL_INCLUDES_TRAINING', pal: pal(a, s) }).avgTee;
+  assert.ok(tee('sitting', 0) < tee('sitting', 3) && tee('sitting', 3) < tee('light', 3) && tee('light', 3) < tee('active', 3));
+  for (const id of ['activityPal', 'sportPalSteps']) assert.ok(N.PARAMS[id], id);
+});
+
+test('N1-31 Ein Plan: Trainingstage des eigenen App-Plans → gültige Wochenzusammenfassung (nur Tagesart)', () => {
+  const s = N.trainingSummaryFromWeekdays([0, 2, 4, 4, 9]);
+  assert.equal(s.ok, true); assert.deepEqual(N.validateTrainingSummary(s), []);
+  assert.deepEqual(s.days.map((d) => d.kind), ['strength_only', 'rest', 'strength_only', 'rest', 'strength_only', 'rest', 'rest']);
+  assert.equal(s.totals.sessions, 3);
+  const r = N.planTargets(input({ training: s }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.days.map((d) => d.dayType), ['training', 'rest', 'training', 'rest', 'training', 'rest', 'rest']);
+  // Basis-Modus braucht Minuten → ohne Engine-Plan nicht möglich (kein Raten).
+  assert.equal(N.planTargets(input({ training: s, energy: { mode: 'BASE_PAL_PLUS_TRAINING', basePal: 1.5 } })).code, 'TRAINING_SUMMARY_REQUIRED');
+  assert.equal(N.trainingSummaryFromWeekdays([]).ok, false);
+});

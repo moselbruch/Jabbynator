@@ -47,7 +47,7 @@ const FATIGUE = [post('s2', localDay(-4)), post('s3', localDay(-2))];
 const meal = (date, m, k) => ({ id: `${date}-${m}`, ts: new Date(date + 'T12:00').getTime(), date, meal: m, title: 'Testessen', items: [{ name: 'x', kcal: k, protein: 30, carbs: 50, fat: 10 }], factor: 1, source: 'manual' });
 const logOf = (kcal, days = 12) => Array.from({ length: days }, (_, i) => localDay(-days + 1 + i)).flatMap((d) => [meal(d, 'breakfast', kcal / 3), meal(d, 'lunch', kcal / 3), meal(d, 'dinner', kcal / 3)]);
 const weightsOf = (perWeekPct) => Array.from({ length: 8 }, (_, i) => ({ date: localDay(-21 + i * 3), kg: Math.round((96 * (1 + (perWeekPct / 100 / 7) * i * 3)) * 100) / 100 }));
-const expected = (o = {}) => NE.planTargets({ profile: { sex: PROF.sex, age: PROF.age, height: PROF.height, weight: PROF.weight, goal: 'keep' }, safety: { flags: FLAGS, access: ACCESS_NONE }, purpose: 'targets', energy: { mode: 'PAL_INCLUDES_TRAINING', pal: 1.6 }, mealsPerDay: 4, ...o });
+const expected = (o = {}) => NE.planTargets({ profile: { sex: PROF.sex, age: PROF.age, height: PROF.height, weight: PROF.weight, goal: 'keep' }, safety: { flags: FLAGS, access: ACCESS_NONE }, purpose: 'targets', energy: { mode: 'PAL_INCLUDES_TRAINING', pal: NE.palFromActivity(PROF.activity, 7).pal }, mealsPerDay: 4, ...o });
 
 const COACH = { n2: { AZM_COACH_UI: true } };
 const ON = (extra = {}) => ({ integration: true, ...COACH, ...extra });
@@ -152,7 +152,7 @@ await appScenario(id(3, 'Woche: 7 Tage Training (Engine-Plan Mo/Mi/Fr) + Ernähr
     await ready(page); await coach(page, go);
     const kinds = await page.locator('[data-n2-days] [data-day]').evaluateAll((els) => els.map((e) => [e.getAttribute('data-kind'), e.getAttribute('data-day-type')]));
     assert.deepEqual(kinds, [['strength_only', 'training'], ['rest', 'rest'], ['strength_only', 'training'], ['rest', 'rest'], ['strength_only', 'training'], ['rest', 'rest'], ['rest', 'rest']]);
-    const exp = expected({ training: NE.trainingWeekSummary(WEEK_PLAN), trainingGoal: 'general_fitness' });
+    const exp = expected({ training: NE.trainingWeekSummary(WEEK_PLAN), trainingGoal: 'general_fitness', energy: { mode: 'PAL_INCLUDES_TRAINING', pal: NE.palFromActivity(PROF.activity, 3).pal } });
     for (let d = 0; d < 7; d++) assert.match(await page.locator(`[data-n2-days] [data-day="${d}"]`).innerText(), new RegExp(exp.days[d].kcal.toLocaleString('de-DE')));
     assert.equal(await attr(page, '[data-code="N2_WEEK"]', 'data-accounting'), 'PAL_INCLUDES_TRAINING');
     assert.match(await page.locator('[data-code="N2_WEEK"]').innerText(), /nicht zusätzlich gezählt/);

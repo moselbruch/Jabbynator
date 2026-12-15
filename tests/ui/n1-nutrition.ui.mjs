@@ -24,7 +24,10 @@ const NOW = Date.now();
 const NONE = { pregnant: false, breastfeeding: false, bariatric: false, eatingDisorder: false, medical: false, confirmedAt: NOW };
 const OLD_TARGETS = { kcal: 2400, protein: 190, carbs: 230, fat: 75, source: 'calc' };
 const MPA = { diet: 'all', foodAllergy: false, extra: '', meals: 4, effort: 'normal' };
-const nstate = (over = {}, nover = {}) => baseState({ nutrition: { profile: { ...PROF, safety: NONE, rules: 1, at: NOW }, targets: OLD_TARGETS, log: [], favorites: [], ...nover }, mealPlanAnswers: MPA, ...over });
+// Der eine Trainingsplan (eigener App-Plan): Mo/Mi/Fr → 3 Trainingstage.
+const PLAN_WD = [0, 2, 4];
+const WEEK = ['d1', null, 'd1', null, 'd1', null, null];
+const nstate = (over = {}, nover = {}) => baseState({ week: WEEK, nutrition: { profile: { ...PROF, safety: NONE, rules: 1, at: NOW }, targets: OLD_TARGETS, log: [], favorites: [], ...nover }, mealPlanAnswers: MPA, ...over });
 const ALL = { NUTRITION_ENGINE_UI: true, NUTRITION_TEST_FOODS: true, NUTRITION_AI_CLIENT: true };
 const ON = (n1 = ALL, extra = {}) => ({ integration: true, n1, ...extra });
 const ALL_NO = { 'nutritionAnswers.breastfeeding': 'no', 'nutritionAnswers.foodAllergy': 'no', 'nutritionAnswers.medicalNutritionCondition': 'no' };
@@ -86,59 +89,71 @@ const noNetwork = async (page) => {
   // Bestehende App-RPCs (Buddy-Liste, Safety-Abgleich) sind unverändert; Engine/KI rufen nie einen Server auf.
   assert.deepEqual(await page.evaluate(() => [...(window.__rpcCalls || [])].filter((n) => /ai|coach|plan|nutrition|meal|food/i.test(n))), []);
 };
-/** Gleiche Eingabe wie die UI (Standardeinstellungen: PAL 1,6, Ziel aus dem Profil, 4 Mahlzeiten). */
+/** Gleiche Eingabe wie die UI: Faktor aus dem Bedarfsrechner (Alltag „leicht aktiv“ + 3 Trainingstage laut Plan), Tagesart aus dem Plan. */
+const PAL = NE.palFromActivity(PROF.activity, PLAN_WD.length).pal;
+assert.equal(PAL, 1.8);
 const expectedTargets = (over = {}) => NE.planTargets({ profile: { sex: PROF.sex, age: PROF.age, height: PROF.height, weight: PROF.weight, goal: PROF.goal },
-  safety: { flags: FLAGS, access: ACCESS_NONE }, purpose: 'targets', energy: { mode: 'PAL_INCLUDES_TRAINING', pal: 1.6 }, mealsPerDay: 4, ...over });
+  safety: { flags: FLAGS, access: ACCESS_NONE }, purpose: 'targets', energy: { mode: 'PAL_INCLUDES_TRAINING', pal: PAL }, mealsPerDay: 4,
+  training: NE.trainingSummaryFromWeekdays(PLAN_WD), ...over });
+const WD = (new Date().getDay() + 6) % 7;
+/** Sichtbarer Text ohne Fachjargon (PR-14/PR-23). */
+const JARGON = /\bPAL\b|Engine|INTERN|nicht freigegeben|Serverautorität/i;
 
 // ======================================================================= Schalter aus ===============================
-await appScenario(id(1, 'Schalter aus: Essen-Tab unverändert, Engine-Modul und Engine-Dateien werden nie geladen'),
+await appScenario(id(1, 'Schalter aus (älterer Entwicklungsstand): kein Details-Abschnitt, bestehende Zielanzeige, kein Netz'),
   nstate(), '#/food', async ({ page, go }) => {
     await go('#/home'); await go('#/food'); await page.waitForTimeout(300);
     assert.equal(await page.locator('#view [data-n1]').count(), 0);
     assert.equal(await page.locator('#view .macro').count(), 4, 'bestehende Zielanzeige vorhanden');
-    const res = await resources(page);
-    assert.equal(res.some((u) => /nutrition-engine/.test(u)), false, res.filter((u) => /nutrition-engine/.test(u)).join());
-    assert.ok(res.some((u) => u.endsWith('/js/n1-dev-config.js')), 'nur die Schalterdatei wird gelesen');
+    assert.equal(await page.locator('#view [data-code="DAY_TARGET"] .macro[data-k="kcal"]').getAttribute('data-goal'), '2400');
     await noNetwork(page);
   }, { integration: true });
 
 // ======================================================================= Ziele =======================================
-await appScenario(id(2, 'Ziele: Abrechnungsmodus PAL inkl. Training (Standard), BMR/TEE „geschätzt“, Quellen mit Prüfstatus; Basis-Modus ohne Plan → TRAINING_SUMMARY_REQUIRED'),
+await appScenario(id(2, 'Details: Faktor aus Alltag + Trainingstagen des Plans (leicht aktiv, 3 Tage → 1,8), Grundumsatz/Bedarf „geschätzt“, Quellen; keine Fachbegriffe; alter Basis-Modus nur mit Minuten'),
   nstate(), '#/food', async ({ page, go }) => {
     await ready(page); await food(page, go);
     const exp = expectedTargets();
     assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-n1-state'), 'OK');
     assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-accounting'), 'PAL_INCLUDES_TRAINING');
-    assert.equal(await page.locator('[data-mode="PAL_INCLUDES_TRAINING"].sel').count(), 1);
-    assert.equal(await page.locator('[data-mode].sel').count(), 1, 'genau ein Modus gewählt');
+    assert.equal(await page.locator('[data-mode].sel').count(), 0, 'keine Auswahl des Rechenwegs mehr');
+    assert.equal(await page.locator('[data-pal]').count(), 0, 'keine Faktor-Auswahl mehr – kommt aus dem Bedarfsrechner');
+    assert.equal(await attr(page, '[data-n1-activity]', 'data-n1-activity'), 'light');
+    assert.equal(await attr(page, '[data-n1-activity]', 'data-n1-pal'), '1.8');
+    assert.equal(await attr(page, '[data-n1-activity]', 'data-sessions-source'), 'custom');
+    assert.match(await page.locator('[data-n1-activity]').innerText(), /3 Trainingstage pro Woche \(aus deinem Trainingsplan\) → Faktor 1,8/);
     assert.equal(await attr(page, '[data-n1-bmr]', 'data-n1-bmr'), String(exp.energy.bmr));
     assert.equal(await attr(page, '[data-n1-tee]', 'data-n1-tee'), String(exp.energy.avgTee));
     assert.match(await page.locator('[data-n1-energy]').innerText(), /geschätzt/);
-    assert.equal(await attr(page, '[data-n1-training]', 'data-n1-training'), 'none');
-    assert.equal(await page.locator('[data-n1-days] [data-day-type="rest"]').count(), 7);
-    // Verbindliche Engine-Texte für alle Codes.
+    assert.equal(await attr(page, '[data-n1-training]', 'data-n1-training'), 'plan');
+    const types = await page.locator('[data-n1-days] [data-day]').evaluateAll((els) => els.map((e) => e.getAttribute('data-day-type')));
+    assert.deepEqual(types, ['training', 'rest', 'training', 'rest', 'training', 'rest', 'rest']);
     for (const c of exp.codes) assert.equal(await page.locator(`[data-n1-text="${c}"]`).first().innerText(), NE.N_TEXTS[c]);
-    await shot(page, '01_ziele_pal', '[data-code="N1_TARGETS"]');
+    assert.doesNotMatch(await page.locator('#view').innerText(), JARGON);
+    await shot(page, '01_ziele_details', '[data-code="N1_TARGETS"]');
     // Quellen: Prüfstatus-Label; ungeprüfte Referenz als „Orientierung, ungeprüft“.
     await click(page, '[data-code="N1_SOURCES"] summary');
     assert.equal(await page.locator('[data-code="N1_SOURCES"] [data-source]').count(), exp.sources.length);
     assert.match(await page.locator('[data-code="N1_SOURCES"] [data-source="MIFFLIN_1990"]').innerText(), /Quelle geprüft/);
     assert.match(await page.locator('[data-code="N1_SOURCES"] [data-micro="omega3"]').innerText(), /Orientierung, ungeprüft/);
-    // Basis-PAL + Einheiten braucht einen Trainingsplan mit festen Tagen.
-    await click(page, '[data-mode="BASE_PAL_PLUS_TRAINING"]');
+    // Alter gespeicherter Basis-Modus (Alltag + einzelne Einheiten) braucht Minuten aus dem Engine-Plan; Rückweg mit einem Tipp.
+    await page.evaluate(async () => { const S = await import('/js/store.js'); S.state.nutrition.engineSettings = { mode: 'BASE_PAL_PLUS_TRAINING', basePal: 1.5 }; S.save(); });
+    await food(page, go);
     assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-n1-state'), 'TRAINING_SUMMARY_REQUIRED');
     assert.equal(await page.locator('[data-n1-text="TRAINING_SUMMARY_REQUIRED"]').innerText(), NE.N_TEXTS.TRAINING_SUMMARY_REQUIRED);
-    const s = (await page.evaluate(async () => (await import('/js/store.js')).state.nutrition.engineSettings));
-    assert.equal(s.mode, 'BASE_PAL_PLUS_TRAINING');
+    await click(page, '[data-mode="PAL_INCLUDES_TRAINING"]');
+    assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-n1-state'), 'OK');
+    assert.equal((await page.evaluate(async () => (await import('/js/store.js')).state.nutrition.engineSettings)).mode, 'PAL_INCLUDES_TRAINING');
     await noNetwork(page);
   }, { ...ON(), ...SHOT_CTX });
 
-await appScenario(id(3, 'Ziele: Trainingsplan der Trainingsengine → Trainings- und Ruhetage (Mo/Mi/Fr), beide Modi; Wochensumme im PAL-Modus konstant'),
-  nstate({ azmEngine: { v: 1, planVersion: 1, plan: WEEK_PLAN, safetyRevision: null, appliedDecisionIds: [], exposures: [], checkins: [], cardioLogs: [], history: [] } }), '#/food', async ({ page, go }) => {
+await appScenario(id(3, 'Details: Trainingsplan der Trainingsengine ersetzt den eigenen Plan → Trainings- und Ruhetage (Mo/Mi/Fr); Wochensumme konstant; Basis-Modus mit Minuten'),
+  nstate({ week: ['d1', 'd1', 'd1', 'd1', 'd1', 'd1', 'd1'], azmEngine: { v: 1, planVersion: 1, plan: WEEK_PLAN, safetyRevision: null, appliedDecisionIds: [], exposures: [], checkins: [], cardioLogs: [], history: [] } }), '#/food', async ({ page, go }) => {
     await ready(page); await food(page, go);
     const training = NE.trainingWeekSummary(WEEK_PLAN);
     const exp = expectedTargets({ training, trainingGoal: 'hypertrophy' });
     assert.equal(await attr(page, '[data-n1-training]', 'data-n1-training'), 'plan');
+    assert.equal(await attr(page, '[data-n1-activity]', 'data-sessions-source'), 'engine');
     const types = await page.locator('[data-n1-days] [data-day]').evaluateAll((els) => els.map((e) => e.getAttribute('data-day-type')));
     assert.deepEqual(types, ['training', 'rest', 'training', 'rest', 'training', 'rest', 'rest']);
     assert.deepEqual(types, exp.days.map((d) => d.dayType));
@@ -147,12 +162,12 @@ await appScenario(id(3, 'Ziele: Trainingsplan der Trainingsengine → Trainings-
     assert.deepEqual(kc, exp.days.map((d) => d.kcal));
     assert.equal(kc.reduce((a, b) => a + b, 0), exp.weekly.kcal);
     assert.ok(Math.abs(exp.weekly.deviation) <= 10, 'Wochensumme bleibt gleich (Rundung)');
-    await click(page, '[data-mode="BASE_PAL_PLUS_TRAINING"]');
+    await page.evaluate(async () => { const S = await import('/js/store.js'); S.state.nutrition.engineSettings = { mode: 'BASE_PAL_PLUS_TRAINING', basePal: 1.5 }; S.save(); });
+    await food(page, go);
     assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-n1-state'), 'OK');
     assert.equal(await attr(page, '[data-code="N1_TARGETS"]', 'data-accounting'), 'BASE_PAL_PLUS_TRAINING');
-    const expB = expectedTargets({ training, trainingGoal: 'hypertrophy', energy: { mode: 'BASE_PAL_PLUS_TRAINING', basePal: 1.5 } });
+    const expB = expectedTargets({ training, trainingGoal: 'hypertrophy', energy: { mode: 'BASE_PAL_PLUS_TRAINING', basePal: NE.palFromActivity(PROF.activity, 3).basePal } });
     assert.equal(await attr(page, '[data-n1-tee]', 'data-n1-tee'), String(expB.energy.avgTee));
-    assert.match(await page.locator('[data-n1-days] [data-day="0"]').innerText(), new RegExp(String(expB.days[0].kcal).replace(/\B(?=(\d{3})+$)/, '.')));
   }, ON());
 
 await appScenario(id(4, 'Safety: Profil „Stillzeit ja“ → bestehende Safety-Sperre (Engine-Text SAFETY_BLOCKED), keine Engine-Werte'),
@@ -195,7 +210,9 @@ await appScenario(id(7, 'Übernahme: erst nach Bestätigung; Abbrechen ändert n
     await click(page, '[data-action="n1-apply"]'); await click(page, '#sheet [data-action="n1-apply-confirm"]');
     const t = (await stored()).nutrition.targets;
     const exp = expectedTargets();
-    assert.equal(t.kcal, Math.round(exp.weekly.kcal / 7)); assert.equal(t.protein, exp.days[0].protein); assert.equal(t.fat, exp.days[0].fat);
+    // Gespeichert wird das Tagesziel für HEUTE (Trainings- oder Ruhetag) – dieselben Zahlen wie die Anzeige.
+    assert.equal(t.kcal, exp.days[WD].kcal); assert.equal(t.protein, exp.days[WD].protein); assert.equal(t.fat, exp.days[WD].fat); assert.equal(t.carbs, exp.days[WD].carbs);
+    assert.deepEqual(t.origin.dayTypes, exp.days.map((d) => d.dayType)); assert.equal(t.origin.avgKcal, Math.round(exp.weekly.kcal / 7));
     assert.equal(t.source, 'engine', 'C-178: eigener Status statt „manual“');
     assert.equal(t.origin.kind, 'nutrition_engine'); assert.equal(t.origin.estimated, true); assert.equal(t.origin.engineVersion, NE.NUTRITION_ENGINE_VERSION);
     assert.equal(t.origin.date, localDay()); assert.equal(t.origin.accounting, 'PAL_INCLUDES_TRAINING');
@@ -295,7 +312,7 @@ await appScenario(id(12, 'Übernahme in den bestehenden Ernährungsplan: nach Be
       && m.items.every((it) => it.estimated === true && typeof it.name === 'string' && it.grams > 0 && ['kcal', 'protein', 'carbs', 'fat'].every((k) => typeof it[k] === 'number')))));
     assert.match(await page.evaluate(() => location.hash), /#\/mealplan/);
     await page.waitForTimeout(200);
-    assert.match(await page.locator('#view h1').innerText(), /Engine-Wochenplan/);
+    assert.match(await page.locator('#view h1').innerText(), /Wochenplan \(Vorschlag\)/);
     assert.ok((await page.locator('#view .list-row', { hasText: 'SIM ' }).count()) >= 4, 'Gerichte in der bestehenden Wochenansicht');
     await page.locator('#view .seg button', { hasText: 'Einkaufsliste' }).click(); await page.waitForTimeout(150);
     assert.ok((await page.locator('#view .shop').count()) > 3, 'Einkaufsliste aus dem Plan');
@@ -336,12 +353,153 @@ await appScenario(id(13, 'Trend: ohne dokumentierte Wiegungen → Grund (TREND_I
       const s = await stored();
       assert.equal(s.nutrition.engineSettings.adjustment.deltaKcal, 100); assert.equal(s.nutrition.engineSettings.adjustment.confirmed, true);
       const adj = expectedTargets({ profile: { ...PROF, goal: 'keep' }, adjustment: { deltaKcal: 100, confirmed: true } });
-      assert.equal(s.nutrition.targets.kcal, Math.round(adj.weekly.kcal / 7));
+      assert.equal(s.nutrition.targets.kcal, adj.days[WD].kcal, 'Tagesziel heute aus dem angepassten Modell');
       assert.equal(s.nutrition.targets.origin.adjustmentKcal, 100);
       assert.equal(s.nutrition.targets.source, 'engine', 'C-178: alter Stand (manual + origin) migriert');
       assert.equal(await page.locator('[data-n1-text="ADJUSTMENT_APPLIED"]').count(), 1);
       await noNetwork(page);
     }, { ...ON(), ...SHOT_CTX });
 }
+
+
+// ======================================================================= Ein Tagesziel (Paket Punkt 3) ===============
+const F = (page, fn, arg) => page.evaluate(async ([f, a]) => { const m = await import('/js/nutrition.js'); return m[f](a); }, [fn, arg]);
+const sheetBtn = (page, text) => page.locator('#sheet button', { hasText: text }).first().click().then(() => page.waitForTimeout(120));
+const sheetFill = async (page, v) => { await page.locator('#sheet input').first().fill(String(v)); await sheetBtn(page, 'Weiter'); };
+const essen = async (page, go) => { await go('#/home'); await go('#/food'); await page.waitForSelector('#view [data-code="DAY_TARGET"]', { timeout: 5000 }); };
+
+await appScenario(id(15, 'Ein Tagesziel: Anzeige = state.nutrition.targets = todayTarget(); ältere Berechnung → ein Vorschlag mit Begründung, Übernahme mit einem Tipp; Wochenwerte nur in Details'),
+  nstate(), '#/food', async ({ page, go, stored }) => {
+    await ready(page); await essen(page, go);
+    const exp = expectedTargets();
+    // Vorher: altes Ziel 2.400 kcal ist das einzige angezeigte Ziel, dazu genau ein Vorschlag.
+    assert.equal(await page.locator('#view .macro[data-k="kcal"]').getAttribute('data-goal'), '2400');
+    assert.equal((await F(page, 'todayTarget')).kcal, 2400);
+    assert.equal(await page.locator('#view [data-code="NUTRI_COACH"]').count(), 1, 'höchstens ein Vorschlag');
+    assert.equal(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'update');
+    assert.match(await page.locator('[data-code="NUTRI_COACH"]').innerText(), new RegExp(`${exp.days[WD].kcal.toLocaleString('de-DE')} kcal statt 2\\.400 kcal`));
+    assert.match(await page.locator('[data-code="NUTRI_COACH"] [data-coach-reason]').innerText(), /einzigen Modell/);
+    assert.equal(await page.locator('#view [data-code="N1_TARGETS"]').count(), 0, 'Wochenübersicht eingeklappt');
+    assert.doesNotMatch(await page.locator('#view [data-code="N1_SUMMARY"]').innerText(), /kcal/, 'kein zweites Kalorienziel');
+    assert.equal(await page.locator('#view .targets-notice').count(), 0, 'kein zusätzlicher Hinweis');
+    assert.equal((await stored()).nutrition.targets.kcal, 2400, 'Vorschlag ändert nichts');
+    await shot(page, '05_ein_ziel_vorschlag');
+    await click(page, '[data-action="nutri-update-apply"]');
+    const t = (await stored()).nutrition.targets;
+    assert.equal(t.kcal, exp.days[WD].kcal); assert.equal(t.source, 'engine');
+    const tt = await F(page, 'todayTarget');
+    assert.deepEqual([tt.kcal, tt.protein, tt.carbs, tt.fat], [t.kcal, t.protein, t.carbs, t.fat]);
+    assert.equal(tt.kind, PLAN_WD.includes(WD) ? 'training' : 'rest');
+    assert.equal(await page.locator('#view .macro[data-k="kcal"]').getAttribute('data-goal'), String(t.kcal));
+    assert.equal(await attr(page, '[data-today-kind]', 'data-today-kind'), tt.kind);
+    for (const k of ['protein', 'carbs', 'fat']) assert.equal(await page.locator(`#view .macro[data-k="${k}"]`).getAttribute('data-goal'), String(t[k]));
+    assert.notEqual(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'update', 'danach kein Vorschlag mehr');
+    assert.doesNotMatch(await page.locator('#view').innerText(), JARGON);
+    // Tageswechsel: ohne Neuberechnung auf die Tagesart für heute umstellen (gleiches Modell, gespeicherte Tageswerte).
+    const other = PLAN_WD.includes(WD) ? 'rest' : 'training';
+    const synced = await page.evaluate(async (o) => {
+      const S = await import('/js/store.js'); const N = await import('/js/nutrition.js');
+      const tt0 = S.state.nutrition.targets;
+      S.state.nutrition.targets = { ...tt0, day: '2000-01-01', origin: { ...tt0.origin, dayTypes: Array(7).fill(o) } };
+      return [N.N().targets.kcal, tt0.origin.byDayType[o].kcal, N.todayTarget().kind];
+    }, other);
+    assert.equal(synced[0], synced[1]); assert.equal(synced[2], other);
+    await noNetwork(page);
+  }, { ...ON(), ...SHOT_CTX });
+
+await appScenario(id(16, 'Zielwechsel (Coach-Weg setSettings): Tagesziel sofort aus demselben Modell, Begründung „Weil dein Ziel jetzt … ist: x statt y“; eigene Werte bleiben'),
+  nstate({}, { profile: { ...PROF, goal: 'keep', safety: NONE, rules: 1, at: NOW } }), '#/food', async ({ page, go, stored }) => {
+    await ready(page); await essen(page, go);
+    await click(page, '[data-action="nutri-update-apply"]');
+    const keep = expectedTargets({ profile: { ...PROF, goal: 'keep' } }); const lose = expectedTargets({ profile: { ...PROF, goal: 'lose' } });
+    assert.equal((await stored()).nutrition.targets.kcal, keep.days[WD].kcal);
+    await page.evaluate(async () => { const U = await import('/js/nutrition-engine-ui.js'); U.setSettings({ goal: 'lose', adjustment: null }); });
+    await essen(page, go);
+    const s = await stored();
+    assert.equal(s.nutrition.profile.goal, 'lose');
+    assert.equal(s.nutrition.targets.kcal, lose.days[WD].kcal, 'neu berechnet');
+    assert.equal(s.nutrition.targets.origin.goal, 'lose');
+    assert.equal(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'goal');
+    const fmt = (v) => v.toLocaleString('de-DE');
+    assert.equal(await page.locator('[data-code="NUTRI_COACH"] [data-coach-reason]').innerText(), `Warum? Weil dein Ziel jetzt „Abnehmen“ ist: ${fmt(lose.days[WD].kcal)} kcal statt ${fmt(keep.days[WD].kcal)} kcal.`);
+    assert.equal(await page.locator('#view .macro[data-k="kcal"]').getAttribute('data-goal'), String(lose.days[WD].kcal));
+    assert.match((await F(page, 'mealHint')).reason, /Weil dein Ziel jetzt „Abnehmen“ ist/);
+    await click(page, '[data-action="nutri-coach-ok"]');
+    assert.notEqual(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'goal', 'Hinweis ausgeblendet');
+    // Eigene Werte: Zielwechsel ändert nichts, nur Hinweis.
+    await page.evaluate(async () => { const S = await import('/js/store.js'); S.state.nutrition.targets = { kcal: 2222, protein: 150, carbs: null, fat: null, source: 'manual', at: 1 }; S.save(); });
+    await page.evaluate(async () => { const U = await import('/js/nutrition-engine-ui.js'); U.setSettings({ goal: 'keep', adjustment: null }); });
+    await essen(page, go);
+    assert.equal((await stored()).nutrition.targets.kcal, 2222);
+    assert.equal(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'goal_manual');
+    assert.equal((await F(page, 'todayTarget')).kind, 'manual');
+    await noNetwork(page);
+  }, ON());
+
+await appScenario(id(17, 'Jede Frage einmal: Geschlecht (Konto), Gewicht (letzte Wiegung), Trainingstage (Plan) vorbelegt und übersprungen; Zähler stimmt; Ergebnis = ein Tagesziel aus dem Modell'),
+  nstate({ bodyweight: [{ date: localDay(-3), kg: 90 }, { date: localDay(-1), kg: 88.5 }] }, { profile: null, targets: null }), '#/food', async ({ page, go, stored }) => {
+    await ready(page); await essen(page, go);
+    await page.evaluate(async () => (await import('/js/nutrition.js')).runQuestionnaire());
+    await page.waitForSelector('#sheet [data-q-total]');
+    assert.deepEqual((await attr(page, '#sheet [data-known]', 'data-known')).split(' ').sort(), ['sessions', 'sex', 'weight']);
+    assert.match(await page.locator('#sheet [data-known]').innerText(), /männlich \(aus deinem Profil\).*88,5 kg \(letzte Wiegung\).*3 Trainingstage pro Woche \(aus deinem Trainingsplan\)/);
+    assert.equal(await attr(page, '#sheet [data-q-total]', 'data-q-total'), '5', 'Sicherheit, Alter, Größe, Alltag, Ziel');
+    assert.match(await page.locator('#sheet [data-q-total]').innerText(), /Frage 1 von 5/);
+    await sheetBtn(page, 'Nichts davon'); await sheetBtn(page, 'Weiter');
+    assert.match(await page.locator('#sheet').innerText(), /Frage 2 von 5[\s\S]*Alter/);
+    await sheetFill(page, 34); await sheetFill(page, 182);
+    assert.match(await page.locator('#sheet').innerText(), /Frage 4 von 5[\s\S]*Wie aktiv ist dein Alltag/);
+    await sheetBtn(page, 'Leicht aktiv');
+    assert.match(await page.locator('#sheet').innerText(), /Frage 5 von 5[\s\S]*10 % über dem geschätzten Bedarf/);
+    await sheetBtn(page, 'Abnehmen');
+    const exp = expectedTargets({ profile: { ...PROF, weight: 88.5, goal: 'lose' } });
+    assert.equal(await attr(page, '#sheet [data-code="N1_MODEL_RESULT"]', 'data-kcal'), String(exp.days[WD].kcal));
+    assert.doesNotMatch(await page.locator('#sheet').innerText(), JARGON);
+    await click(page, '#sheet [data-action="calc-apply"]');
+    const s = await stored();
+    assert.equal(s.nutrition.targets.kcal, exp.days[WD].kcal); assert.equal(s.nutrition.targets.source, 'engine');
+    assert.deepEqual([s.nutrition.profile.sex, s.nutrition.profile.weight, s.nutrition.profile.sessions, s.nutrition.profile.activity], ['m', 88.5, 3, 'light']);
+    assert.equal(s.nutrition.profile.safety.confirmedAt > 0, true, 'Sicherheitsfrage wurde gestellt und bestätigt');
+    assert.equal(await page.locator('#view .macro[data-k="kcal"]').getAttribute('data-goal'), String(exp.days[WD].kcal));
+    // Zweiter Durchlauf: nur noch die Sicherheitsfrage, alles andere bekannt.
+    await page.evaluate(async () => (await import('/js/nutrition.js')).runQuestionnaire());
+    await page.waitForSelector('#sheet [data-q-total]');
+    assert.equal(await attr(page, '#sheet [data-q-total]', 'data-q-total'), '1');
+    await sheetBtn(page, 'Nichts davon'); await sheetBtn(page, 'Weiter');
+    assert.equal(await page.locator('#sheet [data-code="N1_MODEL_RESULT"]').count(), 1);
+    await click(page, '#sheet [data-action="calc-edit-all"]');
+    assert.equal(await attr(page, '#sheet [data-q-total]', 'data-q-total'), '8', '„Angaben ändern“ fragt alles (vorbelegt)');
+  }, ON());
+
+await appScenario(id(18, 'Neue Wiegung ≥ 1 kg: Vorschlag „Ziel neu berechnen (neues Gewicht x kg)“ mit Begründung, Übernahme mit einem Tipp'),
+  nstate({ bodyweight: [{ date: localDay(0), kg: 93.4 }] }, { profile: { ...PROF, safety: NONE, rules: 1, at: NOW - 10 * 864e5 } }), '#/food', async ({ page, go, stored }) => {
+    await ready(page); await essen(page, go);
+    assert.equal(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'weight');
+    const txt = await page.locator('[data-code="NUTRI_COACH"]').innerText();
+    assert.match(txt, /Ziel neu berechnen \(neues Gewicht 93,4 kg\)/); assert.match(txt, /weicht um 2,6 kg von der Grundlage deines Ziels \(96,0 kg\) ab/);
+    assert.equal((await stored()).nutrition.profile.weight, 96, 'nichts still');
+    await click(page, '[data-action="nutri-weight-apply"]');
+    const s = await stored();
+    const exp = expectedTargets({ profile: { ...PROF, weight: 93.4 } });
+    assert.equal(s.nutrition.profile.weight, 93.4); assert.equal(s.nutrition.targets.kcal, exp.days[WD].kcal); assert.equal(s.nutrition.targets.origin.weight, 93.4);
+    assert.notEqual(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'weight');
+  }, ON());
+
+await appScenario(id(19, 'Coach beim Essen: Rest-Eiweiß mit Lebensmittel aus den Lebensmitteldaten (mealHint = Karte); Wasserziel mit Herkunft, einheitliche Rundung'),
+  nstate({ bodyweight: [{ date: localDay(-30), kg: 96 }] }, { log: [{ id: 'l1', ts: Date.now(), date: localDay(), meal: 'lunch', title: 'Test', items: [{ name: 'x', kcal: 600, protein: 40, carbs: 60, fat: 15 }], factor: 1, source: 'manual' }] }), '#/food', async ({ page, go, stored }) => {
+    await ready(page); await seedProfile(page, ALL_NO); await essen(page, go);
+    await click(page, '[data-action="nutri-update-apply"]');
+    const t = (await stored()).nutrition.targets;
+    const rest = t.protein - 40;
+    assert.equal(await attr(page, '[data-code="NUTRI_COACH"]', 'data-kind'), 'meal');
+    const hint = await F(page, 'mealHint');
+    assert.match(hint.text, new RegExp(`^Noch ${rest} g Eiweiß bis zu deinem Ziel – z\\. B\\. \\d+ g Magerquark \\(\\d+ g\\)\\.$`));
+    assert.equal(hint.reason, `Dein Tagesziel heute: ${t.protein} g Eiweiß, bisher 40 g eingetragen.`);
+    assert.match(await page.locator('[data-code="NUTRI_COACH"]').innerText(), new RegExp(hint.text.replace(/[.()]/g, '\\$&')));
+    // Wasser: Herkunft in einem Satz, gleiche Rundung wie auf der Startseite (fmtWater).
+    assert.match(await page.locator('[data-water-source]').innerText(), /Etwa 35 ml pro kg Körpergewicht \(96 kg, letzte Wiegung\), auf 0,25 l gerundet\./);
+    assert.equal(await F(page, 'fmtWater', 250), '0,25 l'); assert.equal(await F(page, 'fmtWater', 3000), '3,0 l');
+    assert.equal((await F(page, 'waterGoalInfo')).ml, 3250);
+  }, ON());
 
 process.exit(await finish() ? 1 : 0);
