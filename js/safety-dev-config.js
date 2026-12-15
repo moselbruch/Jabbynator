@@ -7,4 +7,4 @@
 // Der Schalter steuert NUR, ob der lokale Safety-Store geladen und als zusätzliche Warnquelle ausgewertet wird. Er kann
 // keine Serverautorität, keine Freigabe und keine automatische Trainingsfunktion aktivieren: Das Gate gibt im Browser
 // unabhängig davon nie frei (allowed ist immer false).
-export const SAFETY_STORE_INTEGRATION = false;
+export const SAFETY_STORE_INTEGRATION = true;

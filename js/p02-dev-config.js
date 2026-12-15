@@ -9,7 +9,7 @@
 // NUTRITION_CHECK_TRANSMIT  Ernährungs-Warnprüfung (nur die vier Antwortfelder) mit der Ernährungsanfrage senden.
 // PROFILE_DIGEST_TRANSMIT   Fingerabdruck des Safety-Profils mitsenden (Datenschutzentscheidung offen: bei wenigen
 //                           Antwortmöglichkeiten ist ein Hash durch Durchprobieren umkehrbar, also Gesundheitsdatum).
-export const SERVER_SYNC_V2 = false;
+export const SERVER_SYNC_V2 = true;
 export const SAFETY_SERVER_SYNC = false;
 export const NUTRITION_CHECK_TRANSMIT = false;
 export const PROFILE_DIGEST_TRANSMIT = false;

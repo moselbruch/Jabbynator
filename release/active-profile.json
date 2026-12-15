@@ -1,0 +1,1 @@
+{ "profile": "release/prod-flags.json", "activatedFor": "AZM 2.0", "date": "2026-12-15", "_why": "Produktiv-Release Stufe B (Freigabe Auftraggeber). Entwicklungsschalter im Repository entsprechen diesem Profil." }

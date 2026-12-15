@@ -79,30 +79,32 @@ export async function appScenario(name, state, hash, fn, opts = {}) {
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { consoleLines.push(m.text()); if (m.type() === 'error') consoleErrors.push(m.text()); });
     await page.route(/^(?!http:\/\/127\.0\.0\.1)/, (r) => r.abort());
-    if (o.integration) await page.route('**/js/safety-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const SAFETY_STORE_INTEGRATION = true;\n' }));
+    // Release 2.0: Die App-Dateien tragen jetzt das Produktivprofil. Jede Testseite bekommt deshalb IMMER eine Testfassung
+    // aller Entwicklungsschalter: Standard = Entwicklungsstand (alles aus), Option setzt einzelne Werte (wie bisher).
+    await page.route('**/js/safety-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: `export const SAFETY_STORE_INTEGRATION = ${o.integration === true};\n` }));
     // P0.2: p02 → Testfassung von js/p02-dev-config.js (App-Datei bleibt bei allen Schaltern false).
     // P1: p1 → Testfassung von js/p1-dev-config.js.
-    if (o.p1) await page.route('**/js/p1-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['EXERCISE_DB_V2_PICKER'].map((k) => `export const ${k} = ${o.p1[k] === true};`).join('\n') }));
+    await page.route('**/js/p1-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['EXERCISE_DB_V2_PICKER'].map((k) => `export const ${k} = ${(o.p1 || {})[k] === true};`).join('\n') }));
     // P6: p6 → Testfassung von js/p6-dev-config.js (interne Vorschau #/azm-preview; App-Datei bleibt false).
-    if (o.p6) await page.route('**/js/p6-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['P6_PREVIEW'].map((k) => `export const ${k} = ${o.p6[k] === true};`).join('\n') }));
+    await page.route('**/js/p6-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['P6_PREVIEW'].map((k) => `export const ${k} = ${(o.p6 || {})[k] === true};`).join('\n') }));
     // P7: p7 → Testfassung von js/p7-dev-config.js (Engine in den Tabs; App-Datei bleibt bei allen Schaltern false).
     //  rpcMock: Funktion für addInitScript, die window.__rpcMock setzt (Server-RPCs plan_get/plan_commit/safety_my_state).
-    if (o.p7) await page.route('**/js/p7-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['AZM_ENGINE_UI', 'AZM_TEST_CATALOG', 'PLAN_SERVER_V1', 'AI_COACH_CLIENT'].map((k) => `export const ${k} = ${o.p7[k] === true};`).join('\n') }));
+    await page.route('**/js/p7-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['AZM_ENGINE_UI', 'AZM_TEST_CATALOG', 'PLAN_SERVER_V1', 'AI_COACH_CLIENT'].map((k) => `export const ${k} = ${(o.p7 || {})[k] === true};`).join('\n') }));
     // N1: n1 → Testfassung von js/n1-dev-config.js (Ernährungsengine im Essen-Tab; App-Datei bleibt bei allen Schaltern false).
-    if (o.n1) await page.route('**/js/n1-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['NUTRITION_ENGINE_UI', 'NUTRITION_TEST_FOODS', 'NUTRITION_AI_CLIENT'].map((k) => `export const ${k} = ${o.n1[k] === true};`).join('\n') }));
+    await page.route('**/js/n1-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['NUTRITION_ENGINE_UI', 'NUTRITION_TEST_FOODS', 'NUTRITION_AI_CLIENT'].map((k) => `export const ${k} = ${(o.n1 || {})[k] === true};`).join('\n') }));
     // N2: n2 → Testfassung von js/n2-dev-config.js (gemeinsamer Coach; App-Datei bleibt false). Kombinierbar mit p7/n1.
-    if (o.n2) await page.route('**/js/n2-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['AZM_COACH_UI'].map((k) => `export const ${k} = ${o.n2[k] === true};`).join('\n') }));
+    await page.route('**/js/n2-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['AZM_COACH_UI'].map((k) => `export const ${k} = ${(o.n2 || {})[k] === true};`).join('\n') }));
     // Beta: beta → Testfassung von js/beta-config.js (Karte „Testversion“; App-Datei bleibt false).
-    if (o.beta) await page.route('**/js/beta-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['BETA_TOOLS'].map((k) => `export const ${k} = ${o.beta[k] === true};`).join('\n') }));
+    await page.route('**/js/beta-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['BETA_TOOLS'].map((k) => `export const ${k} = ${(o.beta || {})[k] === true};`).join('\n') }));
     if (o.rpcMock) await page.addInitScript(o.rpcMock);
-    if (o.p02) await page.route('**/js/p02-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
-      body: ['SERVER_SYNC_V2', 'SAFETY_SERVER_SYNC', 'NUTRITION_CHECK_TRANSMIT', 'PROFILE_DIGEST_TRANSMIT'].map((k) => `export const ${k} = ${o.p02[k] === true};`).join('\n') }));
+    await page.route('**/js/p02-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: ['SERVER_SYNC_V2', 'SAFETY_SERVER_SYNC', 'NUTRITION_CHECK_TRANSMIT', 'PROFILE_DIGEST_TRANSMIT'].map((k) => `export const ${k} = ${(o.p02 || {})[k] === true};`).join('\n') }));
     if (o.user !== undefined) await page.route('**/js/vendor/supabase.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSupabase(o.user) }));
     // P0.1c.3b.1: blockModules → Store-/Erfassungsmodule nicht ladbar (Ladefehler); blockStorage → localStorage-Zugriffe der
     // Safety-Schlüssel werfen (lesen und schreiben); slowModules → Laden der Module verzögert (ms).

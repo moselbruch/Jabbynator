@@ -3,7 +3,7 @@
 // AZM_TEST_CATALOG: simulierter Katalog für den Testbetrieb (keine Freigabe; echte Übungen bleiben Entwurf).
 // PLAN_SERVER_V1: Planversionierung über den Server (plan_get/plan_commit); sonst „nur lokal, keine Serverautorität“.
 // AI_COACH_CLIENT: KI-Coach über die Edge Function ai-coach; sonst nur simulierter Adapter im Testbetrieb, sonst Engine-Text.
-export const AZM_ENGINE_UI = false;
+export const AZM_ENGINE_UI = true;
 export const AZM_TEST_CATALOG = false;
-export const PLAN_SERVER_V1 = false;
+export const PLAN_SERVER_V1 = true;
 export const AI_COACH_CLIENT = false;

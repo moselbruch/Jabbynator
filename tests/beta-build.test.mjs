@@ -1,6 +1,7 @@
 // Beta-Build (scripts/build-beta.mjs): isolierte Testversion für ein Staging-Projekt. Baut in ein Wegwerfverzeichnis.
 // Mit AZM_PG zusätzlich: staging.sql läuft auf frischer lokaler DB vollständig durch (Altskripte, Migrationen, Katalog, Staging-Setup).
 import test from 'node:test';
+import { repoFlag } from './setup/release-profile.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,19 +28,19 @@ test('BETA-BUILD-02 Build: Staging-URL, Schalter nur in der Kopie, SW/App-Versio
   const out = tmp();
   const repoFlags = readFileSync(join(ROOT, 'js/p7-dev-config.js'), 'utf8');
   try {
-    const r = buildBeta({ out, supabaseUrl: `https://${REF}.supabase.co`, anonKey: KEY, stagingName: 'azm-staging' });
+    const r = buildBeta({ out, supabaseUrl: `https://${REF}.supabase.co`, anonKey: KEY, stagingName: 'azm-staging', swVersion: 'jabby-v99' });
     const site = join(out, 'site');
     assert.match(readFileSync(join(site, 'js/cloud.js'), 'utf8'), new RegExp(`const URL_ = 'https://${REF}\\.supabase\\.co';`));
     assert.match(readFileSync(join(site, 'js/p7-dev-config.js'), 'utf8'), /export const AZM_ENGINE_UI = true;/);
     assert.match(readFileSync(join(site, 'js/p02-dev-config.js'), 'utf8'), /export const SAFETY_SERVER_SYNC = false;/);
     assert.match(readFileSync(join(site, 'js/app.js'), 'utf8'), /^const VERSION = '2\.0-beta\.1';$/m);
-    assert.match(readFileSync(join(site, 'sw.js'), 'utf8'), /const VERSION = 'jabby-v73';/);
+    assert.match(readFileSync(join(site, 'sw.js'), 'utf8'), /const VERSION = 'jabby-v99';/);
     assert.equal(JSON.parse(readFileSync(join(site, 'manifest.webmanifest'), 'utf8')).short_name, 'AZM Test');
     const sql = readFileSync(r.sql, 'utf8');
     assert.ok(!sql.includes(PROD_REF)); assert.ok(sql.includes(`https://${REF}.supabase.co/functions/v1/reminders`));
     assert.match(sql, /set_config\('azm\.staging_bestaetigt', 'azm-staging', true\)/);
     assert.equal(readFileSync(join(ROOT, 'js/p7-dev-config.js'), 'utf8'), repoFlags, 'Repository-Schalter unverändert');
-    assert.match(repoFlags, /export const AZM_ENGINE_UI = false;/);
+    assert.match(repoFlags, new RegExp(`export const AZM_ENGINE_UI = ${repoFlag('js/p7-dev-config.js', 'AZM_ENGINE_UI')};`));
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 
@@ -56,7 +57,7 @@ test('BETA-BUILD-04 staging.sql läuft auf frischer DB vollständig durch, Marki
   const psql = (sql, db = DB) => execFileSync('psql', [...base, '-d', db], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
   const out = tmp();
   try {
-    const r = buildBeta({ out, supabaseUrl: `https://${REF}.supabase.co`, anonKey: KEY, stagingName: 'azm-staging' });
+    const r = buildBeta({ out, supabaseUrl: `https://${REF}.supabase.co`, anonKey: KEY, stagingName: 'azm-staging', swVersion: 'jabby-v99' });
     // Lokal fehlen nur pg_cron/pg_net (wie in tests/db/n2-db.test.mjs)
     const sql = readFileSync(r.sql, 'utf8').replace(/^create extension if not exists pg_cron;\n/m, '').replace(/^create extension if not exists pg_net;\n/m, '');
     psql(`drop database if exists ${DB}`, 'postgres'); psql(`create database ${DB}`, 'postgres');

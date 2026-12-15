@@ -3,6 +3,7 @@
 // Entwurfsregister). Absicht und Erwartungen der Tests bleiben unverändert, sofern nicht im Bericht anders begründet.
 // KEIN Test der echten App-Einbindung (der Store ist in dieser Phase nicht eingebunden). Ausschließlich synthetische Daten.
 import { test } from 'node:test';
+import { repoFlag } from './setup/release-profile.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as contracts from '../js/core/contracts.js';
@@ -485,7 +486,7 @@ test(pn(24, 'Quelltext Store: keine direkten Browser-/Netz-/Cloud-/KI-Zugriffe; 
   const sgCode = sg.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n');
   assert.deepEqual([...sgCode.matchAll(/safety-local-store\.js/g)].length, 1);
   assert.match(sg, /import\('\.\/safety-local-store\.js'\)/);
-  assert.match(readFileSync(new URL('js/safety-dev-config.js', root), 'utf8'), /export const SAFETY_STORE_INTEGRATION = false;/);
+  assert.match(readFileSync(new URL('js/safety-dev-config.js', root), 'utf8'), new RegExp(`export const SAFETY_STORE_INTEGRATION = ${repoFlag('js/safety-dev-config.js', 'SAFETY_STORE_INTEGRATION')};`));
   const prod = readdirSync(new URL('js/', root)).filter((f) => f.endsWith('.js') && !['safety-capture.js', 'safety-local-store.js', 'safety-gate.js'].includes(f));
   for (const f of prod) {
     const t = readFileSync(new URL(`js/${f}`, root), 'utf8');

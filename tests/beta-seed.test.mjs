@@ -1,5 +1,6 @@
 // Beta – synthetische Testdaten (js/beta-seed.js) und Flag-Profil (release/beta-flags.json). Rein lokal, keine KI, kein Netz.
 import { test } from 'node:test';
+import { repoFlag } from './setup/release-profile.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as TE from '../js/training-engine/index.js';
@@ -48,7 +49,7 @@ test('BETA-SEED-03 Flag-Profil: nur bekannte Konstanten, je Wert eine Begründun
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     const consts = [...src.matchAll(/^export const (\w+) = (true|false);/gm)];
     assert.ok(consts.length, file);
-    for (const [, k, v] of consts) assert.equal(v, 'false', `${file}: ${k} muss im Repo false sein`);
+    for (const [, k, v] of consts) assert.equal(v, String(repoFlag(file, k)), `${file}: ${k} muss im Repo dem aktiven Stand entsprechen`);
     const keys = Object.keys(vals).filter((k) => !k.startsWith('_'));
     assert.deepEqual(keys.sort(), consts.map((m) => m[1]).sort(), `${file}: alle Konstanten genau einmal`);
     for (const k of keys) { assert.equal(typeof vals[k], 'boolean'); assert.ok(typeof vals._why[k] === 'string' && vals._why[k].length > 20, `${file}: _why.${k}`); }

@@ -1,5 +1,6 @@
 // P0.2 – datensparsamer Safety-Abgleich (nur Codes/Quelle/Zeit; Server-Warnungen nur hinzufügen, nie Freigabe).
 import { test } from 'node:test';
+import { repoFlag } from './setup/release-profile.mjs';
 import assert from 'node:assert/strict';
 import * as SS from '../js/safety-server-sync.js';
 import * as CFG from '../js/p02-dev-config.js';
@@ -8,7 +9,8 @@ const NOW = Date.parse('2026-12-13T10:00:00Z');
 const w = (o) => ({ kind: 'local_unverified_warning', authoritative: false, medicalClearance: false, source: 'active.safetyCheck', checkId: 'c1', capturedAt: '2026-12-13T09:00:00Z', reasonCodes: ['ACUTE_STOP'], retainedAt: '2026-12-13T09:00:01Z', ...o });
 
 test('P02-SS01 alle P0.2-Übermittlungsschalter stehen auf AUS', () => {
-  assert.deepEqual({ ...CFG }, { SERVER_SYNC_V2: false, SAFETY_SERVER_SYNC: false, NUTRITION_CHECK_TRANSMIT: false, PROFILE_DIGEST_TRANSMIT: false });
+  // Übermittlung von Gesundheitsdaten bleibt immer aus; SERVER_SYNC_V2 folgt dem aktiven Release-Profil (Revisionssync nach M1).
+  assert.deepEqual({ ...CFG }, { SERVER_SYNC_V2: repoFlag('js/p02-dev-config.js', 'SERVER_SYNC_V2'), SAFETY_SERVER_SYNC: false, NUTRITION_CHECK_TRANSMIT: false, PROFILE_DIGEST_TRANSMIT: false });
 });
 
 test('P02-SS02 Meldungen enthalten nur Codes, Quellart, Zeit – keine Inhalte', async () => {

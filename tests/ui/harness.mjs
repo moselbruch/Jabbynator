@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Gemeinsamer Aufbau der Browser-Tests: kleiner Server für das Repo, Chromium, Supabase-Attrappe.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -50,6 +51,11 @@ export const results = [];
 /** setup(page) läuft im Browser vor dem Test (z. B. Zustand setzen und Fragebogen öffnen). */
 export async function scenario(name, setup, arg, fn) {
   const page = await browser.newPage();
+  // Release 2.0: App-Dateien tragen das Produktivprofil; diese älteren Szenarien prüfen den Entwicklungsstand (alle Schalter aus).
+  await page.route(/\/js\/([a-z0-9]+-dev-config|beta-config)\.js$/, (r) => {
+    const f = new URL(r.request().url()).pathname.replace(/^\//, '');
+    r.fulfill({ status: 200, contentType: 'text/javascript', body: readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/^(export const \w+ = )true;$/gm, '$1false;') });
+  });
   await page.addInitScript(FAKE);
   await page.goto(`${base}/test.html`);
   await page.waitForFunction(() => window.ready === true);
