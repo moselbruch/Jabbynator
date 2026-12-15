@@ -45,12 +45,14 @@ test('EX-03 Server nutzt dieselbe Quelle: generierte Kopie bytegleich, AZM_CATAL
   assert.equal(G.EXDB_VERSION, D.EXDB_VERSION);
 });
 
-test('EX-04 nichts fachlich freigegeben: alle draft, nicht bewertet, nicht automatisch empfehlbar, tief eingefroren', () => {
+test('EX-04 Freigabe durch Auftraggeber (Prüfliste B1): verified mit Prüfer/Datum, nie medizinisch bewertet, HIIT gesperrt, tief eingefroren', () => {
   for (const x of D.exercises()) {
-    assert.equal(x.provenance.status, 'draft');
-    assert.equal(x.muscleMap.status, 'draft');
+    assert.equal(x.provenance.status, 'verified');
+    assert.equal(x.muscleMap.status, 'verified');
+    assert.equal(x.provenance.reviewerRole, D.DOMAIN_REVIEW.reviewerRole);
+    assert.equal(x.provenance.reviewedAt, '2026-12-15');
     assert.equal(x.safety.medicalSuitability, 'not_assessed');
-    assert.equal(D.recommendable(x), false);
+    assert.equal(D.recommendable(x), x.safety.intensityClassOpen !== true);
     assert.ok(Object.isFrozen(x) && Object.isFrozen(x.muscleMap.roles) && Object.isFrozen(x.requirements.anyOf[0].allOf));
   }
   assert.throws(() => { 'use strict'; D.byId('pushup').names.de = 'x'; });

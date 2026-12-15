@@ -9,6 +9,7 @@ import * as SA from '../js/core/server-adapter.js';
 import { SCHEMA_VERSION, PROTOCOL_VERSION } from '../js/core/contracts.js';
 import * as EXDB from '../js/exercise-db.js';
 import { simulatedDb } from '../js/p6-preview/sim-catalog.js';
+import { draftDb } from './fixtures/draft-db.mjs';
 import * as B from '../supabase/functions/generate-plan/azm-safety-core.generated.js';
 import * as GB from '../supabase/functions/generate-plan/azm-server-gate.generated.js';
 import * as EXB from '../supabase/functions/generate-plan/azm-exercise-db.generated.js';
@@ -43,8 +44,11 @@ test('N1-GATE-02 Trainingsanfrage: trainingRequestGate = bisheriges evaluateTrai
 });
 
 test('N1-GATE-03 Katalog-Gate: existiert, erlaubt, Muster/Kategorie, Grenzen, simulierte Einträge nur mit Erlaubnis', () => {
-  // Echter Katalog: Entwurf → nichts erlaubt (Default-off)
-  assert.deepEqual(G.catalogGate(EXDB, ['goblet_squat']), { ok: false, code: 'CATALOG_ID_NOT_ALLOWED', index: 0 });
+  // Katalog im Entwurf → nichts erlaubt (Default-off); freigegebener Katalog (Prüfliste B1) → erlaubt, HIIT gesperrt
+  assert.deepEqual(G.catalogGate(draftDb(), ['goblet_squat']), { ok: false, code: 'CATALOG_ID_NOT_ALLOWED', index: 0 });
+  assert.deepEqual(G.catalogGate(EXDB, ['goblet_squat']), { ok: true, code: 'OK' });
+  const gated = EXDB.exercises().find((x) => x.safety.intensityClassOpen);
+  assert.equal(G.catalogGate(EXDB, [gated.exerciseId]).code, 'CATALOG_ID_NOT_ALLOWED');
   assert.deepEqual(G.catalogGate(EXDB, ['gibt_es_nicht']), { ok: false, code: 'CATALOG_ID_UNKNOWN', index: 0 });
   const sim = simulatedDb();
   assert.deepEqual(G.catalogGate(sim, ['sim.goblet_squat']), { ok: false, code: 'CATALOG_ID_NOT_ALLOWED', index: 0 });
@@ -63,11 +67,13 @@ test('N1-GATE-03 Katalog-Gate: existiert, erlaubt, Muster/Kategorie, Grenzen, si
 
 test('N1-GATE-04 catalogRows: Spiegel der Exercise DB für die Datenbank, gleiche Definition von „erlaubt“', () => {
   const rows = G.catalogRows(EXDB);
-  assert.equal(rows.length, EXDB.exercises().length); assert.equal(rows.filter((r) => r.allowed).length, 0);
+  assert.equal(rows.length, EXDB.exercises().length);
+  assert.equal(rows.filter((r) => r.allowed).length, EXDB.exercises().filter((x) => !x.safety.intensityClassOpen).length);
+  assert.equal(G.catalogRows(draftDb()).filter((r) => r.allowed).length, 0);
   assert.deepEqual(rows.map((r) => r.id), [...rows.map((r) => r.id)].sort());
   for (const r of rows) { assert.deepEqual(Object.keys(r), ['id', 'family', 'category', 'pattern', 'status', 'allowed']); assert.match(r.id, /^[a-z0-9_.]{1,80}$/); }
   assert.equal(G.catalogRows(simulatedDb()).length, 0, 'simulierte Einträge nie im Serverkatalog');
-  const verified = { ...EXDB, recommendable: (ex) => ex.exerciseId === 'goblet_squat' };
+  const verified = { ...draftDb(), recommendable: (ex) => ex.exerciseId === 'goblet_squat' };
   assert.deepEqual(G.catalogRows(verified).filter((r) => r.allowed).map((r) => r.id), ['goblet_squat']);
   assert.throws(() => G.catalogRows({}), /CATALOG_UNAVAILABLE/);
 });

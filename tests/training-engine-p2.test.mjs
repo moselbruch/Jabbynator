@@ -8,6 +8,7 @@ import * as TE from '../js/training-engine/index.js';
 import * as TV from '../js/training-validator.js';
 import * as CAT from '../js/catalog.js';
 import { simulatedDb, sim } from './fixtures/training-engine/sim-db.mjs';
+import { draftDb } from './fixtures/draft-db.mjs';
 
 const SIM = simulatedDb();
 const noEx = { exerciseIds: [], familyIds: [], unresolved: [] };
@@ -62,7 +63,7 @@ test('P2-03 Timeline zählt jedes Ereignis einmal; n−1 Pausen; Seitenwechsel; 
 
 test('P2-04 Freigabesperren: echte DB ohne Prüfung → kein Plan; öffentliche Einstiege gesperrt; Safety/Ziel/7 Tage', () => {
   assert.equal(TE.ENGINE_RELEASED, false);
-  assert.equal(TE.buildWeekPlan(req()).code, 'NO_VERIFIED_EXERCISES');
+  assert.equal(TE.buildWeekPlan(req(), draftDb()).code, 'NO_VERIFIED_EXERCISES');
   assert.equal(TE.planWeek(req(), SIM).code, 'ENGINE_NOT_RELEASED');
   assert.equal(TE.planSession(req(), SIM).code, 'ENGINE_NOT_RELEASED');
   assert.equal(TE.buildWeekPlan(req({ safety: { decisionRef: null, released: false } }), SIM).code, 'SAFETY_NOT_RELEASED');
@@ -245,12 +246,13 @@ test('P2-16 KI-Kandidatenraum nur typisierte IDs; Auswahl außerhalb wird abgele
   assert.ok(sp.allowedExerciseIds.every((id) => typeof id === 'string' && SIM.byId(id)));
   assert.deepEqual(TE.validateCandidateSelection(sp, [sp.allowedExerciseIds[0]]), { ok: true, code: 'OK' });
   assert.equal(TE.validateCandidateSelection(sp, ['bench_press_barbell']).code, 'ID_OUTSIDE_CANDIDATE_SPACE');
-  assert.equal(TE.aiCandidateSpace(req()).code, 'NO_VERIFIED_EXERCISES'); // echte DB: nichts geprüft
+  assert.equal(TE.aiCandidateSpace(req(), draftDb()).code, 'NO_VERIFIED_EXERCISES'); // Katalog im Entwurf: nichts geprüft
+  assert.equal(TE.aiCandidateSpace(req()).ok, true); // freigegebener Katalog (Prüfliste B1)
 });
 
-test('P2-17 Exercise-DB: simulierte IDs abgewiesen, Quellen nur M05-§4.3-Varianten, Ebenen nur ableitbar, alles draft', () => {
+test('P2-17 Exercise-DB: simulierte IDs abgewiesen, Quellen nur M05-§4.3-Varianten, Ebenen nur ableitbar, Freigabe mit Prüfer', () => {
   assert.deepEqual(DB.validateDb(), []);
-  assert.ok(DB.exercises().every((x) => x.provenance.status === 'draft' && !x.provenance.simulated && !x.exerciseId.startsWith('sim.')));
+  assert.ok(DB.exercises().every((x) => x.provenance.status === 'verified' && x.provenance.reviewerRole && !x.provenance.simulated && !x.exerciseId.startsWith('sim.')));
   assert.equal(DB.SOURCE_REF_IDS.length, 36);
   for (const x of DB.exercises()) {
     if (DB.SOURCE_REF_IDS.includes(x.exerciseId)) assert.ok(x.provenance.sourceIds[0] === 'M05§4.3' && x.provenance.sourceIds.includes('A01'));

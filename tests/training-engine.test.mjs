@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as DB from '../js/exercise-db.js';
 import * as TE from '../js/training-engine/index.js';
+import { draftDb } from './fixtures/draft-db.mjs';
+const DRAFT = draftDb();
 
 const req = (o = {}) => ({ accountRef: 'acc-1', goal: 'hypertrophy', daysPerWeek: 3, sessionMinutes: 60,
   equipment: { location: 'gym', home: [] }, exclusions: { exerciseIds: [], familyIds: [], unresolved: [] }, safety: { decisionRef: 'd1', released: true }, ...o });
@@ -39,8 +41,9 @@ test('TE-07 ungeklärte Ausschlüsse sperren den Planer', () => {
 test('TE-08 alles gültig → trotzdem ENGINE_NOT_RELEASED, kein Plan', () => {
   for (const f of [TE.planSession, TE.planWeek]) { const r = f(req()); assert.equal(r.ok, false); assert.equal(r.code, 'ENGINE_NOT_RELEASED'); assert.equal(r.plan, undefined); }
 });
-test('TE-09 automatisch: heute keine geprüfte Übung → NO_VERIFIED_EXERCISES', () => {
-  const r = TE.selectCandidates(DB, { pattern: 'horizontal_push', exclusions: noEx, mode: 'automatic' });
+test('TE-09 automatisch: Katalog im Entwurf → NO_VERIFIED_EXERCISES; freigegeben → Kandidaten', () => {
+  assert.equal(TE.selectCandidates(DB, { pattern: 'horizontal_push', exclusions: noEx, mode: 'automatic' }).ok, true);
+  const r = TE.selectCandidates(DRAFT, { pattern: 'horizontal_push', exclusions: noEx, mode: 'automatic' });
   assert.deepEqual(r, { ok: false, code: 'NO_VERIFIED_EXERCISES', candidates: [] });
 });
 test('TE-10 automatisch: ungeklärte oder fehlende Ausschlüsse → EXCLUSIONS_UNRESOLVED', () => {
@@ -54,8 +57,9 @@ test('TE-11 automatisch liefert nur recommendable (Test-DB)', () => {
   assert.equal(r.candidates[0].unreviewed, false);
 });
 test('TE-12 manual_browse zeigt Entwürfe, gekennzeichnet', () => {
-  const r = TE.selectCandidates(DB, { pattern: 'horizontal_push', exclusions: noEx, mode: 'manual_browse' });
+  const r = TE.selectCandidates(DRAFT, { pattern: 'horizontal_push', exclusions: noEx, mode: 'manual_browse' });
   assert.equal(r.code, 'OK_DRAFT_ONLY');
+  assert.equal(TE.selectCandidates(DB, { pattern: 'horizontal_push', exclusions: noEx, mode: 'manual_browse' }).code, 'OK');
   assert.ok(r.candidates.length > 5);
   assert.ok(r.candidates.every((c) => c.unreviewed === true && c.reviewStatus === 'draft'));
 });
@@ -85,8 +89,9 @@ test('TE-16 Ersatz: medizinische Gründe nie', () => {
   for (const r of ['medical', 'pain', 'injury', 'contraindication']) assert.deepEqual(TE.substitutionOptions(DB, 'bench_press_barbell', r), { ok: false, code: 'MEDICAL_REASON_NEVER_AUTO', options: [] });
 });
 test('TE-17 Ersatz: direkte Kanten, nicht transitiv, Entwurf gekennzeichnet', () => {
-  const r = TE.substitutionOptions(DB, 'bench_press_barbell', 'equipment_unavailable');
+  const r = TE.substitutionOptions(DRAFT, 'bench_press_barbell', 'equipment_unavailable');
   assert.equal(r.code, 'OK_DRAFT_ONLY');
+  assert.equal(TE.substitutionOptions(DB, 'bench_press_barbell', 'equipment_unavailable').code, 'OK');
   const ids = r.options.map((o) => o.exerciseId);
   const direct = DB.edgesFrom('bench_press_barbell', 'substitution').map((e) => e.to).sort();
   assert.deepEqual(ids, direct);
