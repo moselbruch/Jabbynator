@@ -23,7 +23,7 @@ import { assessReadiness } from './training-engine/adaptation.js';
 import { NUTRITION_TEST_FOODS, NUTRITION_AI_CLIENT } from './n1-dev-config.js';
 import { AZM_COACH_UI } from './n2-dev-config.js';
 
-export const N1_BANNER = 'Ernährungsengine · intern · nicht freigegeben · Schätzung';
+export const N1_BANNER = 'Ernährungsengine · Schätzung, keine ärztliche Beratung';
 export const TEST_FOODS_LABEL = 'Testbetrieb · Lebensmitteldaten nicht freigegeben';
 export const AI_EXTRA_LABEL = 'Zusatz (KI, simuliert) – maßgeblich ist der Engine-Text';
 
@@ -404,7 +404,7 @@ function sourcesBlock(r) {
       return h('div', { class: 'small', 'data-source': id, 'data-status': src.status },
         h('div', {}, src.citation.length > 140 ? src.citation.slice(0, 137) + '…' : src.citation), h('div', { class: src.status === 'CITED_NOT_VERIFIED' ? 'warn' : 'muted' }, label));
     }),
-    hdev.length ? h('div', { class: 'small muted', 'data-n1-hdev': hdev.join(' ') }, `AZM-Annahmen ohne Quelle (Entwicklung, nicht freigegeben): ${hdev.join(', ')}`) : null,
+    hdev.length ? h('div', { class: 'small muted', 'data-n1-hdev': hdev.join(' ') }, `AZM-Annahmen ohne Quelle: ${hdev.join(', ')}`) : null,
     micros.length ? h('div', { class: 'group-label' }, 'Referenzwerte Mikronährstoffe (Orientierung, keine Supplementempfehlung)') : null,
     micros.map((/** @type {any} */ m) => h('div', { class: 'row between small', 'data-micro': m.key, 'data-status': m.status },
       h('span', {}, m.label), h('span', { class: m.unverified ? 'warn' : 'muted' }, `${m.kind === 'max' ? 'höchstens ' : ''}${m.value === null ? '–' : fmt(m.value, m.value % 1 ? 1 : 0)} ${m.unit} · ${m.display}`))));
@@ -586,7 +586,7 @@ export function toMealPlan(days, fd) {
   const test = fd.label !== 'real';
   return {
     name: 'Engine-Wochenplan (Entwurf)',
-    summary: `Geschätzt aus der Ernährungsengine, nicht freigegeben.${test ? fd.label === 'sim' ? ' Testbetrieb: simulierte Lebensmittel.' : ' Testbetrieb: ungeprüfte Lebensmitteldaten.' : ''}`,
+    summary: `Geschätzt aus der Ernährungsengine.${test ? fd.label === 'sim' ? ' Testbetrieb: simulierte Lebensmittel.' : ' Testbetrieb: ungeprüfte Lebensmitteldaten.' : ''}`,
     days: days.map((d) => ({ meals: d.meals.map((/** @type {any} */ m) => ({
       id: S.uid(), meal: m.slot, title: m.items.slice(0, 3).map((/** @type {any} */ it) => it.name_de).join(', ') + (m.items.length > 3 ? ' …' : ''),
       items: m.items.map((/** @type {any} */ it) => ({ name: it.name_de, grams: it.grams, kcal: it.kcal, protein: it.protein, carbs: it.carbs, fat: it.fat, foodId: it.foodId, estimated: true })),

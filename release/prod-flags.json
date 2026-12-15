@@ -1,0 +1,67 @@
+{
+  "_info": "Produktiv-Release AZM 2.0 (Stufe B). Wie release/beta-flags.json, aber ohne Testkatalog, ohne Testwerkzeuge und ohne interne Vorschau.",
+  "js/p02-dev-config.js": {
+    "SERVER_SYNC_V2": true,
+    "SAFETY_SERVER_SYNC": false,
+    "NUTRITION_CHECK_TRANSMIT": false,
+    "PROFILE_DIGEST_TRANSMIT": false,
+    "_why": {
+      "SERVER_SYNC_V2": "Staging hat alle Migrationen (M1 entzieht upsert) – ohne Revisionssync würde der Sync brechen; nötig für Testdaten-Upload, Export und Kontolöschung.",
+      "SAFETY_SERVER_SYNC": "Übermittlung von Warnungen an den Server ist separat freizugeben (noch nicht entschieden) – bleibt aus; Warnungen wirken lokal.",
+      "NUTRITION_CHECK_TRANSMIT": "Übermittlung der Ernährungs-Warnantworten an den Server ist eine offene Datenschutzentscheidung (C-100/C-109) – bleibt aus; der Warncheck wirkt im Browser.",
+      "PROFILE_DIGEST_TRANSMIT": "Profil-Prüfsumme wäre ein umkehrbares Gesundheitsdatum (C-110) – bleibt aus."
+    }
+  },
+  "js/safety-dev-config.js": {
+    "SAFETY_STORE_INTEGRATION": true,
+    "_why": {
+      "SAFETY_STORE_INTEGRATION": "Trainings- und Ernährungsengine brauchen den lokalen Safety-Store, sonst immer SAFETY_BLOCKED (C-184). Gibt nichts frei: das Browser-Gate erlaubt nie automatische Trainingsfunktionen."
+    }
+  },
+  "js/p7-dev-config.js": {
+    "AZM_ENGINE_UI": true,
+    "AZM_TEST_CATALOG": false,
+    "PLAN_SERVER_V1": true,
+    "AI_COACH_CLIENT": false,
+    "_why": {
+      "AZM_ENGINE_UI": "Trainingsengine (Plan, Check-in, Progression) in den Tabs zeigen – Kern der Demo.",
+      "AZM_TEST_CATALOG": "Echter Katalog: 140 Übungen vom Auftraggeber freigegeben (Prüfliste B1, 15.12.).",
+      "PLAN_SERVER_V1": "Planversionen über plan_get/plan_commit; Serverkatalog aus supabase/catalog/azm-exercise-catalog.generated.sql (ohne simulierte Einträge).",
+      "AI_COACH_CLIENT": "KI-Coach bleibt aus (Server-Policy nicht freigegeben, F3); es gilt der Engine-Text. Kein Hinweis „simuliert“ in der echten App."
+    }
+  },
+  "js/n1-dev-config.js": {
+    "NUTRITION_ENGINE_UI": true,
+    "NUTRITION_TEST_FOODS": false,
+    "NUTRITION_AI_CLIENT": false,
+    "_why": {
+      "NUTRITION_ENGINE_UI": "Ernährungsengine im Essen-Tab zeigen – Kern der Demo; Banner „intern · nicht freigegeben · Schätzung“.",
+      "NUTRITION_TEST_FOODS": "Synthetische Testlebensmittel nie produktiv.",
+      "NUTRITION_AI_CLIENT": "Nur simulierter KI-Zusatz vorhanden – nie in der echten App."
+    }
+  },
+  "js/n2-dev-config.js": {
+    "AZM_COACH_UI": true,
+    "_why": {
+      "AZM_COACH_UI": "Gemeinsamer Coach (Training + Ernährung) auf Start/Fortschritt und unter #/coach; nutzt nur Engine-Ergebnisse, Vorschläge erst nach Bestätigung."
+    }
+  },
+  "js/p1-dev-config.js": {
+    "EXERCISE_DB_V2_PICKER": true,
+    "_why": {
+      "EXERCISE_DB_V2_PICKER": "Neue Übungen nur manuell wählbar und als „Entwurf, fachlich ungeprüft“ markiert – macht die Exercise DB 2.0 sichtbar, ohne Freigabe."
+    }
+  },
+  "js/p6-dev-config.js": {
+    "P6_PREVIEW": false,
+    "_why": {
+      "P6_PREVIEW": "Interne Vorschau nur in der Testversion."
+    }
+  },
+  "js/beta-config.js": {
+    "BETA_TOOLS": false,
+    "_why": {
+      "BETA_TOOLS": "Testdaten-Werkzeuge nur in der Testversion."
+    }
+  }
+}

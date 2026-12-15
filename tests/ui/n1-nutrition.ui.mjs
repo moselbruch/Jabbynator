@@ -224,12 +224,11 @@ await appScenario(id(8, 'Mahlzeitenplan (Testbetrieb, simuliert): deterministisc
     await noNetwork(page);
   }, { ...ON(), ...SHOT_CTX });
 
-await appScenario(id(9, 'Mahlzeitenplan ohne Testbetrieb: keine freigegebenen Lebensmittel → NO_RELEASED_FOODS, kein Plan'),
+await appScenario(id(9, 'Mahlzeitenplan ohne Testbetrieb: freigegebene echte Lebensmittel (Prüfliste D) → planbar, keine Testkennzeichnung'),
   nstate(), '#/food', async ({ page, go }) => {
     await ready(page); await seedProfile(page, ALL_NO); await food(page, go);
-    assert.equal(await attr(page, '[data-code="N1_MEALS"]', 'data-n1-state'), 'NO_RELEASED_FOODS');
-    assert.equal(await page.locator('[data-n1-text="NO_RELEASED_FOODS"]').count(), 1);
-    assert.equal(await page.locator('[data-action="n1-plan-week"]').count(), 0);
+    assert.equal(await attr(page, '[data-code="N1_MEALS"]', 'data-n1-state'), 'READY');
+    assert.equal(await page.locator('[data-n1-text="NO_RELEASED_FOODS"]').count(), 0);
     assert.equal(await page.locator('[data-code="N1_TEST_FOODS"]').count(), 0);
   }, ON({ NUTRITION_ENGINE_UI: true }));
 

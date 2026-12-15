@@ -95,13 +95,13 @@ await appScenario(id(1, 'Schalter aus (Standard): kein Engine-Abschnitt in Train
   assert.deepEqual(loaded, [], 'kein Engine-/Integrationsmodul angefordert');
 });
 
-await appScenario(id(2, 'AZM_ENGINE_UI an, echter Katalog: Planer sichtbar gesperrt mit Grund, „nur lokal“, kein Testbanner'), baseState(), '#/training', async ({ page, view, go }) => {
+await appScenario(id(2, 'AZM_ENGINE_UI an, echter freigegebener Katalog: Planer offen, „nur lokal“, kein Testbanner'), baseState(), '#/training', async ({ page, view, go }) => {
   await planner(page);
   const t = await text(page.locator('[data-code="AZM_PLANNER"]'));
   assert.ok(t.includes('Intelligenter Plan'));
-  assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"]').innerText(), CATALOG_BLOCK);
-  assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"]').getAttribute('data-reason'), 'NO_VERIFIED_EXERCISES');
-  assert.ok(await page.locator('[data-action="azm-generate"]').isDisabled());
+  // Seit Prüfliste B1 (15.12.) ist der echte Katalog freigegeben: keine Katalogsperre mehr.
+  assert.equal(await page.locator('[data-action="azm-generate"]').isDisabled(), false);
+  assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"][data-reason="NO_VERIFIED_EXERCISES"]').count(), 0);
   assert.ok(t.includes('nur lokal, keine Serverautorität'));
   assert.ok(!(await text(view)).includes(BANNER));
   await go('#/training'); await page.waitForSelector('[data-code="AZM_WIZARD"]');

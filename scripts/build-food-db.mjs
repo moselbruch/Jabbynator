@@ -13,12 +13,15 @@
 //   node scripts/build-food-db.mjs --check                      nur prüfen, offline (Exit 1 bei Drift oder Vertragsfehlern)
 //   node scripts/build-food-db.mjs --check --raw <dir> [--raw-bls <dir>]   zusätzlich wörtlich gegen die Rohdateien
 //
-// Kuratiert (fachlich ungeprüft, Status draft): deutscher Name, Kategorie, Rollen/Mahlzeiten, Allergen-/Unverträglichkeits-
+// Kuratiert (vom Auftraggeber freigegeben am 15.12.2026, Prüfliste D1–D3, Status released): deutscher Name, Kategorie, Rollen/Mahlzeiten, Allergen-/Unverträglichkeits-
 // und Ernährungsform-Tags, Portionsgrenzen (H_DEV), Überschneidung USDA↔BLS. Diese Angaben sind KEINE Nährwerte.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/** Fachliche Freigabe der kuratierten Lebensmittel durch den Auftraggeber (AZM_RELEASE_FACHLICHE_PRUEFLISTE D1–D3). */
+const FOOD_REVIEW = Object.freeze({ reviewerRole: 'owner', reviewedAt: '2026-12-15' });
 import { BLS_EXTRACT, BLS_SOURCE, BLS_SELECTION, BLS_COMPONENTS, extractBls, verifyBlsAgainstRaw, blsValue } from './food-db-bls.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -241,8 +244,8 @@ export function buildUsdaRecords(ex) {
       id, name_de: nameDe, name_source: fd[2], category, roles: roles.slice(), slots: slots.slice(),
       per100g: ordered(p), portion: { unit: 'g', minG, maxG, stepG, basis: 'H_DEV_PORTION_BOUNDS' }, portionsSource,
       allergens: allergens.slice(), allergensComplete, intolerances: intolerances.slice(), dietTags: dietFor(animal), animalSource: animal, containsPork: pork,
-      provenance: { source: SOURCE.source, sourceRecordId: ndb, version: SOURCE.version, retrieved: SOURCE.retrieved, status: 'draft', license: SOURCE.license,
-        mirror: SOURCE.mirror, foodGroup: fd[1], nutrientRecords, derived, curation: 'manual_draft_unreviewed', simulated: false },
+      provenance: { source: SOURCE.source, sourceRecordId: ndb, version: SOURCE.version, retrieved: SOURCE.retrieved, status: 'released', reviewerRole: FOOD_REVIEW.reviewerRole, reviewedAt: FOOD_REVIEW.reviewedAt, license: SOURCE.license,
+        mirror: SOURCE.mirror, foodGroup: fd[1], nutrientRecords, derived, curation: 'manual_owner_reviewed', simulated: false },
       verified: true,
     };
   });
@@ -271,9 +274,9 @@ export function buildBlsRecords(bx) {
       id, name_de: nameDe, name_source: src.cells.B, name_source_en: src.cells.C, category, roles: roles.slice(), slots: slots.slice(),
       per100g: ordered(p), portion: { unit: 'g', minG, maxG, stepG, basis: 'H_DEV_PORTION_BOUNDS' }, portionsSource: [],
       allergens: allergens.slice(), allergensComplete, intolerances: intolerances.slice(), dietTags: dietFor(animal), animalSource: animal, containsPork: pork,
-      provenance: { source: BLS_SOURCE.source, sourceRecordId: code, version: BLS_SOURCE.version, retrieved: BLS_SOURCE.retrieved, status: 'draft', license: BLS_SOURCE.license,
+      provenance: { source: BLS_SOURCE.source, sourceRecordId: code, version: BLS_SOURCE.version, retrieved: BLS_SOURCE.retrieved, status: 'released', reviewerRole: FOOD_REVIEW.reviewerRole, reviewedAt: FOOD_REVIEW.reviewedAt, license: BLS_SOURCE.license,
         foodGroup: code.slice(0, 1), nutrientRecords, derived,
-        ...(Object.keys(valueMarkers).length ? { valueMarkers } : {}), curation: 'manual_draft_unreviewed', simulated: false },
+        ...(Object.keys(valueMarkers).length ? { valueMarkers } : {}), curation: 'manual_owner_reviewed', simulated: false },
       verified: true,
     };
   });
@@ -315,7 +318,7 @@ export function render(records, ex, bx = loadBlsExtract()) {
     + `// Nährwerte je 100 g essbarer Anteil aus USDA SR28 (CC0) und BLS 4.0 (Max Rubner-Institut, CC BY 4.0, DOI 10.25826/Data20251217-134202-0).\n`
     + `// null = in der Quelle nicht vorhanden (nie 0 raten). Ableitungen je Wert in provenance.derived (Regeln in FOOD_DATA_META.derivationRules);\n`
     + `// carbs/sugar sind Aliasfelder von carbsAvailable/sugarsTotal. Namensnennung/Attribution je Quelle: FOOD_DATA_META.sources[].attribution.\n`
-    + `// Kuratierte Felder (Name, Tags, Portionen) sind Entwurf (provenance.status = 'draft'), fachlich nicht geprüft.\n`
+    + `// Kuratierte Felder (Name, Tags, Portionen) vom Auftraggeber freigegeben (Prüfliste D, 15.12.2026): provenance.status = 'released'.\n`
     + `export const FOOD_DATA_META = Object.freeze(${JSON.stringify(meta)});\n`
     + `/** @type {ReadonlyArray<any>} */\nexport const FOOD_RECORDS = Object.freeze([\n${records.map((r) => JSON.stringify(r)).join(',\n')}\n]);\n`;
 }

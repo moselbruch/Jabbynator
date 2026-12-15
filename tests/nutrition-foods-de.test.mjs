@@ -35,7 +35,7 @@ test('N2-F01 BLS-Datensätze: Vertrag, Lizenz, Herkunft je Wert (Quelle, Regel o
     assert.match(f.id, /^fd\.de_[a-z0-9_]+$/);
     assert.match(f.provenance.sourceRecordId, /^[A-Z][0-9A-Z]{6}$/);
     assert.equal(f.provenance.license, BLS.BLS_SOURCE.license);
-    assert.equal(f.provenance.status, 'draft');
+    assert.equal(f.provenance.status, 'released'); assert.equal(f.provenance.reviewerRole, 'owner'); // Prüfliste D, 15.12.
     assert.equal(f.verified, true);
     assert.equal(f.name_source, bx.foods[f.provenance.sourceRecordId].cells.B);
   }

@@ -27,7 +27,7 @@ const ex = (o = {}) => A.buildExclusions({ diet: 'all', foodAllergy: false, ...o
 const byIdx = F.indexFoods([...REAL, ...SIM_FOODS]);
 const planFoods = (plan) => plan.meals.flatMap((m) => m.items.map((i) => byIdx.get(i.foodId)));
 
-test('N1-F01 Datenvertrag + Herkunft auf jedem echten Datensatz (USDA SR28, Entwurf, verifiziert)', () => {
+test('N1-F01 Datenvertrag + Herkunft auf jedem echten Datensatz (USDA SR28, freigegeben, verifiziert)', () => {
   // N2: zusätzlich BLS 4.0 (eigene Tests in tests/nutrition-foods-de.test.mjs); hier die SR28-Datensätze.
   const USDA = REAL.filter((f) => f.provenance.source === 'USDA_SR28');
   assert.equal(USDA.length, 97, `Anzahl ${USDA.length}`);
@@ -37,15 +37,14 @@ test('N1-F01 Datenvertrag + Herkunft auf jedem echten Datensatz (USDA SR28, Entw
     assert.match(f.id, /^fd\./);
     assert.match(f.provenance.sourceRecordId, /^\d{5}$/);
     assert.equal(f.provenance.version, 'SR28');
-    assert.equal(f.provenance.status, 'draft');
+    assert.equal(f.provenance.status, 'released'); assert.equal(f.provenance.reviewedAt, '2026-12-15');
     assert.equal(f.provenance.simulated, false);
     assert.equal(f.verified, true);
     assert.ok(f.provenance.nutrientRecords.kcal.startsWith(f.provenance.sourceRecordId + '/208'), f.id);
     for (const k of F.CORE_NUTRIENTS) assert.ok(f.per100g[k] === null || typeof f.per100g[k] === 'number');
   }
-  // Ohne Freigabe-Ausnahme: kein Datensatz ist produktiv freigegeben.
-  const errs = F.validateFoodDb(REAL);
-  assert.equal(errs.filter((e) => e.endsWith('PROVENANCE_NOT_RELEASED')).length, REAL.length);
+  // Freigegeben (Prüfliste D): ohne Freigabe-Ausnahme gültig.
+  assert.deepEqual(F.validateFoodDb(REAL), []);
 });
 
 test('N1-F02 Stichprobe: Werte wörtlich aus SR28, fehlende Werte bleiben null (nie geraten)', () => {
@@ -70,10 +69,12 @@ test('N1-F03 Generator --check: aktuell; Drift in Quelle oder Ausgabe wird erkan
 });
 
 test('N1-F04 usableFoods: Entwurf/Sim nur im Testbetrieb; Sim-Lebensmittel außerhalb abgelehnt', () => {
-  const prod = F.usableFoods([...REAL, ...SIM_FOODS]);
+  // Katalog im Entwurf (Zustand vor der Freigabe durch den Auftraggeber, Prüfliste D) bleibt gesperrt.
+  const DRAFT = REAL.map((f) => ({ ...f, provenance: { ...f.provenance, status: 'draft' } }));
+  const prod = F.usableFoods([...DRAFT, ...SIM_FOODS]);
   assert.equal(prod.ok, false); assert.equal(prod.code, 'NO_RELEASED_FOODS');
   assert.ok(prod.rejected.filter((r) => r.code === 'SIMULATED_FOOD_OUTSIDE_TEST_MODE').length === SIM_FOODS.length);
-  const test = F.usableFoods(REAL, { testMode: true });
+  const test = F.usableFoods(DRAFT, { testMode: true });
   // N2: Tempeh (SR28 ohne Ballaststoffwert) → verfügbare KH unbekannt → nicht planbar.
   assert.equal(test.code, 'OK_DRAFT_TEST_ONLY'); assert.equal(test.foods.length, REAL.length - 1);
   assert.deepEqual(test.rejected, [{ id: 'fd.tempeh', code: 'CARBS_AVAILABLE_UNKNOWN' }]);
@@ -81,12 +82,14 @@ test('N1-F04 usableFoods: Entwurf/Sim nur im Testbetrieb; Sim-Lebensmittel auße
   // Echtes Lebensmittel mit sim-Flag bzw. sim-ID ohne Flag → ungültig.
   const fake = { ...REAL[0], id: 'sim.fake' };
   assert.ok(F.validateFoodRecord(fake, { allowDraft: true, allowSimulated: true }).some((e) => e.endsWith('SIMULATED_ID_MISMATCH')));
-  // Freigegebener (künftiger) Datensatz wäre produktiv nutzbar.
-  const rel = { ...REAL[0], provenance: { ...REAL[0].provenance, status: 'released' } };
-  assert.equal(F.usableFoods([rel]).code, 'OK');
-  // Planung ohne Testbetrieb: keine freigegebenen Daten → kein Plan.
-  const p = M.planDay(T(), REAL, ex());
+  // Freigegebener Katalog (Prüfliste D) ist produktiv nutzbar; Sim-Lebensmittel bleiben auch dann draußen.
+  const live = F.usableFoods([...REAL, ...SIM_FOODS]);
+  assert.equal(live.code, 'OK'); assert.equal(live.foods.length, REAL.length - 1);
+  assert.ok(live.rejected.filter((r) => r.code === 'SIMULATED_FOOD_OUTSIDE_TEST_MODE').length === SIM_FOODS.length);
+  // Planung ohne Testbetrieb: Entwurf → kein Plan; freigegeben → Plan.
+  const p = M.planDay(T(), DRAFT, ex());
   assert.equal(p.ok, false); assert.equal(p.code, 'NO_RELEASED_FOODS'); assert.equal(p.plan, null);
+  assert.equal(M.planDay(T(), REAL, ex()).ok, true);
 });
 
 test('N1-A01 Freitext mit Allergie sperrt immer (Muster identisch zu nutrition-rules.js)', () => {
@@ -225,7 +228,7 @@ test('N1-P05 Woche: 7 Tage, Abwechslung über Tage', () => {
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => (i % 2 ? T3 : T()));
   const w = M.planWeek(days, REAL, ex(), { testMode: true });
   assert.equal(w.ok, true, JSON.stringify(w.failures));
-  assert.equal(w.days.length, 7); assert.equal(w.code, 'OK_DRAFT_TEST_ONLY');
+  assert.equal(w.days.length, 7); assert.equal(w.code, 'OK');
   assert.ok(w.variety.distinctFoods >= 30, String(w.variety.distinctFoods));
   assert.notDeepEqual(w.days[0].foodIds, w.days[2].foodIds);
 });
@@ -262,7 +265,9 @@ test('N1-R02 Rezeptprüfung: unbekannt, unplausibel, ausgeschlossen, Sim außerh
   const allergic = M.validateRecipe({ ingredients: [{ foodId: 'fd.almonds', grams: 30 }] }, REAL, ex({ foodAllergy: true, allergens: ['nuts'] }), { testMode: true });
   assert.equal(allergic.code, 'INGREDIENT_EXCLUDED'); assert.ok(allergic.errors[0].detail.includes('ALLERGEN:nuts'));
   assert.equal(M.validateRecipe({ ingredients: [{ foodId: 'sim.apple_like', grams: 100 }] }, SIM_FOODS, ex()).code, 'SIMULATED_FOOD_OUTSIDE_TEST_MODE');
-  assert.equal(M.validateRecipe({ ingredients: [{ foodId: 'fd.oats_dry', grams: 50 }] }, REAL, ex()).code, 'INGREDIENT_NOT_RELEASED');
+  const DRAFT = REAL.map((f) => ({ ...f, provenance: { ...f.provenance, status: 'draft' } }));
+  assert.equal(M.validateRecipe({ ingredients: [{ foodId: 'fd.oats_dry', grams: 50 }] }, DRAFT, ex()).code, 'INGREDIENT_NOT_RELEASED');
+  assert.equal(M.validateRecipe({ ingredients: [{ foodId: 'fd.oats_dry', grams: 50 }] }, REAL, ex()).code, 'OK');
   assert.equal(M.validateRecipe({ ingredients: [{ foodId: 'fd.oats_dry', grams: 50 }] }, REAL, A.buildExclusions({ diet: 'all', foodAllergy: false, freeText: 'Allergie' }), { testMode: true }).code, 'EXCLUSIONS_BLOCKED');
   assert.equal(M.validateRecipe({ ingredients: [] }, REAL, ex(), { testMode: true }).code, 'RECIPE_INVALID');
 });
