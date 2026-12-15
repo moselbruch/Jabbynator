@@ -1,0 +1,44 @@
+# AZM Release 2.0 – Stufe B (Produktiv). Läuft NUR, wenn release/ops/request.json auf dem Release-Branch geändert wird.
+# Zielprojekt fest: cfhonrfvwswotgcniots (Abbruch bei jedem anderen Wert). Token nur als Repo-Secret SUPABASE_ACCESS_TOKEN.
+# Log ist öffentlich: Schritte geben nur Strukturdaten/Zahlen aus, nie Tabelleninhalte oder Secrets.
+name: Produktiv-Release (Supabase)
+on:
+  push:
+    branches: [claude/project-thread-x92opv]
+    paths: [release/ops/request.json]
+concurrency: { group: prod-ops, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROD_REF: cfhonrfvwswotgcniots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Auftrag lesen und Ziel prüfen
+        id: req
+        run: |
+          step=$(node -p "require('./release/ops/request.json').step")
+          ref=$(node -p "require('./release/ops/request.json').ref")
+          [ "$ref" = "$PROD_REF" ] || { echo "ABBRUCH: falsches Zielprojekt $ref"; exit 1; }
+          echo "step=$step" >> "$GITHUB_OUTPUT"
+      - name: Datenbank-Schritt
+        if: steps.req.outputs.step != 'functions'
+        run: node scripts/prod-ops.mjs
+      - uses: supabase/setup-cli@v1
+        if: steps.req.outputs.step == 'functions' || steps.req.outputs.step == 'inspect'
+        with: { version: latest }
+      - name: Secrets (nur Namen) anzeigen
+        if: steps.req.outputs.step == 'functions' || steps.req.outputs.step == 'inspect'
+        run: supabase secrets list --project-ref "$PROD_REF" | awk -F'|' 'NR>2 {gsub(/ /,"",$1); if ($1!="") print $1}'
+      - name: Secrets setzen und Functions deployen
+        if: steps.req.outputs.step == 'functions'
+        run: |
+          supabase secrets list --project-ref "$PROD_REF" | grep -q ANTHROPIC_API_KEY || { echo "ABBRUCH: ANTHROPIC_API_KEY fehlt im Produktivprojekt"; exit 1; }
+          supabase secrets set --project-ref "$PROD_REF" --yes AZM_AI_MODEL=claude-sonnet-5-5 AZM_AI_MONTHLY_BUDGET_USD=20 AZM_AI_BUDGET_WARN_RATIO=0.5 AZM_ACCOUNT_DELETE_ENABLED=true
+          for f in analyze-food generate-plan ai-coach push delete-account; do supabase functions deploy "$f" --project-ref "$PROD_REF" --yes; done
+          supabase functions deploy reminders --project-ref "$PROD_REF" --no-verify-jwt --yes
