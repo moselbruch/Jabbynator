@@ -408,10 +408,12 @@ await appScenario(id(17, 'RIR Pflicht: Arbeitssatz abhaken fragt RIR ab (ohne Au
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-dialog="set-rir"]').count(), 0);
   assert.equal((await stored()).active.entries[0].sets[0].done, true);
+  // Wunsch Hussein 15.12.: kein RIR-Dialog mehr – RIR steht direkt im aktuellen Satz; ✓ ohne RIR bestätigt nicht.
   await checks.nth(1).click(); await answer('80'); await answer('10');
-  await page.waitForSelector('[data-dialog="set-rir"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-dialog="set-rir"]').count(), 0, 'kein Dialog');
   assert.equal((await stored()).active.entries[0].sets[1].done, false, 'ohne RIR nicht bestätigt');
-  await sheet.locator('[data-rir="5+"]').click();
+  await page.locator('.set.current [data-code="SET_RIR"] [data-rir="5+"]').click();
   await page.waitForTimeout(200);
   const set = (await stored()).active.entries[0].sets[1];
   assert.deepEqual([set.done, set.rir, set.rirAtLeast], [true, 5, true]);

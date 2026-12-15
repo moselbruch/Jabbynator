@@ -171,7 +171,8 @@ await appScenario('§11 geplanter Start ohne Meldung: geführte Einheit mit Plan
     if (!(await view.locator('.set').count())) await view.locator('.entry-head').first().click();
     assert.deepEqual(await view.locator('.set').nth(0).locator('.sval span').allInnerTexts(), ['60', '10']);
     await view.locator('.set .check').first().click();
-    if (await sheet.locator('[data-rir]').count()) await sheet.locator('[data-rir="2"]').click();
+    await page.waitForTimeout(150);
+    if (await view.locator('.set.current [data-rir="2"]').count()) await view.locator('.set.current [data-rir="2"]').click();
     await page.waitForTimeout(200);
     st = await app();
     const x = st.active.entries[0].sets[0];
