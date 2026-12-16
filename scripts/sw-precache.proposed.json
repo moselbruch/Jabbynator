@@ -1,6 +1,6 @@
 {
-  "note": "AKTIV: sw.js ist der erzeugte Release-Service-Worker (VERSION jabby-v89).",
-  "currentVersion": "jabby-v89",
+  "note": "AKTIV: sw.js ist der erzeugte Release-Service-Worker (VERSION jabby-v92).",
+  "currentVersion": "jabby-v92",
   "files": [
     "./",
     "index.html",
