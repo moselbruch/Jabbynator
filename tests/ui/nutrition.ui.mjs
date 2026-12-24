@@ -105,9 +105,21 @@ await scenario('KI-Ernährungsplan: Bestätigung, berechnete statt eigener Ziele
   assert.equal(b.safety.confirmed, true);
   assert.deepEqual(b.profile, { ...PROF, bariatricPhase: null });
   assert.deepEqual(b.targets, calc, 'nur berechnete Werte (Übergang), nicht die eigenen 1.500 kcal');
+  assert.equal('dayTarget' in b, false, 'eigene Werte gehen nicht als Tagesziel an den Server');
   assert.equal('sleeve' in b, false);
   const saved = await page.evaluate(() => window.S.state.mealPlanAnswers);
   assert.equal('confirmed' in saved, false, 'Bestätigung wird nicht gespeichert');
+});
+
+await scenario('KI-Ernährungsplan: berechnetes Tagesziel des Essen-Tabs geht als dayTarget mit (ein Tagesziel)', (p) => { window.fresh({ profile: p, targets: { kcal: 2620, protein: 192, carbs: 255, fat: 90, source: 'calc', rules: 1 } }); window.M.runWizard(); }, { ...PROF, safety: NONE }, async ({ page, sheet, tap, tapStart, requests }) => {
+  await tap('Ja, stimmt');
+  await tapStart('Nein');
+  await tapStart('Ich esse alles'); await tapStart('4 Mahlzeiten'); await tapStart('Normal');
+  assert.match(await sheetText(sheet), /Tagesziel: 2\.620 kcal/);
+  await tapStart('Plan erstellen');
+  await page.waitForFunction(() => window.__requests.length === 1);
+  const [b] = await requests();
+  assert.deepEqual(b.dayTarget, { kcal: 2620, protein: 192, carbs: 255, fat: 90 });
 });
 
 await scenario('KI-Ernährungsplan: Schlauchmagen ohne OP-Phase → Rückfrage, keine Anfrage', (p) => { window.fresh({ profile: p }); window.M.runWizard(); }, { ...PROF, safety: { ...NONE, bariatric: true } }, async ({ sheet, tap, requests }) => {

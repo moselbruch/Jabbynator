@@ -168,7 +168,9 @@ await appScenario(id(6, 'Plan: Positivkontrolle – vollständiges Profil („ne
     await wizardToEnd(page); await tap(page, 'Plan erstellen'); await page.waitForTimeout(300);
     assert.deepEqual(await calls(page), ['generate-plan']);
     const b = JSON.parse((await bodies(page))[0]);
-    assert.deepEqual(Object.keys(b).sort(), ['diet', 'effort', 'extra', 'foodAllergy', 'kind', 'meals', 'profile', 'safety', 'targets', 'version'].sort());
+    // AZM 2.0.4: dayTarget = Tagesziel des Essen-Tabs (nur kcal und Makros, keine Profil- oder Gesundheitsdaten).
+    assert.deepEqual(Object.keys(b).sort(), ['dayTarget', 'diet', 'effort', 'extra', 'foodAllergy', 'kind', 'meals', 'profile', 'safety', 'targets', 'version'].sort());
+    assert.deepEqual(Object.keys(b.dayTarget).sort(), ['carbs', 'fat', 'kcal', 'protein']);
     assert.equal('check' in b, false);
     await noLeak(page);
   }, ON);
