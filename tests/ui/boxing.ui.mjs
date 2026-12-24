@@ -38,6 +38,10 @@ await appScenario('[BOX-UI-01] Erstes Boxtraining: Fragen einzeln, Uhr, Pause, W
     assert.equal(await sheet.locator('[data-box-program] .sel').getAttribute('data-value'), 'cond', 'HIIT ohne Sicherheitsprofil gesperrt');
     await sheet.locator('[data-value="begin"]').click();
     await shot(page, 'setup');
+    await sheet.locator('[data-action="box-tech"]').click();
+    await sheet.locator('[data-tech="cross"] summary').click();
+    assert.match(await sheet.locator('[data-tech="cross"] ol').innerText(), /Ferse dreht/); await shot(page, 'tech');
+    await sheet.locator('[data-action="box-tech-back"]').click();
     await sheet.locator('[data-action="box-start"]').click();
     await page.clock.runFor(300);
     assert.equal(await phase(page), 'ready');
@@ -54,11 +58,12 @@ await appScenario('[BOX-UI-01] Erstes Boxtraining: Fragen einzeln, Uhr, Pause, W
     await page.clock.runFor(60000);
     assert.equal(await view.locator('[data-code="BOX_TIME"]').innerText(), t0, 'Pause hält die Uhr an');
     assert.ok((await stored()).active.pausedAt);
+    await view.locator('[data-action="box-tech"]').click(); await sheet.locator('[data-code="BOX_TECH"]').waitFor(); await sheet.getByRole('button', { name: 'Schließen' }).click();
     await view.locator('[data-action="box-resume"]').click();
     await page.clock.runFor(1000); assert.match(await view.locator('[data-code="BOX_TIME"]').innerText(), /^[23]$/);
     await page.clock.runFor(4000); assert.match(await view.locator('[data-code="BOX_TIME"]').innerText(), /^1:/);
     // Runde 1 zu Ende, Pause, Runde 2
-    await page.clock.runFor(100000); assert.equal(await phase(page), 'rest'); await shot(page, 'rest');
+    await page.clock.runFor(100000); assert.equal(await phase(page), 'rest'); assert.equal(await view.locator('[data-code="BOX_TIP"]').count(), 1); await shot(page, 'rest');
     await page.clock.runFor(45000); assert.equal(await phase(page), 'round');
     // Neuladen: angehalten, nichts verloren
     await reload(); await page.clock.runFor(500);

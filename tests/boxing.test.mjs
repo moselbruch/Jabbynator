@@ -91,3 +91,18 @@ test('BOX-08 Belastung: Sandsackrunden wirken 48 h, wenig Schattenboxen 24 h, Be
   assert.equal(B.recentArmSets([{ end: now - H, entries: [{ exId: 'x', sets }] }], () => ['shoulders'], now), 8);
   assert.equal(B.recentArmSets([{ end: now - H, entries: [{ exId: 'x', sets }] }], () => ['quads'], now), 0);
 });
+
+test('BOX-10 Jeder Schlag in den Ansagen hat eine Erklärung; Pausentipp passt zur nächsten Schlagrunde', () => {
+  for (const line of Object.values(B.COMBOS).flat()) for (const part of line.split(' – ')) {
+    const rest = B.techIn([part]).reduce((x, t) => x.replace(t.match, ''), part).trim();
+    assert.equal(rest, '', `ohne Erklärung: ${part}`);
+  }
+  for (const t of B.TECH) assert.ok(t.steps.length >= 3 && t.miss && t.short);
+  const { phases } = B.buildPlan({ gear: ['bag', 'gloves', 'rope'], level: 'some', program: 'cond' });
+  phases.forEach((p, i) => {
+    if (p.k !== 'rest') return;
+    const next = phases[i + 1]; const tip = B.restTip(next);
+    if (next.src === 'rope' || next.src === 'moves') assert.equal(tip, null);
+    else assert.ok(next.lines.some((l) => l.includes(B.TECH.find((t) => t.name === tip.name).match)));
+  });
+});
