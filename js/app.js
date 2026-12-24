@@ -1346,7 +1346,7 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
         // P1: neue Datenbank-Übungen nur manuell wählbar, deutlich als fachlich ungeprüft gekennzeichnet; nie automatisch.
         subs.replaceChildren();
         const rows = EXDB.exercises().filter((x) => !x.legacy.azmNr && x.provenance.status !== 'deprecated').map((x) => h('button', { class: 'list-row plain left pick-row', 'data-exercise-id': x.exerciseId, onclick: () => pickDb(x, close) },
-          x.media.mediaId ? thumb(x.media.mediaId.slice(4)) : h('span', { class: 'pick-thumb none' }, '•'),
+          x.media.mediaId ? thumb(x.media.mediaId.slice(4)) : D.dbMedia(x) ? h('img', { class: 'pick-thumb', src: D.demoSrc(D.dbMedia(x)), loading: 'lazy', alt: '' }) : h('span', { class: 'pick-thumb none' }, '•'),
           h('span', { class: 'grow' }, h('div', {}, x.names.de), h('div', { class: 'small muted' }, `${DB_CAT[x.category] || x.category} · Entwurf, fachlich ungeprüft`))));
         list.replaceChildren(h('p', { class: 'small muted', 'data-code': 'EXDB_UNREVIEWED' }, 'Diese Übungen sind neu und noch nicht fachlich geprüft. AZM schlägt sie nicht automatisch vor.'), ...rows);
         return;

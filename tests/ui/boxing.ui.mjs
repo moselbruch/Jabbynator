@@ -41,6 +41,8 @@ await appScenario('[BOX-UI-01] Erstes Boxtraining: Fragen einzeln, Uhr, Pause, W
     await sheet.locator('[data-action="box-tech"]').click();
     await sheet.locator('[data-tech="cross"] summary').click();
     assert.match(await sheet.locator('[data-tech="cross"] ol').innerText(), /Ferse dreht/); await shot(page, 'tech');
+    assert.equal(await sheet.locator('.box-tech summary [data-art] svg').count(), 10, 'jede Erklärung mit Piktogramm');
+    assert.ok(await sheet.locator('[data-tech="cross"] .box-tech-body [data-art="cross"] svg').isVisible(), 'großes Bild in der geöffneten Erklärung');
     await sheet.locator('[data-action="box-tech-back"]').click();
     await sheet.locator('[data-action="box-start"]').click();
     await page.clock.runFor(300);
@@ -64,6 +66,7 @@ await appScenario('[BOX-UI-01] Erstes Boxtraining: Fragen einzeln, Uhr, Pause, W
     await page.clock.runFor(4000); assert.match(await view.locator('[data-code="BOX_TIME"]').innerText(), /^1:/);
     // Runde 1 zu Ende, Pause, Runde 2
     await page.clock.runFor(100000); assert.equal(await phase(page), 'rest'); assert.equal(await view.locator('[data-code="BOX_TIP"]').count(), 1); await shot(page, 'rest');
+    assert.equal(await view.locator('[data-code="BOX_TIP"] [data-art] svg').count(), 1, 'Pausentipp mit Piktogramm');
     await page.clock.runFor(45000); assert.equal(await phase(page), 'round');
     // Neuladen: angehalten, nichts verloren
     await reload(); await page.clock.runFor(500);

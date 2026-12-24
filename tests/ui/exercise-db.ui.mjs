@@ -49,7 +49,7 @@ await appScenario(id(3, 'Schalter aus (Standard): Übungsauswahl ohne neue Entw�
   assert.ok(await sheet.locator('.pick-row').count() > 0);
 });
 
-await appScenario(id(4, 'Schalter an: neue Übungen als „Entwurf, fachlich ungeprüft“; Auswahl legt Übung mit ID ohne fremdes Bild an'), baseState(), '#/', async ({ page, sheet, stored }) => {
+await appScenario(id(4, 'Schalter an: neue Übungen als „Entwurf, fachlich ungeprüft“; Auswahl legt Übung mit ID an, Bild nur die passende Variante (kein Langhantel-Bild)'), baseState(), '#/', async ({ page, sheet, stored }) => {
   await openPicker(page);
   await sheet.locator('[data-code="EXDB_GROUP"]').click();
   assert.equal(await sheet.locator('[data-code="EXDB_UNREVIEWED"]').count(), 1);
@@ -62,7 +62,37 @@ await appScenario(id(4, 'Schalter an: neue Übungen als „Entwurf, fachlich ung
   assert.ok(e); assert.equal(e.name, 'Kniebeugen Körpergewicht'); assert.equal(e.demo, ''); assert.equal(e.type, 'reps');
   assert.equal(await page.evaluate(() => window.__picked), e.id);
   const d = await page.evaluate(async (x) => (await import('/js/demos.js')).demoId(x), e);
-  assert.equal(d, null, 'kein Bild der Langhantel-Kniebeuge');
+  assert.equal(d, 'Bodyweight_Squat', 'Bild der Kniebeuge ohne Gewicht (exercise-media.js), nicht der Langhantel-Kniebeuge');
+}, ON);
+
+await appScenario(id(13, 'Bilder für neue Datenbank-Übungen: über ID und exakten Namen, roh (keine Alt-Nummer), abschaltbar; ohne Zuordnung kein Bild'), baseState(), '#/', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const D = await import('/js/demos.js');
+    return {
+      byId: D.demoId({ name: 'Mein Rudern', exerciseId: 'warmup_rower_light', demo: '' }),
+      byName: D.demoId({ name: 'Glute Bridge' }),
+      off: D.demoId({ name: 'Dead Bug', exerciseId: 'dead_bug', demo: '', demoOff: true }),
+      unmapped: D.demoId({ name: 'Bird Dog', exerciseId: 'bird_dog', demo: '' }),
+      chosen: D.demoId({ name: 'Dead Bug', exerciseId: 'dead_bug', demo: 'Plank' }),
+      legacy: D.demoId({ name: 'Glute Bridge', demo: 'azm:40' }),
+      src: D.demoSrc('Dead_Bug', 1),
+    };
+  });
+  assert.equal(r.byId, 'Rowing_Stationary', 'nicht azm:70 – sonst gilt die Übung in der Auswahl als Alt-Übung 70');
+  assert.equal(r.byName, 'Butt_Lift_Bridge');
+  assert.equal(r.off, null, 'ausdrücklich abgeschaltet');
+  assert.equal(r.unmapped, null);
+  assert.equal(r.chosen, 'azm:65', 'selbst gewähltes Bild bleibt');
+  assert.equal(r.legacy, 'azm:40', 'gesetztes Bild bleibt');
+  assert.match(r.src, /free-exercise-db\/main\/exercises\/Dead_Bug\/1\.jpg$/);
+});
+
+await appScenario(id(14, 'Übungsauswahl: neue Übung mit zugeordnetem Bild zeigt Vorschaubild, ohne Zuordnung Platzhalter'), baseState(), '#/', async ({ page, sheet }) => {
+  await openPicker(page);
+  await sheet.locator('[data-code="EXDB_GROUP"]').click();
+  assert.equal(await sheet.locator('[data-exercise-id="dead_bug"] img.pick-thumb').count(), 1);
+  assert.match(await sheet.locator('[data-exercise-id="dead_bug"] img.pick-thumb').getAttribute('src'), /Dead_Bug\/0\.jpg$/);
+  assert.equal(await sheet.locator('[data-exercise-id="bird_dog"] .pick-thumb.none').count(), 1);
 }, ON);
 
 await appScenario(id(5, 'Schalter an: Variante mit passendem Bild (Seitheben Kurzhanteln → azm:22); zweite Auswahl nutzt dieselbe Übung'), baseState(), '#/', async ({ page, sheet }) => {
