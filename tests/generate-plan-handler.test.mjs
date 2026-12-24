@@ -141,7 +141,8 @@ test('Ernährungsplan (Version 2, Ziele vom Server) und Kochanleitung: je 1 KI-A
     foodAllergy: false, // ab Phase 3.2 Pflicht
     diet: 'veg', meals: 4, effort: 'quick', extra: 'keine Pilze', targets: { kcal: 2200, protein: 140, carbs: 250, fat: 70 } });
   assert.equal(r.status, 200);
-  assert.match(anthropic.calls[0].messages[0].content, /^Erstelle meinen Ernährungsplan\.\nZielwerte pro Tag: 2320 kcal, 160 g Eiweiß, 258 g Kohlenhydrate, 72 g Fett\n/);
+  // AZM 2.0.4: ohne App-Tagesziel (dayTarget) schätzt der Server mit derselben Formel wie die Ernährungsengine (PAL 1,6).
+  assert.match(anthropic.calls[0].messages[0].content, /^Erstelle meinen Ernährungsplan\.\nZielwerte pro Tag: 2850 kcal, 128 g Eiweiß, 407 g Kohlenhydrate, 79 g Fett\n/);
   assert.equal(anthropic.calls[0].output_config.effort, 'low');
   anthropic.next = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"minutes":10,"tools":[],"steps":["a"],"tips":""}' }] };
   r = await call({ kind: 'recipe', title: 'Omelett', items: [{ name: 'Eier', grams: 120 }, null, 'kaputt'] });

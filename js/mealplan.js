@@ -448,11 +448,22 @@ const EFFORTS = [['quick', 'Schnell', 'max. 15 Minuten, Meal-Prep'], ['normal', 
 const GOAL_LABEL = { gain: 'Muskeln aufbauen', keep: 'Gewicht halten', lose: 'Abnehmen' };
 
 /**
- * Anfrage an generate-plan (kind meal, Version 2): Angaben aus dem Bedarfsrechner. Der Server rechnet die Ziele selbst.
- * targets (in der App geprüft) gehen nur für den Übergang mit, damit eine noch nicht aktualisierte Function keine
- * Standardwerte erfindet; die neue Function ignoriert sie.
+ * Das Tagesziel für den KI-Plan: dasselbe wie im Essen-Tab (F.todayTarget), nur berechnete Ziele mit allen vier Werten.
+ * Eigene Werte (manual) gehen nicht mit; dann rechnet der Server mit der Engine-Formel. null = keins.
  */
-export function buildMealRequest(a, prof, calc = null) {
+export function mealDayTarget() {
+  let t = null; try { t = F.todayTarget(); } catch { return null; }
+  if (!t || t.kind === 'manual') return null;
+  const ok = ['kcal', 'protein', 'carbs', 'fat'].every((k) => typeof t[k] === 'number' && Number.isFinite(t[k]));
+  return ok ? { kcal: t.kcal, protein: t.protein, carbs: t.carbs, fat: t.fat } : null;
+}
+
+/**
+ * Anfrage an generate-plan (kind meal, Version 2): Angaben aus dem Bedarfsrechner für die Sicherheitsprüfung und das
+ * Tagesziel der App (dayTarget, AZM 2.0.4). Der Server prüft dayTarget auf Plausibilität und nutzt es, sonst rechnet er
+ * selbst mit derselben Formel wie die Engine. targets (alte Berechnung) gehen nur für ältere Functions mit; sie werden ignoriert.
+ */
+export function buildMealRequest(a, prof, calc = null, dayTarget = mealDayTarget()) {
   return {
     kind: 'meal', version: 2,
     profile: F.profileOf(prof),
@@ -460,6 +471,7 @@ export function buildMealRequest(a, prof, calc = null) {
     foodAllergy: typeof a.foodAllergy === 'boolean' ? a.foodAllergy : null,
     diet: a.diet ?? null, meals: a.meals ?? null, effort: a.effort ?? null, extra: String(a.extra || '').slice(0, 600),
     ...(calc ? { targets: { ...calc } } : {}),
+    ...(dayTarget ? { dayTarget: { ...dayTarget } } : {}),
   };
 }
 
@@ -538,17 +550,18 @@ export function runWizard() {
         h('span', { class: 'grow' }, h('div', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null)))));
   }
   function extra() {
-    const own = n.targets && n.targets.source !== 'calc' && ['kcal', 'protein', 'carbs', 'fat'].some((k) => n.targets[k] !== calc[k]);
+    const own = !!n.targets && n.targets.source === 'manual';
+    const dayT = mealDayTarget();
     openSheet('Ernährungsplan mit KI', (close) => {
       const ta = h('textarea', { class: 'text-input', rows: 3, maxlength: 600, placeholder: 'z. B. keine Pilze, Laktoseintoleranz, mag gern Reis und Hähnchen' }, a.extra || '');
       return h('div', { class: 'stack' }, header('Abneigungen, Unverträglichkeiten, Lieblingsessen?', 'Optional. Der Plan wird nicht auf Allergene oder Unverträglichkeiten geprüft.'),
         fromWish ? h('p', { class: 'small muted', 'data-code': 'WISH_DISCARDED' }, 'Dein vorheriger Text wurde nicht übernommen. Allergien werden nur über die Allergiefrage erfasst.') : null, ta,
-        // Ein Tagesziel: Mit dem einen Modell zeigt der Assistent dasselbe Tagesziel wie der Essen-Tab (F.todayTarget).
-        // Der Server rechnet den KI-Plan weiterhin selbst aus den geprüften Angaben (generate-plan, Serverregeln).
-        F.engineOn() && F.todayTarget()
-          ? h('p', { class: 'small muted', 'data-code': 'MEAL_DAY_TARGET' }, `Dein Tagesziel heute: ${F.todayTarget().kcal.toLocaleString('de-DE')} kcal. Der Plan wird aus deinen Angaben geschätzt; einzelne Tage können etwas abweichen.`)
-          : h('p', { class: 'small muted' }, `Ziel pro Tag (geschätzt): ${calc.kcal} kcal · ${calc.protein} g Eiweiß · ${calc.carbs} g KH · ${calc.fat} g Fett`),
-        own && !F.engineOn() ? h('p', { class: 'small warn' }, 'Der KI-Plan nutzt die aus deinen Angaben berechneten Werte, nicht deine eigenen Tagesziele.') : null,
+        // Ein Tagesziel: Der KI-Plan nutzt dasselbe Tagesziel wie der Essen-Tab (mealDayTarget → dayTarget; der Server
+        // prüft es auf Plausibilität). Ohne berechnetes Tagesziel schätzt der Server mit derselben Formel wie die Engine.
+        dayT
+          ? h('p', { class: 'small muted', 'data-code': 'MEAL_DAY_TARGET' }, `Der Plan richtet sich nach deinem Tagesziel: ${dayT.kcal.toLocaleString('de-DE')} kcal (wie im Essen-Tab). Alle Werte sind geschätzt.`)
+          : h('p', { class: 'small muted', 'data-code': 'MEAL_SERVER_TARGET' }, 'Der Plan richtet sich nach deinem geschätzten Bedarf aus deinen Angaben.'),
+        own ? h('p', { class: 'small warn' }, 'Der KI-Plan nutzt den aus deinen Angaben geschätzten Bedarf, nicht deine eigenen Tagesziele.') : null,
         h('button', { class: 'btn primary block big', onclick: () => {
           const text = ta.value.trim();
           // Allergien sind keine gewöhnlichen Wünsche und gehen nicht als Freitext an die KI.
@@ -596,6 +609,8 @@ async function generate(a, prof, calc) {
     if (!data || !Array.isArray(data.days)) throw new Error('Die KI hat keinen brauchbaren Plan geliefert. Bitte nochmal versuchen.');
     const p = emptyPlan(String(data.name || 'KI-Ernährungsplan'));
     p.summary = String(data.summary || '');
+    const dt = data.dayTarget;
+    if (dt && typeof dt === 'object' && typeof dt.kcal === 'number') p.dayTarget = { kcal: dt.kcal, protein: dt.protein, carbs: dt.carbs, fat: dt.fat, source: dt.source === 'app' ? 'app' : 'server' };
     for (const d of data.days) {
       const i = S.WEEKDAYS.indexOf(d.weekday);
       if (i < 0) continue;

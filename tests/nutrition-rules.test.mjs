@@ -307,10 +307,11 @@ test('berechnete Ziele: „calc“ nur, wenn sie zu Profil und Regeln passen; so
 });
 
 // ---------- Server: kind "meal" ----------
-test('Server: gültige Anfrage aus der App (buildMealRequest) – Ziele vom Server, keine Körper- oder Gesundheitsdaten an die KI', async () => {
+test('Server: gültige Anfrage aus der App (buildMealRequest) – ohne Tagesziel rechnet der Server (Engine-Formel), keine Körper- oder Gesundheitsdaten an die KI', async () => {
   const prof = { ...adult({ age: 41, height: 172, weight: 104, goal: 'lose' }), safety: { ...NONE, confirmedAt: 1 } };
-  const own = assess(prof).targets;
-  const body = M.buildMealRequest({ diet: 'all', meals: 4, effort: 'quick', extra: 'keine Pilze', foodAllergy: false, confirmed: true }, prof, own);
+  // AZM 2.0.4: ohne App-Tagesziel gilt die Schätzung nach derselben Formel wie die Ernährungsengine (nicht mehr die alte Regel).
+  const own = mod.engineMealTargets(F.profileOf(prof)).targets;
+  const body = M.buildMealRequest({ diet: 'all', meals: 4, effort: 'quick', extra: 'keine Pilze', foodAllergy: false, confirmed: true }, prof, assess(prof).targets, null);
   const r = await call(body);
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(anthropic.calls.length, 1);
