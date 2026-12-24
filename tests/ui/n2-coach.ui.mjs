@@ -136,7 +136,7 @@ await appScenario(id(2, 'Start-Karte → Coach: Heute (Training aus App-Plan ohn
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-goal'), 'muscle_gain');
     // Heute: kein Engine-Plan → App-Plan; Ernährung = Engine-Ziel (alle Tage Ruhetag ohne Trainingsplan).
     const exp = expected();
-    assert.match(await page.locator('[data-n2-today-training]').innerText(), /Brust \(App-Plan\)/);
+    assert.match(await page.locator('[data-n2-today-training]').innerText(), /Brust \(eigener Plan\)/);
     assert.equal(await attr(page, '[data-n2-today-nutrition]', 'data-n2-today-nutrition'), 'rest');
     const txt = await page.locator('[data-n2-today-nutrition]').innerText();
     assert.match(txt, new RegExp(exp.days[0].kcal.toLocaleString('de-DE')));

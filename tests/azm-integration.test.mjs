@@ -149,7 +149,7 @@ test('P7-INT-11 Coach: Erfolg nur bei unveränderter Bindung; erneute Clientprü
   const r = await h.integ.coach('explanation', explainInput, b);
   assert.equal(r.used, true, JSON.stringify(r)); assert.equal(r.requiresEngineRevalidation, false);
   const d = explanationForDisplay({ engineText: ['Last steigt um eine Stufe.'] }, r);
-  assert.equal(d.bindingText, 'Last steigt um eine Stufe.'); assert.ok(d.aiText); assert.match(d.note, /Verbindlich ist der Engine-Text/);
+  assert.equal(d.bindingText, 'Last steigt um eine Stufe.'); assert.ok(d.aiText); assert.match(d.note, /Verbindlich ist der Text von AZM/);
   assert.equal(explanationForDisplay({ engineText: ['A.'] }, { used: false }).aiText, null);
   // Bindung ändert sich während des Aufrufs → verworfen.
   h.server.revision = 4;
