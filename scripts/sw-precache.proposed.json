@@ -39,6 +39,7 @@
     "js/demos.js",
     "js/engine-today.js",
     "js/exercise-db.js",
+    "js/exercise-media.js",
     "js/health-consistency.js",
     "js/insights.js",
     "js/mealplan.js",
@@ -98,7 +99,9 @@
     "js/ui.js",
     "js/vendor/supabase.js"
   ],
-  "addedVsCurrent": [],
+  "addedVsCurrent": [
+    "js/exercise-media.js"
+  ],
   "removedVsCurrent": [],
   "missingImports": []
 }
