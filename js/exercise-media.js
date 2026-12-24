@@ -46,4 +46,4 @@ export const EXDB_EXTERNAL_MEDIA = Object.freeze({
 // warmup_walk_light und walk_outdoor (nur Laufband bzw. Laufen), swim_pool (Schwimm-Einträge ohne Bilder).
 
 /** Bild-ID der Free Exercise DB für eine Datenbank-Übung oder null. @param {string|null|undefined} exerciseId */
-export const externalMediaFor = (exerciseId) => (typeof exerciseId === 'string' && Object.hasOwn(EXDB_EXTERNAL_MEDIA, exerciseId) ? EXDB_EXTERNAL_MEDIA[exerciseId] : null);
+export const externalMediaFor = (exerciseId) => (typeof exerciseId === 'string' && Object.prototype.hasOwnProperty.call(EXDB_EXTERNAL_MEDIA, exerciseId) ? EXDB_EXTERNAL_MEDIA[exerciseId] : null);
