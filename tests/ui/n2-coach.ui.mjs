@@ -134,15 +134,16 @@ await appScenario(id(2, 'Start-Karte → Coach: Heute (Training aus App-Plan ohn
     // Ziel aus gespeicherten Einstellungen (Training: Standardanfrage hypertrophy, Ernährung keep) → konsistent, keine Vorschau.
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-preview'), '0');
     assert.equal(await attr(page, '[data-code="N2_GOAL"]', 'data-goal'), 'muscle_gain');
-    // Heute: kein Engine-Plan → App-Plan; Ernährung = Engine-Ziel (alle Tage Ruhetag ohne Trainingsplan).
-    const exp = expected();
-    assert.match(await page.locator('[data-n2-today-training]').innerText(), /Brust \(App-Plan\)/);
-    assert.equal(await attr(page, '[data-n2-today-nutrition]', 'data-n2-today-nutrition'), 'rest');
+    // Heute: kein Engine-Plan → der EINE Plan ist der eigene Plan (Brust an allen 7 Tagen); Tagesart wie im Essen-Tab aus seinen Trainingstagen.
+    const exp = expected({ training: NE.trainingSummaryFromWeekdays([0, 1, 2, 3, 4, 5, 6]) });
+    assert.match(await page.locator('[data-n2-today-training]').innerText(), /Brust \(eigener Plan\)/);
+    assert.equal(await attr(page, '[data-n2-today-nutrition]', 'data-n2-today-nutrition'), 'training');
     const txt = await page.locator('[data-n2-today-nutrition]').innerText();
     assert.match(txt, new RegExp(exp.days[0].kcal.toLocaleString('de-DE')));
     assert.match(txt, /geschätzt/);
     assert.equal(await attr(page, '[data-n2-checkin]', 'data-n2-checkin'), 'none');
-    assert.equal(await page.locator('[data-code="N2_NO_ENGINE_PLAN"]').count(), 1);
+    assert.equal(await page.locator('[data-code="N2_CUSTOM_PLAN"]').count(), 1);
+    assert.equal(await page.locator('[data-code="N2_NO_ENGINE_PLAN"]').count(), 0);
     await noNetwork(page);
   }, ON());
 
