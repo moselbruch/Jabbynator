@@ -20,6 +20,7 @@ import * as SG from './safety-gate.js';
 import * as SCU from './safety-check-ui.js';
 import * as SPU from './safety-profile-ui.js';
 import { engineToday, sessionLabel } from './engine-today.js';
+import * as HI from './health-import.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -185,7 +186,7 @@ function azmSection(where) {
   if (!azmUiLoading) {
     azmUiLoading = true;
     import('./azm-engine-ui.js').then((m) => { azmUi = m; m.init({ rerender: () => render() }); render(); })
-      .catch(() => { azmUiLoading = false; toast('Trainingsengine konnte nicht geladen werden.'); });
+      .catch(() => { azmUiLoading = false; toast('Der Intelligente Plan konnte nicht geladen werden.'); });
   }
   return null;
 }
@@ -232,12 +233,96 @@ function azmAfterSession(done) {
 }
 
 function render() {
+  takeHealthImport();
   const [, name = '', arg] = location.hash.split('/');
   if (C.enabled && !C.user) return paint(renderAuth(), 'home');
   if (!state.setupDone) return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
   const tab = { '': 'home', coach: 'home', food: 'food', mealplan: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings', ...(P6_PREVIEW ? { 'azm-preview': 'training' } : {}) }[name] || 'home';
   paint(fn(arg), tab);
+  showPendingHealthImport();
+}
+
+// ---------- Apple Health (iOS-Kurzbefehl) ----------
+// Eine Web-App kann Apple Health nicht lesen. Ein Kurzbefehl liest Gewicht/Schritte und öffnet #/import?weight=…&steps=…&date=….
+// Die Adresse wird sofort aus der Leiste entfernt und bis nach der Anmeldung gemerkt. Gespeichert wird nur nach „Speichern“.
+const HI_KEY = 'azm-health-import';
+function takeHealthImport() {
+  if (!/^#\/import(\?|$)/.test(location.hash)) return;
+  try { sessionStorage.setItem(HI_KEY, location.hash.slice(0, 500)); } catch { /* privat: dann eben ohne Merken */ }
+  window.history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+}
+function showPendingHealthImport() {
+  if ((C.enabled && !C.user) || !state.setupDone) return;
+  let raw = null;
+  try { raw = sessionStorage.getItem(HI_KEY); sessionStorage.removeItem(HI_KEY); } catch { /* ohne sessionStorage */ }
+  if (raw) healthImportSheet(HI.parseImport(raw));
+}
+/** Bestätigung vor dem Speichern (nie automatisch). @param {ReturnType<typeof HI.parseImport>} r */
+function healthImportSheet(r) {
+  const date = r.date ? fmtDate(new Date(`${r.date}T12:00`).getTime()) : '–';
+  const oldKg = r.date ? state.bodyweight.find((b) => b.date === r.date) : null;
+  const oldSteps = r.date ? (state.steps || []).find((x) => x.date === r.date) : null;
+  const row = (label, value, note) => h('div', { class: 'list-row' }, h('span', { class: 'grow' }, label, note ? h('div', { class: 'small muted' }, note) : null), h('strong', {}, value));
+  openSheet('Werte aus Apple Health', (close) => h('div', { class: 'stack', 'data-code': 'HEALTH_IMPORT', 'data-ok': r.ok ? '1' : '0' },
+    r.ok ? h('p', { class: 'small muted' }, 'Bitte prüfen. Gespeichert wird erst, wenn du auf „Speichern“ tippst.')
+      : h('div', { class: 'warnbox small', 'data-code': 'HEALTH_IMPORT_INVALID' }, h('div', {}, 'Diese Werte können nicht übernommen werden. Es wurde nichts gespeichert.'),
+        HI.errorTexts(r.errors).map((t) => h('div', {}, `• ${t}`))),
+    r.date ? row('Datum', date) : null,
+    r.kg !== null ? row('Körpergewicht', `${fmtKg(r.kg)} kg`, oldKg && oldKg.kg !== r.kg ? `ersetzt ${fmtKg(oldKg.kg)} kg` : null) : null,
+    r.steps !== null ? row('Schritte', r.steps.toLocaleString('de-DE'), oldSteps && oldSteps.n !== r.steps ? `ersetzt ${oldSteps.n.toLocaleString('de-DE')}` : null) : null,
+    r.ignored.length ? h('p', { class: 'small muted' }, `Nicht übernommen (unbekannt): ${r.ignored.slice(0, 5).join(', ')}`) : null,
+    r.ok ? h('button', { class: 'btn primary block', 'data-action': 'health-import-save', onclick: () => {
+      close();
+      const done = HI.applyImport(state, { date: /** @type {string} */ (r.date), kg: r.kg, steps: r.steps });
+      save(); render();
+      toast(done.kg && done.steps ? 'Gewicht und Schritte gespeichert' : done.kg ? 'Gewicht gespeichert' : 'Schritte gespeichert');
+    } }, 'Speichern') : null,
+    h('button', { class: 'btn block', 'data-action': 'health-import-cancel', onclick: close }, r.ok ? 'Verwerfen' : 'Schließen')));
+}
+/** Profil: Anleitung für den Kurzbefehl (eingeklappt in einem Sheet). */
+function healthCard() {
+  return h('div', { class: 'card stack', 'data-code': 'HEALTH_CARD' },
+    h('h2', {}, '❤️ Apple Health verbinden'),
+    h('p', { class: 'small muted' }, 'Gewicht und Schritte aus Apple Health mit einem Kurzbefehl übertragen. Du bestätigst jedes Mal, bevor etwas gespeichert wird.'),
+    h('button', { class: 'btn block', 'data-action': 'health-guide', onclick: healthGuide }, 'Anleitung anzeigen'));
+}
+function healthGuide() {
+  const tpl = HI.urlTemplate();
+  const steps = [
+    'Öffne die App „Kurzbefehle“ auf dem iPhone und tippe oben rechts auf „+“. Name: „AZM Gewicht“.',
+    'Aktion „Health-Samples suchen“ hinzufügen: Typ „Gewicht“, sortiert nach „Startdatum“, „Neueste zuerst“, Limit 1.',
+    'Aktion „Details von Health-Samples abrufen“ → „Wert“. Das ist dein Gewicht in kg.',
+    'Optional für Schritte: noch einmal „Health-Samples suchen“ mit Typ „Schritte“, Startdatum „Heute“, gruppiert nach „Tag“, dann „Details abrufen“ → „Wert“.',
+    'Aktion „Datum formatieren“: „Aktuelles Datum“, Format „Eigenes“: yyyy-MM-dd.',
+    'Aktion „URL“ hinzufügen und die Adresse unten einfügen. Ersetze [Gewicht], [Schritte] und [Datum] durch die Variablen aus den Schritten davor (antippen und auswählen). Ohne Schritte lässt du „&steps=[Schritte]“ einfach weg.',
+    'Aktion „URLs öffnen“ hinzufügen. Fertig – Kurzbefehl starten. AZM öffnet sich und zeigt die Werte zum Bestätigen.',
+  ];
+  const input = h('input', { class: 'text-input', type: 'text', readonly: 'readonly', value: tpl, 'data-code': 'HEALTH_URL', onclick: (/** @type {any} */ e) => e.target.select() });
+  openSheet('Apple Health verbinden', h('div', { class: 'stack', 'data-code': 'HEALTH_GUIDE' },
+    h('p', { class: 'small' }, 'AZM kann Apple Health nicht direkt lesen. Ein Kurzbefehl auf deinem iPhone holt die Werte und schickt sie an AZM. So geht’s:'),
+    h('ol', { class: 'small stack', style: 'padding-left:20px;margin:0' }, steps.map((t) => h('li', {}, t))),
+    h('div', { class: 'group-label' }, 'Adresse für die Aktion „URL“'),
+    input,
+    h('button', { class: 'btn primary block', 'data-action': 'health-copy', onclick: async () => {
+      try { await navigator.clipboard.writeText(tpl); toast('Adresse kopiert'); } catch { input.select(); toast('Bitte die markierte Adresse kopieren'); }
+    } }, 'Adresse kopieren'),
+    h('p', { class: 'small muted' }, 'Der Kurzbefehl öffnet AZM im Browser. Melde dich dort einmal mit deinem Konto an, dann siehst du die Werte auch in der App auf dem Home-Bildschirm. Tipp: Unter „Automation“ kannst du den Kurzbefehl z. B. jeden Morgen starten lassen – speichern musst du trotzdem selbst.'),
+    h('p', { class: 'small muted' }, 'Gewicht siehst du unter Fortschritt › Körpergewicht, Schritte unter Fortschritt › Schritte.')));
+}
+/** Fortschritt: Schritte (nur wenn welche übertragen wurden). */
+function stepsProgress() {
+  const list = (state.steps || []).filter((x) => x && typeof x.date === 'string' && Number.isInteger(x.n));
+  if (!list.length) return null;
+  const last = list[list.length - 1];
+  const since = new Date(); since.setHours(0, 0, 0, 0); since.setDate(since.getDate() - 6);
+  const week = list.filter((x) => new Date(`${x.date}T12:00`) >= since);
+  const avg = week.length ? Math.round(week.reduce((a, x) => a + x.n, 0) / week.length) : null;
+  const pts = list.slice(-30).map((x) => ({ x: new Date(`${x.date}T12:00`).getTime(), y: x.n }));
+  return h('div', { class: 'card stack', 'data-code': 'STEPS_CARD' },
+    h('div', { class: 'row between' }, h('h2', {}, '👣 Schritte'), h('span', { class: 'small muted' }, 'aus Apple Health')),
+    h('p', { class: 'small' }, `${fmtDate(new Date(`${last.date}T12:00`).getTime())}: ${last.n.toLocaleString('de-DE')} Schritte${avg !== null && week.length > 1 ? ` · Schnitt 7 Tage: ${avg.toLocaleString('de-DE')}` : ''}`),
+    pts.length > 1 ? lineChart(pts, { unit: '' }) : null);
 }
 
 function paint(node, tab) {
@@ -358,7 +443,7 @@ function renderSetup() {
       h('h2', {}, 'Wie willst du starten?'),
       AZM_ENGINE_UI ? h('button', { class: 'btn primary block', 'data-action': 'setup-engine', onclick: () => { begin(); sessionStorage.setItem('azm-open-wizard', '1'); go('#/training'); } }, 'Plan für mich erstellen (empfohlen)') : null,
       AZM_ENGINE_UI ? h('p', { class: 'small muted' }, 'Ein paar kurze Fragen nacheinander (Tage, Dauer, Ort, Erfahrung, Ausdauer). Danach steht dein Plan im Training bereit.') : null,
-      h('button', { class: `btn ${AZM_ENGINE_UI ? '' : 'primary '}block`, 'data-action': 'setup-template', onclick: () => { S.applyTemplate({ plan: true, supps: false }); go('#/'); } }, 'Vorlage „5er-Split, 5 Tage“ übernehmen'),
+      h('button', { class: `btn ${AZM_ENGINE_UI ? '' : 'primary '}block`, 'data-action': 'setup-template', onclick: () => { S.applyTemplate({ plan: true, supps: false }); go('#/'); } }, '„5er-Split (Vorlage)“ übernehmen'),
       h('button', { class: 'btn block', 'data-action': 'setup-blank', onclick: () => { S.startBlank(); go('#/plan'); } }, 'Eigenen Plan zusammenstellen'),
       !AZM_ENGINE_UI && AI.canUse() ? h('button', { class: 'btn block', onclick: () => AI.runPlanWizard() }, '✨ Plan von der KI erstellen lassen') : null),
     installHint());
@@ -381,6 +466,7 @@ function installHint() {
 }
 
 // ---------------- Heute ----------------
+let homeMore = false;
 function renderHome() {
   const plan = S.todayPlan();
   const page = h('div', { class: 'page' });
@@ -402,6 +488,15 @@ function renderHome() {
   const put = (el) => head.append(el);
   const ep = AZM_ENGINE_UI ? engineToday(state.azmEngine, S.weekdayIndex()) : null;
   const homeNotice = SG.currentNotice(state);
+  const todayExtras = S.extrasFor(new Date());
+  // Ruhetag mit eingeplantem Extra (z. B. Boxen): das Extra steht oben in der Heute-Karte statt „Ruhetag“.
+  let heroExtra = null;
+  const extraHero = (k) => {
+    const x = todayExtras[0];
+    heroExtra = x;
+    put(hero(k, extraLabel(x), x.t === 'box' ? 'Runden-Timer mit Ansage' : 'Heute extra eingeplant', 'Los geht\'s', fresh(() => startExtra(new Date(), x)),
+      link('Extra oder Cardio', chooseDay)));
+  };
   if (homeNotice) {
     // P0.1b.3: ab S3 keine Trainingsaufforderung auf der Startseite.
     put(hero('Sicherheitshinweis', homeNotice.title, null, 'Hinweis ansehen', () => SG.showSafety(homeNotice, null,
@@ -413,16 +508,19 @@ function renderHome() {
     // Engine ordnet sie danach der Einheit zu. Der App-Wochenplan bleibt als Vorlage unter „Extra oder Cardio“.
     const nextTxt = ep.next ? `Als Nächstes: ${S.WEEKDAYS[ep.nextWeekday]} – ${sessionLabel(ep.next)}` : null;
     const rec = (/** @type {any} */ s) => fresh(() => startEngine(s));
-    const info = (/** @type {any} */ s) => { const m = ep.minutes(s); const n = Array.isArray(s.exercises) ? s.exercises.length : 0; return `${n} Übungen${m ? ` · ca. ${m} Min` : ''}`; };
+    const info = (/** @type {any} */ s) => { const m = ep.minutes(s); const n = Array.isArray(s.exercises) ? s.exercises.length : 0; return `${n} ${n === 1 ? 'Übung' : 'Übungen'}${m ? ` · ca. ${m} Min` : ''}`; };
     if (plan.doneToday) put(hero('Heute · erledigt ✓', plan.doneToday.dayName, nextTxt, 'Extra', chooseDay));
     else if (ep.today) put(hero(`Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, sessionLabel(ep.today), info(ep.today), 'Los geht\'s', rec(ep.today),
       link('Plan ansehen', () => go('#/training')), link('Extra oder Cardio', chooseDay)));
+    else if (todayExtras.length) extraHero('Heute · Ruhetag mit Extra');
     else put(hero('Heute · Ruhetag', 'Ruhetag 😴', nextTxt, ep.next ? 'Trainieren' : 'Extra', ep.next ? rec(ep.next) : chooseDay,
       ep.next && link('Extra oder Cardio', chooseDay)));
   } else if (plan.doneToday) {
     put(hero('Heute · erledigt ✓', plan.doneToday.dayName,
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
       'Extra', chooseDay));
+  } else if (plan.restToday && todayExtras.length && !plan.moved) {
+    extraHero('Heute · Ruhetag mit Extra');
   } else if (plan.restToday) {
     put(hero(plan.moved ? 'Heute · verschoben' : 'Heute · Ruhetag', 'Ruhetag 😴',
       plan.next ? `Als Nächstes: ${S.WEEKDAYS[plan.nextWeekday]} – ${plan.next.name}` : null,
@@ -432,35 +530,36 @@ function renderHome() {
   } else if (plan.today) {
     const n = plan.today.items.length;
     put(hero(plan.moved ? 'Heute · verschoben' : `Heute · ${S.WEEKDAYS[S.weekdayIndex()]}`, plan.today.name,
-      `${n} Übungen · ca. ${mins(plan.today)} Min`, 'Los geht\'s', fresh(() => withCheckin(() => start(plan.today.id))),
+      `${n} ${n === 1 ? 'Übung' : 'Übungen'} · ca. ${mins(plan.today)} Min`, 'Los geht\'s', fresh(() => withCheckin(() => start(plan.today.id))),
       link('Verschieben', () => moveDialog(new Date())), link('Extra oder Cardio', chooseDay)));
   } else {
     put(hero('Heute', 'Noch kein Plan', 'Dein Plan hat noch keine Trainingstage.', 'Plan', () => go('#/plan')));
   }
 
+  // „Heute“ auf einen Blick: Essen (übrig vs. Ziel, Eiweiß) und EIN Tipp mit kurzem Grund; darunter Woche/Serie/Wasser.
+  page.append(todayCard(!state.active && !homeNotice));
   page.append(ringsCard());
-  // Eine begründete Empfehlung (Essen) direkt unter den Kacheln; Details im Essen-Tab.
-  if (!state.active && !homeNotice) {
-    let mh = null; try { mh = F.mealHint ? F.mealHint() : null; } catch (e) { console.error(e); }
-    if (mh && mh.text) page.append(h('button', { class: 'card stack left coach-line', 'data-code': 'HOME_HINT', onclick: () => go('#/food') },
-      h('div', {}, '💡 ', mh.text), mh.reason ? h('div', { class: 'small muted' }, mh.reason) : null));
-  }
   if (!state.active) page.append(coachSection('home') || '');
   // Coach-Karten (js/azm-coach-cards.js): verpasste Einheit nachholen, Wochenrückblick – nur mit AZM_COACH_UI, nach Bestätigung.
   page.append(cc()?.missedSessionCard({ start: (id) => withCheckin(() => start(id)), rerender: render }) || '', cc()?.weeklyReviewCard({ rerender: render }) || '');
   if (!state.active) page.append(azmSection('home') || '');
-  const todayExtras = S.extrasFor(new Date());
-  if (todayExtras.length && !state.active && !homeNotice) {
+  const extras = todayExtras.filter((x) => x !== heroExtra);
+  if (extras.length && !state.active && !homeNotice) {
     page.append(h('div', { class: 'card stack' }, h('div', { class: 'muted small' }, 'Heute extra eingeplant'),
-      todayExtras.map((x) => h('button', { class: 'btn block left', onclick: fresh(() => startExtra(new Date(), x)) },
+      extras.map((x) => h('button', { class: 'btn block left', onclick: fresh(() => startExtra(new Date(), x)) },
         h('span', { class: 'grow' }, extraLabel(x)), h('span', {}, 'Start ›')))));
   }
   page.append(onboardingCard() || '');
   if (!state.active) page.append(CO.deloadCard() || '');
-  page.append(CO.homeMonth() || '');
   page.append(I.homeReview() || '');
-  page.append(B.homeCard() || '');
-  page.append(suppToday());
+  if (state.supps.some((x) => S.suppDue(x))) page.append(suppToday());
+  // Weniger auf einmal: Monatsrückblick, Buddy und eine leere Supplement-Karte stehen unter „Mehr anzeigen“.
+  const more = [CO.homeMonth(), B.homeCard(), state.supps.some((x) => S.suppDue(x)) ? null : suppToday()].filter(Boolean);
+  if (more.length) {
+    page.append(h('button', { class: 'btn ghost block', 'data-action': 'home-more', 'aria-expanded': homeMore ? 'true' : 'false', onclick: () => { homeMore = !homeMore; render(); } },
+      homeMore ? 'Weniger Karten' : `Weitere Karten (${more.length})`));
+    if (homeMore) more.forEach((c) => page.append(c));
+  }
   // Körpergewicht nicht mehr auf der Startseite (Wunsch Auftraggeber 15.12.); Eintragen unter Fortschritt › Körpergewicht.
   const hint = installHint(); if (hint) page.append(hint);
   const rest = h('div', { class: 'home-rest' });
@@ -469,11 +568,9 @@ function renderHome() {
   return page;
 }
 
-// ---------- Ringe: Woche, Kalorien, Eiweiß, Wasser ----------
-function ringsCard() {
-  const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - S.weekdayIndex(mon));
-  const done = new Set(state.sessions.filter((s) => s.start >= mon.getTime()).map((s) => dayKey(s.start))).size;
-  const goal = B.weekGoal() || 1;
+// ---------- Heute: Essen auf einen Blick + ein Tipp ----------
+/** Heute Gegessenes (Tagebuch + abgehakte Supplemente mit Nährwerten). */
+function eatenToday() {
   const n = F.N();
   const k = dayKey();
   const sum = { kcal: 0, protein: 0 };
@@ -483,23 +580,53 @@ function ringsCard() {
     sum.kcal += t.kcal; sum.protein += t.protein;
   }
   for (const sp of state.supps) if (S.suppDone(sp.id)) { const m = F.suppMacroValues(sp); if (m) { sum.kcal += m.kcal || 0; sum.protein += m.protein || 0; } }
-  const t = n.targets;
-  // Ein Kalorienziel (15.12.): Start zeigt gegessen/Ziel aus demselben Modell wie der Essen-Tab.
+  return sum;
+}
+/** Ein Tipp mit kurzem Grund – aus vorhandenen Ausgaben (Essen-Coach), keine neuen Gesundheitsaussagen. */
+function homeTip(tt, sum) {
+  let mh = null; try { mh = F.mealHint ? F.mealHint() : null; } catch (e) { console.error(e); }
+  if (mh && mh.text) return { text: mh.text, reason: mh.reason || null, code: 'HOME_HINT' };
+  if (tt && tt.protein && sum.protein < tt.protein) return { text: `Noch ${Math.round(tt.protein - sum.protein)} g Eiweiß bis zu deinem Tagesziel.`, reason: tt.reason || null, code: 'HOME_HINT_PROTEIN' };
+  return null;
+}
+function todayCard(showTip) {
+  const sum = eatenToday();
   let tt = null; try { tt = F.todayTarget ? F.todayTarget() : null; } catch (e) { console.error(e); }
-  const water = (n.water || {})[k] || 0;
-  const wg = F.waterGoal();
   const fmtK = (v) => Math.round(v).toLocaleString('de-DE');
-  const due = state.supps.filter((x) => S.suppDue(x));
-  const suppsDone = due.filter((x) => S.suppDone(x.id)).length;
-  const tile = (emo, value, label, frac, hash) => h('button', { class: 'tile', onclick: () => go(hash) },
+  const bar = (frac) => h('span', { class: 'tile-bar today-bar' }, h('i', { style: `width:${Math.max(0, Math.min(1, frac || 0)) * 100}%` }));
+  const card = h('button', { class: 'card stack left today-card', 'data-code': 'HOME_TODAY', onclick: () => go('#/food') });
+  if (tt) {
+    const left = Math.round(tt.kcal - sum.kcal);
+    card.append(
+      h('div', { class: 'row between' }, h('span', { class: 'muted small' }, '🍽️ Essen heute'), h('span', { class: 'muted small' }, `${fmtK(sum.kcal)} von ${fmtK(tt.kcal)} kcal`)),
+      h('div', { class: 'today-big', 'data-left': String(left) }, left >= 0 ? `Noch ${fmtK(left)} kcal` : `${fmtK(-left)} kcal über dem Ziel`),
+      bar(sum.kcal / tt.kcal),
+      tt.protein ? h('div', { class: 'row between small', 'data-code': 'HOME_PROTEIN' }, h('span', {}, '🥩 Eiweiß'), h('span', {}, `${Math.round(sum.protein)} / ${Math.round(tt.protein)} g`)) : null,
+      tt.protein ? bar(sum.protein / tt.protein) : null);
+  } else {
+    card.append(h('div', { class: 'muted small' }, '🍽️ Essen heute'),
+      h('div', { class: 'today-big' }, `${fmtK(sum.kcal)} kcal gegessen`),
+      h('div', { class: 'small muted' }, 'Noch kein Tagesziel. Im Tab Essen kannst du es mit dem Bedarfsrechner ermitteln.'));
+  }
+  const tip = showTip ? homeTip(tt, sum) : null;
+  if (tip) card.append(h('div', { class: 'today-tip coach-line', 'data-code': tip.code },
+    h('div', {}, '💡 ', tip.text), tip.reason ? h('div', { class: 'small muted' }, `Warum? ${tip.reason}`) : null));
+  return card;
+}
+
+// ---------- Kacheln: Woche, Serie, Wasser ----------
+function ringsCard() {
+  const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - S.weekdayIndex(mon));
+  const done = new Set(state.sessions.filter((s) => s.start >= mon.getTime()).map((s) => dayKey(s.start))).size;
+  const goal = B.weekGoal() || 1;
+  const n = F.N();
+  const water = (n.water || {})[dayKey()] || 0;
+  const tile = (emo, value, label, hash) => h('button', { class: 'tile', onclick: () => go(hash) },
     h('div', { class: 'tile-emo' }, emo), h('b', {}, value), h('span', {}, label));
   return h('div', { class: 'tiles' },
-    tile('🏋️', `${done}/${goal}`, 'Woche', done / goal, '#/progress'),
-    tile('🔥', String(S.streak()), 'Serie', null, '#/progress'),
-    tile('🥩', `${Math.round(sum.protein)} g`, tt ? `von ${Math.round(tt.protein)} g Eiweiß` : 'Eiweiß', t ? sum.protein / t.protein : null, '#/food'),
-    tile('🍽️', fmtK(sum.kcal), tt ? `von ${fmtK(tt.kcal)} kcal` : 'kcal', tt ? sum.kcal / tt.kcal : null, '#/food'),
-    tile('💧', F.fmtWater ? F.fmtWater(water) : `${(Math.round(water / 100) / 10).toLocaleString('de-DE')} l`, 'Wasser', water / wg, '#/food'),
-    tile('💊', `${suppsDone}/${due.length}`, 'Supps', due.length ? suppsDone / due.length : null, '#/'));
+    tile('🏋️', `${done}/${goal}`, 'Woche', '#/progress'),
+    tile('🔥', String(S.streak()), 'Serie', '#/progress'),
+    tile('💧', F.fmtWater ? F.fmtWater(water) : `${(Math.round(water / 100) / 10).toLocaleString('de-DE')} l`, 'Wasser', '#/food'));
 }
 
 // ---------- Erste Schritte ----------
@@ -873,7 +1000,9 @@ function suppChip(x) {
 function entryDone(e) {
   if (e.skipped) return true;
   if (e.cardio) return e.cardio.done;
-  return e.sets.filter((x) => !x.warm).every((x) => x.done);
+  // Eine Übung ohne einen einzigen Arbeitssatz gilt nicht als erledigt (sonst „Alle Übungen erledigt“ bei 1 von 7).
+  const ws = (e.sets || []).filter((x) => !x.warm);
+  return ws.length > 0 && ws.every((x) => x.done);
 }
 
 /** Supersatz: e.ss verbindet eine Übung mit der nächsten. Gibt den Index des Partners zurück oder -1. */
@@ -1386,6 +1515,7 @@ function pickExercise(onPick, title = 'Übung wählen', current = null) {
 function finish() {
   const s = state.active;
   if (!s) return render();
+  const total = s.entries.length;
   const open = s.entries.filter((e) => !entryDone(e)).length;
   // P0.1b.4: Supplement-Hinweise „Nach dem Training“ ab S3 nicht anzeigen.
   const post = SG.currentNotice(state) ? [] : state.supps.filter((x) => x.time === 'post' && S.suppDue(x));
@@ -1393,8 +1523,9 @@ function finish() {
     const wrap = h('div', { class: 'stack' });
     // R-07: replaceChildren flacht Arrays nicht ab und macht aus null Text („[object HTMLButtonElement]“, „null“) → über h() gebündelt.
     const draw = () => wrap.replaceChildren(...[
-      s.box ? BX.finishRows(s, draw) : open ? h('p', { class: 'muted' }, `${open} Übung(en) noch offen. Offene Sätze werden nicht gespeichert.`)
-        : h('p', {}, SG.currentNotice(state) ? 'Alle Einträge sind erfasst.' : 'Stark! Alle Übungen erledigt. 💪'),
+      s.box ? BX.finishRows(s, draw) : !total ? h('p', { class: 'muted', 'data-code': 'FINISH_EMPTY' }, 'Noch keine Übung eingetragen.')
+        : open ? h('p', { class: 'muted', 'data-code': 'FINISH_OPEN' }, `${total - open} von ${total} Übungen erledigt. Offene Sätze werden nicht gespeichert.`)
+        : h('p', { 'data-code': 'FINISH_ALL' }, SG.currentNotice(state) ? 'Alle Einträge sind erfasst.' : `Stark! Alle ${total > 1 ? `${total} ` : ''}Übungen erledigt. 💪`),
       post.length ? h('div', { class: 'stack', 'data-code': 'SUPP_POST' }, h('div', { class: 'group-label' }, 'Nach dem Training'), post.map((x) => suppRow(x, draw))) : null,
       h('button', { class: 'btn primary block big', onclick: () => {
         close();
@@ -1456,23 +1587,31 @@ function showSummary(s) {
     if (last) {
       const v1 = ws.reduce((a, x) => a + (x.w || 0) * x.r, 0);
       const v0 = workingSets(last).reduce((a, x) => a + (x.w || 0) * x.r, 0);
-      if (v0 && v1 > v0) better.push(`${exo.name} +${Math.round((v1 / v0 - 1) * 100)} %`);
+      const pct = pctChange(v1, v0, 50);
+      if (pct !== null && pct > 0) better.push(pct > 100 ? `${exo.name}: mehr als doppelt so viel` : `${exo.name} +${pct} %`);
     }
   }
   const box = BX.boxEntry(s);
   const fmtVol = (v) => (v >= 1000 ? `${(Math.round(v / 100) / 10).toLocaleString('de-DE')} t` : `${Math.round(v)} kg`);
   const fresh = CO.checkBadges();
-  const diff = prevVol ? Math.round((vol / prevVol - 1) * 100) : null;
+  // Vergleich nur bei sinnvoller Basis (mind. 500 kg letztes Mal) und ähnlichem Umfang – sonst irreführend (z. B. „−95 %“).
+  const prevSets = prev ? prev.entries.reduce((n, e) => n + workingSets(e).length, 0) : 0;
+  const diff = prev && sets >= Math.ceil(prevSets / 2) ? pctChange(vol, prevVol, 500) : null;
+  const shownBadges = fresh.length ? [topBadge(fresh)] : [];
+  const moreBadges = fresh.filter((b) => !shownBadges.includes(b));
   const text = [`💪 ${s.dayName} erledigt!`, box ? `🥊 ${BX.line(box)}` : `⏱ ${mins} Min · ${sets} Sätze · ${fmtVol(vol)} bewegt`,
     diff != null ? `📈 ${diff >= 0 ? '+' : ''}${diff} % Volumen zum letzten Mal` : null,
-    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, fresh.length ? `🎖 ${fresh.map((b) => `${b.emo} ${b.name}`).join(', ')}` : null, `🔥 Serie: ${S.streak()}`, '— AZM'].filter(Boolean).join('\n');
+    prs.length ? `🏆 Neue Bestwerte: ${prs.join(', ')}` : null, fresh.length ? `🎖 ${shownBadges[0].emo} ${shownBadges[0].name}${moreBadges.length ? ` (+${moreBadges.length} weitere)` : ''}` : null, `🔥 Serie: ${S.streak()}`, '— AZM'].filter(Boolean).join('\n');
   openSheet('Stark, gespeichert ✓', h('div', { class: 'stack' },
     box ? BX.summary(box, stat) : null,
     box && !sets ? null : h('div', { class: 'stats' }, stat(`${mins}`, 'Minuten'), stat(`${sets}`, 'Sätze'), stat(fmtVol(vol), 'bewegt')),
     diff != null ? h('p', { class: `small ${diff >= 0 ? 'ok' : 'muted'}` }, `${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % Volumen im Vergleich zum letzten ${s.dayName} (${fmtDate(prev.start)})`) : null,
-    prs.length ? h('div', {}, h('div', { class: 'group-label' }, '🏆 Neue Bestwerte'), prs.map((p) => h('div', {}, p))) : null,
-    better.length ? h('div', {}, h('div', { class: 'group-label' }, 'Besser als letztes Mal'), better.map((p) => h('div', { class: 'small' }, p))) : null,
-    fresh.length ? h('div', { class: 'new-badges' }, h('div', { class: 'group-label' }, '🎖 Neues Abzeichen'), fresh.map((b) => h('div', { class: 'row', style: 'gap:8px' }, h('span', { class: 'emo' }, b.emo), h('strong', {}, b.name)))) : null,
+    prs.length ? h('div', {}, h('div', { class: 'group-label' }, '🏆 Neue Bestwerte'), shortList(prs, (p) => h('div', {}, p))) : null,
+    better.length ? h('div', {}, h('div', { class: 'group-label' }, 'Besser als letztes Mal'), shortList(better, (p) => h('div', { class: 'small' }, p))) : null,
+    shownBadges.length ? h('div', { class: 'new-badges', 'data-code': 'NEW_BADGES' }, h('div', { class: 'group-label' }, fresh.length > 1 ? '🎖 Neue Abzeichen' : '🎖 Neues Abzeichen'),
+      shownBadges.map((b) => h('div', { class: 'row', style: 'gap:8px' }, h('span', { class: 'emo' }, b.emo), h('strong', {}, b.name))),
+      moreBadges.length ? h('details', { class: 'small', 'data-code': 'MORE_BADGES' }, h('summary', {}, `+${moreBadges.length} weitere`),
+        moreBadges.map((b) => h('div', { class: 'row', style: 'gap:8px' }, h('span', { class: 'emo' }, b.emo), h('span', {}, b.name)))) : null) : null,
     h('p', { class: 'small muted' }, `🔥 Serie: ${S.streak()}`),
     h('button', { class: 'btn block', onclick: async () => {
       if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -1481,6 +1620,20 @@ function showSummary(s) {
     h('button', { class: 'btn primary block', onclick: closeSheet }, 'Fertig')));
   confetti(prs.length || fresh.length ? 110 : 60);
 }
+
+/** Lange Listen ruhig halten: die ersten n zeigen, den Rest eingeklappt („+N weitere“). */
+function shortList(items, row, n = 3) {
+  const rest = items.slice(n);
+  return [...items.slice(0, n).map(row), rest.length ? h('details', { class: 'small' }, h('summary', {}, `+${rest.length} weitere`), rest.map(row)) : null].filter(Boolean);
+}
+/** Prozentuale Änderung, nur bei ausreichender Basis und in einem glaubwürdigen Bereich; sonst null. */
+function pctChange(now, before, minBase) {
+  if (!(before >= minBase) || !(now > 0)) return null;
+  const p = Math.round((now / before - 1) * 100);
+  return p < -60 ? null : p;
+}
+/** Das „wertvollste“ neue Abzeichen zuerst (spätere in der Liste sind schwerer zu erreichen). @param {any[]} list */
+const topBadge = (list) => list[list.length - 1];
 
 const stat = (v, l) => h('div', { class: 'stat' }, h('strong', {}, v), h('span', { class: 'muted small' }, l));
 
@@ -1588,6 +1741,7 @@ function renderProgress(arg) {
   page.append(muscles);
   page.append(P.photosCard());
   page.append(bodyweightProgress());
+  page.append(stepsProgress() || '');
   page.append(I.measuresCard());
   page.append(h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'));
   return page;
@@ -1849,6 +2003,7 @@ function renderSettings() {
       h('span', { class: `cb ${st.formCheck !== false ? 'on' : ''}` })),
   ));
   page.append(remindersCard());
+  page.append(healthCard());
   if (C.user) page.append(accountCard());
   if (C.user) page.append(B.settingsRow());
   if (C.profile && C.profile.is_admin) page.append(adminCard());
@@ -1931,9 +2086,9 @@ function betaCard() {
   });
   return h('div', { class: 'card stack', 'data-code': 'BETA_TOOLS' }, h('h2', {}, 'Testversion'),
     h('p', { class: 'small' }, 'Synthetische Testdaten, keine echten Empfehlungen.'),
-    h('p', { class: 'small muted' }, 'Lädt einen erfundenen Stand (ca. 8 Wochen Training, Körpergewicht, Ernährungsprotokoll, Supplemente, Engine- und Coach-Einstellungen). Deine Sicherheitsangaben werden nicht vorausgefüllt – beantworte sie selbst, sonst bleiben Vorschläge gesperrt.'),
+    h('p', { class: 'small muted' }, 'Lädt einen erfundenen Stand (ca. 8 Wochen Training, Körpergewicht, Ernährungsprotokoll, Supplemente, Plan- und Coach-Einstellungen). Deine Sicherheitsangaben werden nicht vorausgefüllt – beantworte sie selbst, sonst bleiben Vorschläge gesperrt.'),
     h('button', { class: 'btn block', 'data-action': 'beta-seed-load', onclick: () => confirmSheet('Testdaten laden?',
-      'Der lokale Stand dieses Kontos (Training, Körpergewicht, Ernährung, Supplemente, Engine) wird durch synthetische Testdaten ersetzt und synchronisiert. Sicherheitsangaben bleiben unverändert.',
+      'Der lokale Stand dieses Kontos (Training, Körpergewicht, Ernährung, Supplemente, Intelligenter Plan) wird durch synthetische Testdaten ersetzt und synchronisiert. Sicherheitsangaben bleiben unverändert.',
       'Testdaten laden', () => apply('load'), true) }, 'Testdaten laden'),
     h('button', { class: 'btn danger block', 'data-action': 'beta-seed-clear', onclick: () => confirmSheet('Testdaten entfernen?',
       'Der lokale Stand wird auf einen leeren Standardplan ohne Verlauf zurückgesetzt und synchronisiert. Sicherheitsangaben bleiben unverändert.',
@@ -2169,7 +2324,7 @@ function renderPlan(dayId) {
   });
   unitCard.append(h('button', { class: 'btn block', onclick: () => askText('Neue Einheit', '', (n) => { if (!n) return; const d = { id: S.uid(), name: n, rest: false, items: [] }; days.push(d); save(); go(`#/plan/${d.id}`); }, { placeholder: 'z. B. Brust & Bizeps' }) }, '+ Neue Einheit'));
   page.append(weekCard, unitCard,
-    h('button', { class: 'btn ghost block', onclick: () => confirmSheet('Vorlage laden?', 'Ersetzt deinen Plan durch den 5er-Split. Dein Trainingsverlauf bleibt erhalten.', 'Vorlage laden', () => { S.applyTemplate({ plan: true, supps: false }); render(); }) }, 'Vorlage „5er-Split, 5 Tage“ laden'));
+    h('button', { class: 'btn ghost block', onclick: () => confirmSheet('Vorlage laden?', 'Ersetzt deinen Plan durch den 5er-Split. Dein Trainingsverlauf bleibt erhalten.', 'Vorlage laden', () => { S.applyTemplate({ plan: true, supps: false }); render(); }) }, '„5er-Split (Vorlage)“ laden'));
   return page;
 }
 

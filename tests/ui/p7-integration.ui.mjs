@@ -102,7 +102,8 @@ await appScenario(id(2, 'AZM_ENGINE_UI an, echter freigegebener Katalog: Planer 
   // Seit Prüfliste B1 (15.12.) ist der echte Katalog freigegeben: keine Katalogsperre mehr.
   assert.equal(await page.locator('[data-action="azm-generate"]').isDisabled(), false);
   assert.equal(await page.locator('[data-code="AZM_PLANNER_BLOCKED"][data-reason="NO_VERIFIED_EXERCISES"]').count(), 0);
-  assert.ok(t.includes('nur lokal, keine Serverautorität'));
+  assert.ok(t.includes('nur auf diesem Gerät gespeichert'));
+  assert.doesNotMatch(t, /Serverautorität/);
   assert.ok(!(await text(view)).includes(BANNER));
   await go('#/training'); await page.waitForSelector('[data-code="AZM_WIZARD"]');
   assert.ok((await text(view)).includes('Training starten') || (await text(view)).includes('Heute'), 'bestehende Trainingsansicht bleibt');
@@ -123,7 +124,7 @@ await appScenario(id(3, 'Testbetrieb: Plan erstellen → Bestätigung → Versio
   await generate(page, sheet, '1');
   await page.evaluate(() => { location.hash = '#/training'; }); await page.waitForSelector('[data-azm-session]');
   const res = await page.locator('[data-code="AZM_RESULT"]').innerText();
-  assert.ok(res.includes('Planversion 1') && res.includes('nur lokal, keine Serverautorität'), res);
+  assert.ok(res.includes('Planversion 1') && res.includes('nur auf diesem Gerät gespeichert'), res);
   assert.equal(await page.locator('[data-azm-session]').count(), 3);
   const t = await text(page.locator('[data-code="AZM_TRAINING"]'));
   assert.ok(/\d+ × \d+–\d+ Wdh\. · RIR \d+–\d+ · Pause \d+ s/.test(t)); assert.ok(t.includes('Last: kalibrieren')); assert.ok(/ca\. \d+ Min · lang bis \d+ Min/.test(t));
@@ -224,9 +225,9 @@ await appScenario(id(8, 'Offline mit PLAN_SERVER_V1: Übernahme verweigert („O
   await ctx.setOffline(false);
 }, { ...SERVER, ...server() });
 
-await appScenario(id(9, 'Servermodus: Gate über safety_my_state/plan_get, Commit mit Basisversion → Serverversion, Kennzeichnung Serverautorität'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
+await appScenario(id(9, 'Servermodus: Gate über safety_my_state/plan_get, Commit mit Basisversion → Serverversion, Kennzeichnung „in deinem Konto gespeichert“'), baseState(), '#/training', async ({ page, sheet, stored, reload }) => {
   await planner(page);
-  assert.ok((await text(page.locator('[data-code="AZM_MODE"]'))).includes('Serverautorität'));
+  assert.equal(await text(page.locator('[data-code="AZM_MODE"]')), 'Dein Plan wird in deinem Konto gespeichert.');
   await generate(page, sheet, '1');
   const res = await page.locator('[data-code="AZM_RESULT"]').innerText();
   assert.ok(res.includes('Planversion 1') && !res.includes('nur lokal'), res);
@@ -272,7 +273,7 @@ await appScenario(id(13, 'Lokal ohne Testbetrieb: Gate SERVER_AUTHORITY_UNAVAILA
   });
   assert.equal(g.blocked, true); assert.equal(g.code, 'SERVER_AUTHORITY_UNAVAILABLE');
   const M = await page.evaluate(async () => (await import('/js/azm-engine-ui.js')).reasonText('SERVER_AUTHORITY_UNAVAILABLE'));
-  assert.equal(M, 'Nur lokal, keine Serverautorität – Änderungen sind gesperrt.');
+  assert.equal(M, 'Gerade keine Verbindung zu deinem Konto – Änderungen sind gesperrt.');
 }, UI);
 
 await appScenario(id(14, 'Ganzer Ablauf ohne Konsolenfehler (Training, Fortschritt, Start, Neuladen)'), baseState(), '#/training', async ({ page, sheet, go, reload }) => {
