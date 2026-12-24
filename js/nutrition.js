@@ -660,7 +660,7 @@ export function renderFood() {
   if (isFuture) {
     page.append(M.foodCard(k),
       h('p', { class: 'small muted center' }, 'Vorschau aus deinem Ernährungsplan. Eintragen kannst du ab dem jeweiligen Tag.'),
-      h('a', { class: 'btn block', href: '#/mealplan' }, '🛒 Einkaufsliste & Woche'));
+      h('button', { class: 'btn block', onclick: () => M.showShopping() }, '🛒 Einkaufsliste & Woche'));
     return page;
   }
 

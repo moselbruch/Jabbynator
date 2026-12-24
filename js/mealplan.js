@@ -8,6 +8,7 @@ import * as HC from './health-consistency.js';
 import * as SG from './safety-gate.js';
 import * as NC from './nutrition-check.js';
 import * as RG from './request-guard.js';
+import * as FD from './nutrition-engine/foods.js';
 import { NUTRITION_CHECK_TRANSMIT } from './p02-dev-config.js';
 import { h, openSheet, closeSheet, askNumber, askText, toast, confirmSheet } from './ui.js';
 
@@ -382,6 +383,8 @@ function manualMeal(push, title = 'Werte eingeben', withGrams = false) {
 }
 
 // ---------- Einkaufsliste ----------
+// Aus dem aktuellen Plan berechnet (nichts doppelt gespeichert): Zutaten je Lebensmittel zusammengezählt, nach
+// Supermarkt-Bereich gruppiert. Abgehakt wird je Eintrag (p.shopping[key]). Teilen als Text (Teilen-Menü, sonst kopieren).
 const normName = (n) => String(n || '').trim().replace(/\s+/g, ' ');
 function shopDayIdx(p) {
   const n = p.shopDays || 7;
@@ -389,21 +392,32 @@ function shopDayIdx(p) {
   const today = (new Date().getDay() + 6) % 7;
   return Array.from({ length: n }, (_, i) => (today + i) % 7);
 }
-function shoppingList(p) {
+// Zutat → Datensatz der Lebensmitteldatenbank (gleicher Name ohne Klammerzusatz, Umlaute egal). Damit werden z. B.
+// „Haferflocken“ und „Haferflocken (trocken)“ zusammengezählt und nach ihrer Kategorie einsortiert.
+const bare = (n) => FD.searchForms(String(n || '').replace(/\([^)]*\)/g, ' '))[0];
+let FOOD_BY_NAME = null;
+function foodForName(name) {
+  if (!FOOD_BY_NAME) { FOOD_BY_NAME = new Map(); for (const f of FD.searchableFoods()) { const b = bare(f.name_de); if (b && !FOOD_BY_NAME.has(b)) FOOD_BY_NAME.set(b, f); } }
+  return FOOD_BY_NAME.get(bare(name)) || null;
+}
+export function shoppingList(p) {
   const map = new Map();
   const idx = new Set(shopDayIdx(p));
   p.days.filter((_, i) => idx.has(i)).forEach((d) => d.meals.forEach((m) => (m.items || []).forEach((it) => {
-    const key = normName(it.name).toLowerCase();
-    if (!key) return;
-    const cur = map.get(key) || { name: normName(it.name), grams: 0, count: 0 };
-    cur.grams += it.grams || 0;
+    const nameKey = normName(it.name).toLowerCase();
+    if (!nameKey) return;
+    const food = foodForName(it.name);
+    const key = food ? `fd:${food.id}` : nameKey;
+    const cur = map.get(key) || { name: normName(it.name), grams: 0, count: 0, aliases: [], category: food ? food.category : null };
+    cur.grams += Number(it.grams) > 0 ? Number(it.grams) : 0;
     cur.count++;
+    if (key !== nameKey && !cur.aliases.includes(nameKey)) cur.aliases.push(nameKey);
     map.set(key, cur);
   })));
-  return [...map.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  return [...map.entries()].map(([key, v]) => ({ key, ...v, aisle: aisleOf(v.name, v.category) })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
 const AISLES = [
-  ['🥦 Obst & Gemüse', /apfel|banane|beere|orange|zitrone|limette|kiwi|mango|ananas|traube|birne|pfirsich|obst|gemüse|salat|tomate|gurke|paprika|zwiebel|knoblauch|karotte|möhre|brokkoli|blumenkohl|zucchini|spinat|kartoffel|süßkartoffel|pilz|champignon|avocado|aubergine|lauch|sellerie|kohl|rucola|ingwer|petersilie|basilikum|kräuter|frühlingszwiebel|erbsen tk|mais/i],
+  ['🥦 Obst & Gemüse', /apfel|banane|beere|orange|zitrone|limette|kiwi|mango|ananas|traube|birne|pfirsich|obst|gemüse|salat|tomate|gurke|paprika|zwiebel|knoblauch|karotte|möhre|brokkoli|blumenkohl|zucchini|spinat|kartoffel|süßkartoffel|pilz|champignon|avocado|aubergine|lauch|sellerie|kohl|rucola|ingwer|petersilie|basilikum|kräuter|frühlingszwiebel|grüne bohnen|bohnen, grün|zuckerschote|erbsen tk|mais/i],
   ['🥩 Fleisch & Fisch', /hähnchen|huhn|pute|rind|hack|steak|schwein|lamm|fleisch|lachs|thunfisch|fisch|garnel|shrimp|kabeljau|forelle|seelachs|wurst|schinken|bacon|filet/i],
   ['🧀 Kühlregal', /milch|joghurt|quark|skyr|käse|feta|mozzarella|frischkäse|hüttenkäse|butter|sahne|ei\b|eier|tofu|tempeh|hummus|kefir|buttermilch|schmand/i],
   ['🍞 Brot & Backwaren', /brot|brötchen|toast|wrap|tortilla|bagel|knäcke/i],
@@ -412,29 +426,61 @@ const AISLES = [
   ['🧊 Tiefkühl', /tk|tiefkühl|gefroren/i],
   ['🥤 Getränke & Shakes', /wasser|saft|proteinpulver|whey|getränk|kaffee|tee/i],
 ];
-const aisleOf = (name) => { for (const [a, re] of AISLES) if (re.test(name)) return a; return '🛒 Sonstiges'; };
+const OTHER = '🛒 Sonstiges';
+const AISLE_NAMES = [...AISLES.map(([a]) => a), OTHER];
+// Kategorie der Lebensmitteldatenbank → Bereich (vor der Wortsuche). Aufstriche/Nussmus und Kokosmilch stehen im Vorrat.
+const CATEGORY_AISLE = { fruit: 0, vegetable: 0, vegetable_starchy: 0, poultry: 1, meat: 1, fish: 1, seafood: 1, dairy: 2, cheese: 2, egg: 2, soy: 2, bread: 3, grain: 4, legume: 4, nut_seed: 5, fat_oil: 5, sweet: 5 };
+const VORRAT = /erdnussbutter|erdnusscreme|nussmus|mandelmus|kokosmilch/i;
+export function aisleOf(name, category = null) {
+  if (VORRAT.test(name)) return AISLES[5][0];
+  if (/tiefgefroren|tiefgekühlt|\btk\b/i.test(name)) return AISLES[6][0];
+  if (category && category in CATEGORY_AISLE) return AISLES[CATEGORY_AISLE[category]][0];
+  for (const [a, re] of AISLES) if (re.test(name)) return a;
+  return OTHER;
+}
 const fmtAmount = (g) => (g >= 1000 ? `${(Math.round(g / 100) / 10).toLocaleString('de-DE')} kg` : g > 0 ? `${Math.round(g)} g` : '');
+const isChecked = (p, x) => !!p.shopping[x.key] || (x.aliases || []).some((a) => p.shopping[a]);
+/** Text zum Teilen: offene Zutaten nach Bereich. */
+export function shoppingText(p) {
+  p.shopping = p.shopping || {};
+  const open = shoppingList(p).filter((x) => !isChecked(p, x));
+  const body = AISLE_NAMES.map((a) => { const items = open.filter((x) => x.aisle === a); return items.length ? `${a}\n` + items.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n') : ''; }).filter(Boolean).join('\n\n');
+  return `Einkaufsliste:\n${body || 'Alles erledigt.'}`;
+}
+async function shareShopping(p) {
+  const t = shoppingText(p);
+  if (navigator.share) { try { await navigator.share({ title: 'Einkaufsliste', text: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(t); toast('Liste kopiert'); return; } catch { /* kein Zugriff auf die Zwischenablage */ }
+  // Letzter Weg: Text zum Markieren und Kopieren anzeigen.
+  openSheet('Einkaufsliste', (close) => {
+    const ta = h('textarea', { class: 'text-input', rows: 12, readonly: true, 'data-share-text': '1' }, t);
+    setTimeout(() => { ta.focus(); ta.select(); }, 50);
+    return h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Teilen geht hier nicht. Markiere den Text und kopiere ihn.'), ta, h('button', { class: 'btn block', onclick: close }, 'Fertig'));
+  });
+}
+/** Einkaufsliste direkt öffnen (z. B. vom Essen-Tab). */
+export function showShopping() { tab = 'shop'; location.hash = '#/mealplan'; rerender(); }
+let showDone = false;
 
 function shoppingCard(p) {
   p.shopping = p.shopping || {};
   const list = shoppingList(p);
-  const open = list.filter((x) => !p.shopping[x.key]);
-  const done = list.filter((x) => p.shopping[x.key]);
-  const row = (x) => h('button', { class: `list-row plain left shop ${p.shopping[x.key] ? 'done' : ''}`, onclick: () => { p.shopping[x.key] = !p.shopping[x.key]; save(); rerender(); } },
-    h('span', { class: `cb ${p.shopping[x.key] ? 'on' : ''}` }), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
-  const text = () => [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? `${a}\n` + items.map((x) => `• ${x.name}${x.grams ? ` (${fmtAmount(x.grams)})` : ''}`).join('\n') : ''; }).filter(Boolean).join('\n\n');
-  return h('div', { class: 'card stack' },
-    h('div', { class: 'row between' }, h('h2', {}, (p.shopDays || 7) >= 7 ? 'Für die ganze Woche' : `Für die nächsten ${p.shopDays} Tage`), h('span', { class: 'small muted' }, `${open.length} offen`)),
+  const open = list.filter((x) => !isChecked(p, x));
+  const done = list.filter((x) => isChecked(p, x));
+  const toggle = (x) => { const on = !isChecked(p, x); p.shopping[x.key] = on; for (const a of x.aliases || []) delete p.shopping[a]; save(); rerender(); };
+  const row = (x) => h('button', { class: `list-row plain left shop ${isChecked(p, x) ? 'done' : ''}`, 'data-shop': x.key, onclick: () => toggle(x) },
+    h('span', { class: `cb ${isChecked(p, x) ? 'on' : ''}` }), h('span', { class: 'grow' }, x.name), h('span', { class: 'small muted' }, fmtAmount(x.grams)));
+  return h('div', { class: 'card stack', 'data-code': 'SHOPPING' },
+    h('div', { class: 'row between' }, h('h2', {}, (p.shopDays || 7) >= 7 ? 'Für die ganze Woche' : `Für die nächsten ${p.shopDays} Tage`), h('span', { class: 'small muted', 'data-open': String(open.length) }, `${open.length} offen`)),
     h('div', { class: 'chips' }, [[3, '3 Tage'], [5, '5 Tage'], [7, 'Ganze Woche']].map(([n, l]) => h('button', { class: `chip ${(p.shopDays || 7) === n ? 'sel' : ''}`, onclick: () => { p.shopDays = n; save(); rerender(); } }, l))),
     (p.shopDays || 7) < 7 ? h('p', { class: 'small muted' }, `Ab heute: ${shopDayIdx(p).map((i) => S.WEEKDAYS[i].slice(0, 2)).join(', ')}`) : null,
     list.length ? null : h('p', { class: 'muted' }, 'Noch keine Zutaten im Plan.'),
-    [...AISLES.map(([a]) => a), '🛒 Sonstiges'].map((a) => { const items = open.filter((x) => aisleOf(x.name) === a); return items.length ? [h('div', { class: 'group-label' }, a), items.map(row)] : null; }),
-    done.length ? h('div', { class: 'group-label' }, '✓ Erledigt') : null, done.map(row),
-    list.length ? h('button', { class: 'btn block', onclick: async () => {
-      const t = `Einkaufsliste:\n${text()}`;
-      if (navigator.share) { try { await navigator.share({ title: 'Einkaufsliste', text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-      await navigator.clipboard.writeText(t); toast('Liste kopiert');
-    } }, '📤 Liste teilen') : null,
+    list.length && !open.length ? h('p', { class: 'ok' }, '✓ Alles eingekauft.') : null,
+    AISLE_NAMES.map((a) => { const items = open.filter((x) => x.aisle === a); return items.length ? [h('div', { class: 'group-label', 'data-aisle': a }, a), items.map(row)] : null; }),
+    // Erledigte Zutaten eingeklappt („Mehr anzeigen“), damit die offene Liste kurz bleibt.
+    done.length ? h('button', { class: 'btn ghost block small', 'data-done-toggle': '1', onclick: () => { showDone = !showDone; rerender(); } }, showDone ? `✓ Erledigt ausblenden` : `✓ Erledigt (${done.length}) – Mehr anzeigen`) : null,
+    showDone ? done.map(row) : null,
+    list.length ? h('button', { class: 'btn block', 'data-share': '1', onclick: () => shareShopping(p) }, '📤 Liste teilen') : null,
     done.length ? h('button', { class: 'btn ghost block', onclick: () => { p.shopping = {}; save(); rerender(); } }, '↺ Alle Haken entfernen') : null,
     h('p', { class: 'small muted' }, `Mengen sind roh/ungekocht für ${(p.shopDays || 7) >= 7 ? '7 Tage' : `${p.shopDays} Tage`} zusammengerechnet.`));
 }

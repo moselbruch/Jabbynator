@@ -84,4 +84,53 @@ await appScenario('Suche: zuletzt gegessene Lebensmittel und Favoriten zuerst, l
   await noAi(page);
 });
 
+// ---------------------------------------------------------------- Einkaufsliste --------------------------------------
+const meal = (id, items) => ({ id, meal: 'lunch', title: `Gericht ${id}`, prep: '', items: items.map(([name, grams]) => ({ name, grams, kcal: grams, protein: 1, carbs: 1, fat: 1 })) });
+const PLAN = { name: 'Testplan', summary: '', createdAt: 1, shopping: {}, days: [
+  { meals: [meal('m1', [['Haferflocken', 80], ['Hähnchenbrustfilet (roh)', 150], ['Brokkoli', 200]])] },
+  { meals: [meal('m2', [['Haferflocken (trocken)', 60], ['Magerquark', 250]])] },
+  { meals: [meal('m3', [['Haferflocken', 40], ['Reis, poliert (roh)', 120]])] },
+  { meals: [] }, { meals: [] }, { meals: [] }, { meals: [] }] };
+
+await appScenario('Einkaufsliste: aus dem Plan, nach Bereichen, Gramm summiert, abhaken (Erledigt eingeklappt), teilen', nstate({}, { mealPlan: PLAN }), '#/mealplan', async ({ page, view, stored }) => {
+  await view.getByRole('button', { name: '🛒 Einkaufsliste' }).click();
+  const card = view.locator('[data-code="SHOPPING"]');
+  assert.equal(await card.count(), 1);
+  const text = await card.innerText();
+  assert.match(text, /Haferflocken\s+180 g/, 'Haferflocken aus drei Gerichten summiert');
+  const aisles = await card.locator('[data-aisle]').evaluateAll((els) => els.map((e) => e.getAttribute('data-aisle')));
+  assert.deepEqual(aisles, ['🥦 Obst & Gemüse', '🥩 Fleisch & Fisch', '🧀 Kühlregal', '🍝 Nudeln, Reis & Getreide']);
+  assert.equal(await card.locator('[data-open]').getAttribute('data-open'), '5');
+  // abhaken → offen 4, Erledigt eingeklappt
+  await card.locator('.list-row', { hasText: 'Brokkoli' }).click();
+  assert.equal(await view.locator('[data-code="SHOPPING"] [data-open]').getAttribute('data-open'), '4');
+  assert.equal(await view.locator('[data-code="SHOPPING"] .list-row', { hasText: 'Brokkoli' }).count(), 0, 'erledigt eingeklappt');
+  await view.locator('[data-done-toggle]').click();
+  assert.equal(await view.locator('[data-code="SHOPPING"] .list-row.done', { hasText: 'Brokkoli' }).count(), 1);
+  assert.ok(Object.values((await stored()).mealPlan.shopping).includes(true), 'Haken gespeichert');
+  // Teilen über das Teilen-Menü
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { window.__shared = d; } }); });
+  await view.locator('[data-share]').click();
+  const shared = await page.evaluate(() => window.__shared);
+  assert.equal(shared.title, 'Einkaufsliste');
+  assert.match(shared.text, /^Einkaufsliste:\n/); assert.match(shared.text, /• Haferflocken \(180 g\)/); assert.doesNotMatch(shared.text, /Brokkoli/);
+  // Ohne Teilen-Menü: in die Zwischenablage
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } }); });
+  await view.locator('[data-share]').click();
+  assert.match(await page.evaluate(() => window.__copied), /• Magerquark \(250 g\)/);
+  // Ohne Zwischenablage: Text zum Kopieren anzeigen
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('nein'); } } }); });
+  await view.locator('[data-share]').click();
+  assert.match(await page.locator('#sheet [data-share-text]').inputValue(), /Einkaufsliste:/);
+  await noAi(page);
+});
+
+await appScenario('Einkaufsliste: vom Essen-Tab (Vorschau morgen) direkt geöffnet', nstate({}, { mealPlan: PLAN }), '#/food', async ({ page, view }) => {
+  await view.locator('.top .btn.icon').last().click();
+  await view.getByRole('button', { name: '🛒 Einkaufsliste & Woche' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => location.hash), '#/mealplan');
+  assert.equal(await view.locator('[data-code="SHOPPING"]').count(), 1);
+});
+
 process.exit(await finish() ? 1 : 0);
