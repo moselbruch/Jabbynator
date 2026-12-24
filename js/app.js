@@ -206,6 +206,16 @@ function coachSection(where) {
   }
   return null;
 }
+// Coach-Vorschläge im Kontext (Start, Training): js/azm-coach-cards.js, ebenfalls nur mit Schalter und erst dann geladen.
+/** @type {any} */
+let ccMod = null;
+let ccLoading = false;
+function cc() {
+  if (!AZM_COACH_UI) return null;
+  if (ccMod) return ccMod;
+  if (!ccLoading) { ccLoading = true; import('./azm-coach-cards.js').then((m) => { ccMod = m; render(); }).catch(() => { ccLoading = false; }); }
+  return null;
+}
 if (AZM_COACH_UI) /** @type {any} */ (routes).coach = () => coachSection('view') || h('div', { class: 'page' }, h('p', { class: 'muted' }, 'Coach wird geladen …'));
 
 /** P7 (C-164): beendetes Training an die Engine geben (Modul ggf. erst jetzt laden; ohne Schalter nie aufgerufen). @param {any} done */
@@ -436,6 +446,8 @@ function renderHome() {
       h('div', {}, '💡 ', mh.text), mh.reason ? h('div', { class: 'small muted' }, mh.reason) : null));
   }
   if (!state.active) page.append(coachSection('home') || '');
+  // Coach-Karten (js/azm-coach-cards.js): verpasste Einheit nachholen, Wochenrückblick – nur mit AZM_COACH_UI, nach Bestätigung.
+  page.append(cc()?.missedSessionCard({ start: (id) => withCheckin(() => start(id)), rerender: render }) || '', cc()?.weeklyReviewCard({ rerender: render }) || '');
   if (!state.active) page.append(azmSection('home') || '');
   const todayExtras = S.extrasFor(new Date());
   if (todayExtras.length && !state.active && !homeNotice) {
@@ -824,6 +836,7 @@ function renderTraining() {
     return page;
   }
 
+  if (s.guided && !notice) page.append(cc()?.timeBudgetCard(s, render) || ''); // Coach: „Weniger Zeit heute“ (js/azm-coach-cards.js)
   if (s.guided && !notice) page.append(h('div', { class: 'light-banner small', 'data-code': 'GUIDED' }, 'Die Übungen aus deinem Plan sind geladen, deine Werte vom letzten Mal stehen schon drin. Passt es, einfach ✓ tippen. Danach läuft die Pause.'));
   else if (s.mode === 'neutral' || notice) page.append(h('div', { class: 'light-banner small', 'data-code': 'NEUTRAL_RECORDING' }, notice
     ? 'Hier kannst du bereits Erledigtes eintragen oder korrigieren. AZM schlägt keine Gewichte, Wiederholungen oder Steigerungen vor.'
@@ -914,6 +927,7 @@ function entryCard(e, i) {
     // Schultern/Arme noch vom Boxen belastet: Hinweis statt Steigerungsvorschlag (eine bereits bestätigte Steigerung bleibt sichtbar).
     const bh = ph && ph.dataset.code === 'AZM_TRAIN_PROG_ACCEPTED' ? null : BX.loadHint(exo);
     if (bh || ph) card.append(bh || ph);
+    { const sh = bh || ph ? null : cc()?.stagnationHint(e, exo, render); if (sh) card.append(sh); } // Coach: Stillstand-Vorschlag an der Übung
     if (e.sets.some((x) => x.up && !x.done) && SG.released(SG.gate(state, 'app.progressionBadge'))) card.append(h('div', { class: 'up-hint' }, '↑ Letztes Mal alle Ziel-Wdh. geschafft: Gewicht ist um einen Schritt erhöht.'));
     let n = 0;
     e.sets.forEach((set, si) => {

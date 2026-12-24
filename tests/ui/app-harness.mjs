@@ -103,6 +103,8 @@ export async function appScenario(name, state, hash, fn, opts = {}) {
     await page.route('**/js/beta-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
       body: ['BETA_TOOLS'].map((k) => `export const ${k} = ${(o.beta || {})[k] === true};`).join('\n') }));
     if (o.rpcMock) await page.addInitScript(o.rpcMock);
+    // Coach-Kontext: fixedTime → feste Uhrzeit (Date/Date.now), Timer laufen weiter (nur für datumsabhängige Szenarien).
+    if (o.fixedTime) await page.clock.setFixedTime(new Date(o.fixedTime));
     await page.route('**/js/p02-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
       body: ['SERVER_SYNC_V2', 'SAFETY_SERVER_SYNC', 'NUTRITION_CHECK_TRANSMIT', 'PROFILE_DIGEST_TRANSMIT'].map((k) => `export const ${k} = ${(o.p02 || {})[k] === true};`).join('\n') }));
     if (o.user !== undefined) await page.route('**/js/vendor/supabase.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSupabase(o.user) }));
