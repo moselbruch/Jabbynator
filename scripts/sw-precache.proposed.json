@@ -30,6 +30,8 @@
     "js/barcode.js",
     "js/beta-config.js",
     "js/beta-seed.js",
+    "js/boxing-core.js",
+    "js/boxing.js",
     "js/buddy.js",
     "js/catalog.js",
     "js/cloud.js",
@@ -96,7 +98,10 @@
     "js/ui.js",
     "js/vendor/supabase.js"
   ],
-  "addedVsCurrent": [],
+  "addedVsCurrent": [
+    "js/boxing-core.js",
+    "js/boxing.js"
+  ],
   "removedVsCurrent": [],
   "missingImports": []
 }
