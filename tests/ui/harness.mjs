@@ -56,6 +56,9 @@ export async function scenario(name, setup, arg, fn) {
     const f = new URL(r.request().url()).pathname.replace(/^\//, '');
     r.fulfill({ status: 200, contentType: 'text/javascript', body: readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/^(export const \w+ = )true;$/gm, '$1false;') });
   });
+  // Datenschutz-Einwilligung (js/legal.js): ältere Szenarien laufen mit erteilter Einwilligung; realConsent prüft den echten Ablauf.
+  await page.route('**/js/legal.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+    body: readFileSync(new URL('../../js/legal.js', import.meta.url), 'utf8').replace(/^export const needsConsent = .*$/m, 'export const needsConsent = () => false;') }));
   await page.addInitScript(FAKE);
   await page.goto(`${base}/test.html`);
   await page.waitForFunction(() => window.ready === true);

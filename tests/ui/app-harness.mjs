@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // P0.1b.3 – lokaler App-Harness: lädt die ECHTE App (index.html → js/app.js) in Chromium, ohne Netz, ohne Supabase,
 // ohne KI und ohne Service Worker. Keine neue Produktfunktion: js/vendor/supabase.js wird nur im Test durch eine
 // Attrappe mit angemeldetem Testkonto ersetzt; der Startzustand liegt synthetisch in localStorage.
@@ -81,6 +82,9 @@ export async function appScenario(name, state, hash, fn, opts = {}) {
     await page.route(/^(?!http:\/\/127\.0\.0\.1)/, (r) => r.abort());
     // Release 2.0: Die App-Dateien tragen jetzt das Produktivprofil. Jede Testseite bekommt deshalb IMMER eine Testfassung
     // aller Entwicklungsschalter: Standard = Entwicklungsstand (alles aus), Option setzt einzelne Werte (wie bisher).
+    // Datenschutz-Einwilligung (js/legal.js): ältere Szenarien laufen mit erteilter Einwilligung; realConsent prüft den echten Ablauf.
+    if (!o.realConsent) await page.route('**/js/legal.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+      body: readFileSync(new URL('../../js/legal.js', import.meta.url), 'utf8').replace(/^export const needsConsent = .*$/m, 'export const needsConsent = () => false;') }));
     await page.route('**/js/safety-dev-config.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: `export const SAFETY_STORE_INTEGRATION = ${o.integration === true};\n` }));
     // P0.2: p02 → Testfassung von js/p02-dev-config.js (App-Datei bleibt bei allen Schaltern false).
     // P1: p1 → Testfassung von js/p1-dev-config.js.

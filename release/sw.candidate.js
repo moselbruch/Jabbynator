@@ -54,6 +54,7 @@ const REQUIRED = [
   'js/health-consistency.js',
   'js/health-import.js',
   'js/insights.js',
+  'js/legal.js',
   'js/mealplan.js',
   'js/n1-dev-config.js',
   'js/n2-dev-config.js',

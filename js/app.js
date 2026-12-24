@@ -21,6 +21,7 @@ import * as SCU from './safety-check-ui.js';
 import * as SPU from './safety-profile-ui.js';
 import { engineToday, sessionLabel } from './engine-today.js';
 import * as HI from './health-import.js';
+import * as LG from './legal.js';
 import { state, save, ex, history, workingSets, dayKey } from './store.js';
 import {
   h, fmtKg, fmtDate, fmtWeekday, openSheet, closeSheet, askNumber, askText, confirmSheet,
@@ -235,8 +236,14 @@ function azmAfterSession(done) {
 function render() {
   takeHealthImport();
   const [, name = '', arg] = location.hash.split('/');
+  if (name === 'datenschutz') return paint(renderPrivacy(), 'settings');
   if (C.enabled && !C.user) return paint(renderAuth(), 'home');
-  if (!state.setupDone) return paint(renderSetup(), 'home');
+  // Datenschutz: ohne gültige Einwilligung (Art. 9 DSGVO) nur Einwilligung, Erklärung und Profil (Export/Löschung bleiben möglich).
+  if (C.enabled && C.user && LG.needsConsent(state)) {
+    if (sessionStorage.getItem('azm-consent-given') === LG.PRIVACY_VERSION) { LG.giveConsent(state); save(); sessionStorage.removeItem('azm-consent-given'); }
+    else if (name !== 'settings') return paint(renderConsent(), 'home');
+  }
+  if (!state.setupDone && name !== 'settings') return paint(renderSetup(), 'home');
   const fn = routes[name] || renderHome;
   const tab = { '': 'home', coach: 'home', food: 'food', mealplan: 'food', training: 'training', progress: 'progress', settings: 'settings', plan: 'settings', supps: 'settings', ...(P6_PREVIEW ? { 'azm-preview': 'training' } : {}) }[name] || 'home';
   paint(fn(arg), tab);
@@ -404,17 +411,76 @@ function renderAuth() {
       if (!name.value.trim()) throw new Error('Bitte gib deinen Namen ein.');
       if (!gender) throw new Error('Bitte wähle dein Geschlecht.');
       if (!email.value.trim() || !pw.value) throw new Error('Bitte E-Mail und Passwort eingeben.');
+      if (!consentBoxes.ok()) throw new Error('Bitte bestätige die Datenschutzerklärung und die Einwilligung.');
+      sessionStorage.setItem('azm-consent-given', LG.PRIVACY_VERSION);
       const r = await C.signUp(name.value.trim(), email.value.trim(), pw.value, invite.value.trim());
       sessionStorage.removeItem('invite');
       if (r.confirm) { authMode = 'login'; render(); toast('Fast fertig: Bestätige den Link in deiner E-Mail.'); }
       else render();
     }) }, 'Konto erstellen');
+    const consentBoxes = consentChecks();
     page.append(h('div', { class: 'card stack' }, h('h2', {}, 'Konto erstellen'),
-      field('Name', name), h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Geschlecht'), gWrap), field('E-Mail', email), field('Passwort', pw), field('Einladungscode', invite), msg, btn),
+      field('Name', name), h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Geschlecht'), gWrap), field('E-Mail', email), field('Passwort', pw), field('Einladungscode', invite), consentBoxes.el, msg, btn),
     h('button', { class: 'btn ghost block', onclick: () => { authMode = 'login'; render(); } }, 'Ich habe schon ein Konto'));
   }
+  page.append(h('a', { class: 'btn ghost block', href: '#/datenschutz', 'data-code': 'PRIVACY_LINK' }, 'Datenschutzerklärung'));
   const hint = installHint(); if (hint) page.append(hint);
   return page;
+}
+
+// ---------- Datenschutz (js/legal.js) ----------
+/** Zwei Pflicht-Haken: Erklärung gelesen + ausdrückliche Einwilligung Gesundheitsdaten. */
+function consentChecks() {
+  const v = { privacy: false, health: false };
+  const box = (k) => {
+    const b = h('button', { type: 'button', class: 'list-row consent-row', 'data-consent': k, 'aria-pressed': 'false', onclick: () => {
+      v[k] = !v[k]; b.setAttribute('aria-pressed', String(v[k])); b.querySelector('.cb').classList.toggle('on', v[k]);
+    } }, h('span', { class: 'cb' }), h('span', { class: 'grow small left' }, LG.CONSENT_TEXTS[k]));
+    return b;
+  };
+  return { el: h('div', { class: 'stack', 'data-code': 'CONSENT_CHECKS' }, box('privacy'), box('health'),
+    h('a', { class: 'small', href: '#/datenschutz', target: '_self' }, 'Datenschutzerklärung lesen')), ok: () => v.privacy && v.health };
+}
+
+function privacyBody() {
+  return h('div', { class: 'stack privacy-text', 'data-code': 'PRIVACY_TEXT' },
+    LG.controllerComplete() ? null : h('p', { class: 'small warn', 'data-code': 'PRIVACY_CONTROLLER_MISSING' }, 'Entwurf: Die Angaben zum Verantwortlichen werden noch ergänzt.'),
+    LG.privacySections().map((x) => h('section', { class: 'stack' }, h('h3', {}, x.title), x.paras.map((t) => h('p', { class: 'small' }, t)))));
+}
+
+function renderPrivacy() {
+  return h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, 'Datenschutz')),
+    h('div', { class: 'card stack' }, privacyBody()),
+    h('button', { class: 'btn block', onclick: () => { if (window.history.length > 1) window.history.back(); else go('#/'); } }, 'Zurück'));
+}
+
+function renderConsent() {
+  const boxes = consentChecks();
+  const msg = h('p', { class: 'small error' });
+  const page = h('div', { class: 'page' }, h('h1', { class: 'logo' }, h('img', { src: 'icons/logo-stack.png', alt: 'AZM' })));
+  page.append(h('div', { class: 'card stack', 'data-code': 'CONSENT_SCREEN' }, h('h2', {}, 'Datenschutz'),
+    h('p', { class: 'small' }, LG.consentOf(state) ? 'Die Datenschutzerklärung wurde aktualisiert. Bitte bestätige sie einmal neu.'
+      : 'AZM speichert Trainings-, Körper- und Ernährungsdaten. Das sind Gesundheitsdaten. Dafür brauchen wir einmal deine ausdrückliche Einwilligung.'),
+    boxes.el, msg,
+    h('button', { class: 'btn primary block big', 'data-action': 'consent-accept', onclick: () => {
+      if (!boxes.ok()) { msg.textContent = 'Bitte setze beide Haken.'; return; }
+      LG.giveConsent(state); save(); render();
+    } }, 'Einwilligen und weiter'),
+    h('button', { class: 'btn ghost block', 'data-action': 'consent-decline', onclick: () => openSheet('Ohne Einwilligung', h('div', { class: 'stack' },
+      h('p', { class: 'small' }, 'Ohne Einwilligung kann AZM deine Gesundheitsdaten nicht verarbeiten. Im Profil kannst du deine Daten exportieren oder dein Konto löschen.'),
+      h('button', { class: 'btn block', onclick: () => { closeSheet(); go('#/settings'); } }, 'Zum Profil (Export, Konto löschen)'),
+      h('button', { class: 'btn block', onclick: async () => { closeSheet(); await C.signOut(); render(); } }, 'Abmelden'))) }, 'Nicht einwilligen')));
+  return page;
+}
+
+function privacyConsentCard() {
+  const c = LG.consentOf(state);
+  return h('div', { class: 'card stack', 'data-code': 'PRIVACY_CONSENT_CARD' }, h('h2', {}, '🔒 Datenschutz'),
+    h('p', { class: 'small muted' }, c ? `Einwilligung erteilt am ${fmtDate(c.at)} (Fassung ${c.version.split('-').reverse().join('.')}).` : 'Keine gültige Einwilligung.'),
+    h('a', { class: 'btn block', href: '#/datenschutz' }, 'Datenschutzerklärung lesen'),
+    c ? h('button', { class: 'btn danger block', 'data-action': 'consent-withdraw', onclick: () => confirmSheet('Einwilligung widerrufen?',
+      'AZM verarbeitet deine Gesundheitsdaten dann nicht mehr. Die App ist bis zu einer neuen Einwilligung gesperrt; Export und Konto löschen bleiben hier im Profil möglich.',
+      'Widerrufen', () => { LG.withdrawConsent(state); save(); render(); }, true) }, 'Einwilligung widerrufen') : null);
 }
 
 function askNewPassword() {
@@ -2017,6 +2083,7 @@ function renderSettings() {
     h('button', { class: 'btn block', onclick: () => CO.exportSheet(shareFile) }, '📤 Daten exportieren (Excel/CSV)'),
     h('button', { class: 'btn danger block', 'data-code': 'RESET_CONTEXT', onclick: openResetDialog }, 'Lokale App-Daten zurücksetzen')));
   if (C.user) page.append(privacyCard());
+  if (C.enabled && C.user) page.append(privacyConsentCard());
   if (BETA_TOOLS) page.append(betaCard());
   const hint = installHint(); if (hint) page.append(hint);
   page.append(aboutCard());
