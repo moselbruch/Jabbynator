@@ -1,6 +1,6 @@
 {
-  "note": "AKTIV: sw.js ist der erzeugte Release-Service-Worker (VERSION jabby-v92).",
-  "currentVersion": "jabby-v92",
+  "note": "AKTIV: sw.js ist der erzeugte Release-Service-Worker (VERSION jabby-v94).",
+  "currentVersion": "jabby-v94",
   "files": [
     "./",
     "index.html",
@@ -98,10 +98,7 @@
     "js/ui.js",
     "js/vendor/supabase.js"
   ],
-  "addedVsCurrent": [
-    "js/boxing-core.js",
-    "js/boxing.js"
-  ],
+  "addedVsCurrent": [],
   "removedVsCurrent": [],
   "missingImports": []
 }
