@@ -46,6 +46,7 @@ const REQUIRED = [
   'js/engine-today.js',
   'js/exercise-db.js',
   'js/health-consistency.js',
+  'js/health-import.js',
   'js/insights.js',
   'js/mealplan.js',
   'js/n1-dev-config.js',

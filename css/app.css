@@ -1063,3 +1063,9 @@ body.bg-on .page .card.box-clock.rest { background: linear-gradient(145deg, #6d9
 .box-ctl { display: grid; grid-template-columns: 64px 1fr 64px; gap: 12px; }
 .box-ctl .btn { min-height: 60px; font-size: 18px; padding: 0; }
 .box-effort { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+/* Start „Heute“ (Dez. 2026): Essen auf einen Blick + ein Tipp */
+.today-card { appearance: none; border: 0; font: inherit; color: var(--text); width: 100%; text-align: left; display: flex; flex-direction: column; align-items: stretch; margin-top: 18px; }
+.today-card:active { box-shadow: var(--press); }
+.today-big { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+.today-bar { width: 100%; margin-top: 2px; }
+.today-tip { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
