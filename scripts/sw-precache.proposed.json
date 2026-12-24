@@ -30,6 +30,7 @@
     "js/barcode.js",
     "js/beta-config.js",
     "js/beta-seed.js",
+    "js/boxing-art.js",
     "js/boxing-core.js",
     "js/boxing.js",
     "js/buddy.js",
@@ -100,6 +101,7 @@
     "js/vendor/supabase.js"
   ],
   "addedVsCurrent": [
+    "js/boxing-art.js",
     "js/exercise-media.js"
   ],
   "removedVsCurrent": [],
